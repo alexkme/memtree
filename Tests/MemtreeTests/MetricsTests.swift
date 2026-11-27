@@ -148,6 +148,30 @@ final class SettingsStoreTests: XCTestCase {
         let loaded = store.load()
         XCTAssertTrue(loaded.showCPU)
         XCTAssertEqual(loaded.refreshSeconds, 8)
+        XCTAssertEqual(loaded.areaExponent, TreemapScale.exponent, accuracy: 0.001)
+    }
+
+    func testAreaExponentStaysInsideTheSliderRange() {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let store = SettingsStore(defaults: defaults)
+        store.save(AppSettings(showCPU: false, refreshSeconds: 8, areaExponent: 0.75))
+        XCTAssertEqual(store.load().areaExponent, 0.75, accuracy: 0.001)
+        store.save(AppSettings(showCPU: false, refreshSeconds: 8, areaExponent: 0.1))
+        XCTAssertEqual(store.load().areaExponent, TreemapScale.minimumExponent, accuracy: 0.001)
+    }
+
+    func testMenuIconChoiceIsRememberedAndUnknownIconsFallBack() {
+        XCTAssertEqual(MenuIcons.resolved("nope").id, MenuIcons.defaultID)
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let store = SettingsStore(defaults: defaults)
+        store.save(AppSettings(showCPU: true, refreshSeconds: 5, showMenuIcon: false, menuIcon: "leaf"))
+        let loaded = store.load()
+        XCTAssertFalse(loaded.showMenuIcon)
+        XCTAssertEqual(loaded.menuIcon, "leaf")
+        XCTAssertTrue(loaded.showCPU)
+        XCTAssertEqual(loaded.refreshSeconds, 5)
+        store.save(AppSettings(showCPU: false, refreshSeconds: 8, menuIcon: "missing"))
+        XCTAssertEqual(store.load().menuIcon, MenuIcons.defaultID)
     }
 }
 
