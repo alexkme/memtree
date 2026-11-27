@@ -13,6 +13,7 @@ final class MenuBarController: NSObject {
     private let settingsStore: SettingsStore
     private var settings: AppSettings
     private let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+    private var treemap: TreemapWindowController?
 
     override init() {
         history = HistoryStore(directory: AppPaths.supportDirectory())
@@ -113,15 +114,19 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func handleClick(_ sender: NSStatusBarButton) {
-        let menu = makeMenu()
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
+        let event = NSApp.currentEvent
+        let secondary = event?.type == .rightMouseUp || event?.modifierFlags.contains(.option) == true
+        if secondary {
+            let menu = makeMenu()
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
+        } else {
+            openTreemap()
+        }
     }
 
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
-        let open = NSMenuItem(title: "트리맵 열기", action: nil, keyEquivalent: "")
-        open.isEnabled = false
-        menu.addItem(open)
+        menu.addItem(item("트리맵 열기", action: #selector(openTreemap)))
         menu.addItem(item("지금 새로고침", action: #selector(refreshNow)))
         menu.addItem(.separator())
         menu.addItem(checkedItem("표시: 메모리만", action: #selector(showMemoryOnly), on: !settings.showCPU))
@@ -153,6 +158,19 @@ final class MenuBarController: NSObject {
         item.state = on ? .on : .off
         item.tag = tag
         return item
+    }
+
+    @objc func openTreemap() {
+        if let treemap, treemap.window?.isVisible == true {
+            treemap.show()
+            return
+        }
+        let controller = TreemapWindowController()
+        controller.onClose = { [weak self] in
+            self?.treemap = nil
+        }
+        treemap = controller
+        controller.show()
     }
 
     @objc private func refreshNow() {

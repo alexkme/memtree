@@ -1,0 +1,244 @@
+import ImageIO
+import XCTest
+@testable import MemtreeCore
+
+final class ProcessGroupingTests: XCTestCase {
+    func testChromeAndCursorHelpersJoinParentApp() {
+        let samples = [
+            ProcessSample(pid: 1, ppid: 0, uid: 501, name: "Google Chrome", path: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", footprint: 1_000),
+            ProcessSample(pid: 2, ppid: 1, uid: 501, name: "Google Chrome Helper", path: "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper", footprint: 2_000),
+            ProcessSample(pid: 3, ppid: 0, uid: 501, name: "Cursor", path: "/Applications/Cursor.app/Contents/MacOS/Cursor", footprint: 500),
+            ProcessSample(pid: 4, ppid: 3, uid: 501, name: "Cursor Helper", path: "/Applications/Cursor.app/Contents/Frameworks/Cursor Helper.app/Contents/MacOS/Cursor Helper", footprint: 700)
+        ]
+        let groups = ProcessGrouping.group(samples)
+        let chrome = groups.first { $0.name == "Google Chrome" }
+        let cursor = groups.first { $0.name == "Cursor" }
+        XCTAssertEqual(chrome?.footprint, 3_000)
+        XCTAssertEqual(chrome?.childCount, 2)
+        XCTAssertEqual(chrome?.category, .browser)
+        XCTAssertEqual(cursor?.footprint, 1_200)
+        XCTAssertEqual(cursor?.category, .developer)
+        XCTAssertEqual(groups.count, 2)
+    }
+
+    func testVMChildrenJoinParent() {
+        let samples = [
+            ProcessSample(pid: 10, ppid: 1, uid: 501, name: "colima", path: "/opt/homebrew/bin/colima", footprint: 100),
+            ProcessSample(pid: 11, ppid: 10, uid: 501, name: "qemu-system-aarch64", path: "/opt/homebrew/bin/qemu-system-aarch64", footprint: 500)
+        ]
+        let groups = ProcessGrouping.group(samples)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].name, "colima")
+        XCTAssertEqual(groups[0].category, .vm)
+        XCTAssertEqual(groups[0].footprint, 600)
+        XCTAssertEqual(groups[0].childCount, 2)
+    }
+
+    func testUnrelatedChildStaysSeparateAndSystemIsGrouped() {
+        let samples = [
+            ProcessSample(pid: 0, ppid: 0, uid: 0, name: "kernel_task", path: "", footprint: nil),
+            ProcessSample(pid: 20, ppid: 1, uid: 0, name: "runningboardd", path: "/usr/libexec/runningboardd", footprint: 50),
+            ProcessSample(pid: 30, ppid: 1, uid: 501, name: "Terminal", path: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", footprint: 80),
+            ProcessSample(pid: 31, ppid: 30, uid: 501, name: "node", path: "/usr/local/bin/node", footprint: 40)
+        ]
+        let groups = ProcessGrouping.group(samples)
+        let system = groups.first { $0.name == "시스템" }
+        XCTAssertEqual(system?.unreadableCount, 1)
+        XCTAssertEqual(system?.footprint, 50)
+        XCTAssertEqual(system?.category, .system)
+        XCTAssertNotNil(groups.first { $0.name == "node" })
+        XCTAssertEqual(groups.first { $0.name == "Terminal" }?.category, .developer)
+    }
+
+    func testCodeSignCloneJoinsTheRealApp() {
+        let samples = [
+            ProcessSample(
+                pid: 1,
+                ppid: 0,
+                uid: 501,
+                name: "Google Chrome",
+                path: "/private/var/folders/x/X/com.google.Chrome.code_sign_clone/code_sign_clone.abc/Google Chrome.app.bundle/Contents/MacOS/Google Chrome",
+                footprint: 700
+            ),
+            ProcessSample(
+                pid: 2,
+                ppid: 1,
+                uid: 501,
+                name: "Google Chrome Helper",
+                path: "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper",
+                footprint: 300
+            )
+        ]
+        let groups = ProcessGrouping.group(samples)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].name, "Google Chrome")
+        XCTAssertEqual(groups[0].footprint, 1_000)
+        XCTAssertEqual(groups[0].category, .browser)
+    }
+
+    func testVirtualMachineUsesFullExecutableName() {
+        let samples = [
+            ProcessSample(
+                pid: 9,
+                ppid: 1,
+                uid: 0,
+                name: "com.apple.Virtualization.Virtua",
+                path: "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine",
+                footprint: 700
+            )
+        ]
+        let groups = ProcessGrouping.group(samples)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].name, "Virtual Machine")
+        XCTAssertEqual(groups[0].category, .vm)
+    }
+
+    func testInputMethodAgentsAreNotVirtualMachines() {
+        let samples = [
+            ProcessSample(
+                pid: 1,
+                ppid: 1,
+                uid: 501,
+                name: "TextInputMenuAgent",
+                path: "/System/Library/CoreServices/TextInputMenuAgent.app/Contents/MacOS/TextInputMenuAgent",
+                footprint: 10
+            ),
+            ProcessSample(
+                pid: 2,
+                ppid: 1,
+                uid: 0,
+                name: "imklaunchagent",
+                path: "/System/Library/Frameworks/InputMethodKit.framework/Resources/imklaunchagent",
+                footprint: 10
+            )
+        ]
+        let groups = ProcessGrouping.group(samples)
+        XCTAssertEqual(groups.first { $0.name == "TextInputMenuAgent" }?.category, .app)
+        XCTAssertNil(groups.first { $0.name == "imklaunchagent" })
+        XCTAssertEqual(groups.first { $0.name == "시스템" }?.category, .system)
+        XCTAssertFalse(groups.contains { $0.category == .vm })
+    }
+
+    func testCPUPercentsAreShareOfTheMachine() {
+        let previous = ProcessCPUBaseline(
+            takenAt: Date(timeIntervalSince1970: 0),
+            nanosByPID: [7: 0]
+        )
+        let samples = [
+            ProcessSample(pid: 7, ppid: 1, uid: 501, name: "job", path: "/tmp/job", footprint: 1, cpuNanos: 1_000_000_000)
+        ]
+        let percents = ProcessCPU.percents(
+            previous: previous,
+            samples: samples,
+            now: Date(timeIntervalSince1970: 1),
+            logicalCPU: 10
+        )
+        XCTAssertEqual(percents[7] ?? -1, 10, accuracy: 0.001)
+        XCTAssertTrue(
+            ProcessCPU.percents(previous: previous, samples: samples, now: Date(timeIntervalSince1970: 0.01), logicalCPU: 10).isEmpty
+        )
+    }
+}
+
+final class TreemapPagingTests: XCTestCase {
+    private func items(_ count: Int) -> [TreemapItem] {
+        (1...count).map { index in
+            TreemapItem(
+                id: "\(index)",
+                name: "앱\(index)",
+                value: Double(count - index + 1),
+                category: .app,
+                childCount: 1,
+                pid: Int32(index)
+            )
+        }
+    }
+
+    func testFirstPageKeepsTwentyAndOther() {
+        let page = TreemapPaging.page(items: items(45), offset: 0)
+        XCTAssertEqual(page.count, 21)
+        XCTAssertEqual(page.last?.isOther, true)
+        XCTAssertEqual(page.last?.name, "기타")
+        XCTAssertEqual(page[0].name, "앱1")
+    }
+
+    func testOtherOpensTheNextRankWindow() {
+        let page = TreemapPaging.page(items: items(45), offset: 20)
+        XCTAssertEqual(page.count, 21)
+        XCTAssertEqual(page[0].name, "앱21")
+        XCTAssertEqual(page[19].name, "앱40")
+        XCTAssertEqual(page.last?.isOther, true)
+    }
+
+    func testLastPageHasNoOther() {
+        let page = TreemapPaging.page(items: items(25), offset: 20)
+        XCTAssertEqual(page.count, 5)
+        XCTAssertFalse(page.contains { $0.isOther })
+    }
+
+    func testBreadcrumbs() {
+        XCTAssertEqual(TreemapPaging.breadcrumbs(offset: 0).map(\.title), ["전체"])
+        XCTAssertEqual(TreemapPaging.breadcrumbs(offset: 40).map(\.offset), [0, 20, 40])
+    }
+}
+
+final class SquarifyTests: XCTestCase {
+    func testSingleTileFillsBounds() {
+        let bounds = TreemapRect(x: 0, y: 0, width: 200, height: 100)
+        let tiles = Squarify.layout(values: [(id: "a", value: 5)], in: bounds)
+        XCTAssertEqual(tiles.count, 1)
+        XCTAssertEqual(tiles[0].rect.width, 200, accuracy: 0.001)
+        XCTAssertEqual(tiles[0].rect.height, 100, accuracy: 0.001)
+    }
+
+    func testAreasMatchValues() {
+        let bounds = TreemapRect(x: 0, y: 0, width: 400, height: 200)
+        let tiles = Squarify.layout(
+            values: [(id: "a", value: 3), (id: "b", value: 1), (id: "c", value: 1)],
+            in: bounds
+        )
+        let area = tiles.reduce(0) { $0 + $1.rect.area }
+        XCTAssertEqual(area, bounds.area, accuracy: 1)
+        let a = tiles.first { $0.id == "a" }!
+        let b = tiles.first { $0.id == "b" }!
+        XCTAssertEqual(a.rect.area / b.rect.area, 3, accuracy: 0.05)
+        XCTAssertTrue(tiles.allSatisfy { $0.rect.width > 0 && $0.rect.height > 0 })
+    }
+}
+
+final class TreemapRendererTests: XCTestCase {
+    func testWritesPNG() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("memtree-test-\(UUID().uuidString).png")
+        let tiles = [
+            DrawTile(id: "a", name: "Cursor", valueText: "6.1GB", category: .developer, isOther: false, rect: TreemapRect(x: 0, y: 0, width: 500, height: 560)),
+            DrawTile(id: "other", name: "기타", valueText: "2GB", category: .other, isOther: true, rect: TreemapRect(x: 500, y: 0, width: 300, height: 560))
+        ]
+        try TreemapRenderer.writePNG(tiles, to: url)
+        let data = try Data(contentsOf: url)
+        XCTAssertEqual(Array(data.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            XCTFail("png")
+            return
+        }
+        XCTAssertEqual(image.width, 800)
+        XCTAssertEqual(image.height, 560)
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
+final class ProcessCollectorTests: XCTestCase {
+    func testSelfFootprintAndCPUTimeUnit() {
+        let pid = Int32(ProcessInfo.processInfo.processIdentifier)
+        let me = ProcessCollector.sample().first { $0.pid == pid }
+        XCTAssertNotNil(me)
+        XCTAssertGreaterThan(me?.footprint ?? 0, 1_000_000)
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        let microseconds = UInt64(usage.ru_utime.tv_sec) * 1_000_000 + UInt64(usage.ru_utime.tv_usec)
+            + UInt64(usage.ru_stime.tv_sec) * 1_000_000 + UInt64(usage.ru_stime.tv_usec)
+        let ratio = Double(me?.cpuNanos ?? 0) / Double(max(microseconds, 1))
+        XCTAssertGreaterThan(ratio, 100, "CPU 시간이 나노초가 아닙니다. ratio=\(ratio)")
+        XCTAssertLessThan(ratio, 5_000, "CPU 시간 단위가 예상과 다릅니다. ratio=\(ratio)")
+    }
+}
