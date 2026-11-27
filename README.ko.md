@@ -17,12 +17,26 @@ Electron, Python, 웹뷰는 쓰지 않습니다. 수집은 `ps`나 `top`을 띄�
 
 ### Homebrew (권장)
 
+먼저 tap을 추가한 다음, 짧은 이름으로 설치할 수 있습니다.
+
+```sh
+brew tap alexkme/tap
+brew install memtree
+```
+
+또는 한 줄로 설치할 수 있습니다.
+
 ```sh
 brew install alexkme/tap/memtree
+```
+
+그다음 앱을 켭니다.
+
+```sh
 open "$(brew --prefix memtree)/Memtree.app"
 ```
 
-Homebrew 6부터는 서드파티 tap을 신뢰한다고 알려 줘야 합니다. 위처럼 전체 이름으로 설치하면 tap 전체가 아니라 이 formula만 신뢰합니다. formula는 소스에서 빌드하므로 Xcode 26이 필요하고, 결과물에는 다운로드 격리 표시가 붙지 않습니다. `memtree` 명령은 PATH에 연결됩니다.
+Homebrew 6부터는 서드파티 tap을 신뢰한다고 알려 줘야 합니다. 한 줄 설치는 tap 전체가 아니라 이 formula만 신뢰합니다. 먼저 tap을 추가한 경우에는 짧은 이름이 동작하기 전에 `brew trust --formula alexkme/tap/memtree`가 필요할 수 있습니다. formula는 소스에서 빌드하므로 Xcode 26이 필요하고, 결과물에는 다운로드 격리 표시가 붙지 않습니다. `memtree` 명령은 PATH에 연결됩니다.
 
 ### 직접 내려받기
 
