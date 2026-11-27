@@ -39,3 +39,6 @@ Memtree.app/
 *.swp
 *~
 .idea/
+
+# Local planning notes
+plans/
