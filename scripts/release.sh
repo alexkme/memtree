@@ -67,7 +67,12 @@ die() { echo "error: $*" >&2; exit 1; }
 info() { echo "==> $*"; }
 
 plist_get() { /usr/libexec/PlistBuddy -c "Print :$2" "$1"; }
-plist_set() { /usr/libexec/PlistBuddy -c "Set :$2 $3" "$1"; }
+# Edits the <string> after <key>KEY</key> in place. PlistBuddy would reorder keys and
+# make the release commit noisy, so only the value changes here.
+plist_set() { # file key value
+  PLIST_KEY="$2" PLIST_VALUE="$3" /usr/bin/perl -0pi -e \
+    's|(<key>\Q$ENV{PLIST_KEY}\E</key>\s*<string>)[^<]*(</string>)|$1$ENV{PLIST_VALUE}$2|' "$1"
+}
 
 version_gt() {
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" = "$1" ]
