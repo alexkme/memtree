@@ -109,8 +109,7 @@ final class SettingsWindowController: NSWindowController {
                 window.setFrameOrigin(origin)
             }
         }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        WindowFront.bring(window)
     }
 
     private func build() {

@@ -78,8 +78,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     }
 
     func show() {
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        WindowFront.bring(window)
         reload(waitIfNeeded: baseline == nil)
         scheduleRefresh()
     }

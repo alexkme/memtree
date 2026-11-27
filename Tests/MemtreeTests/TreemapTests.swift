@@ -398,8 +398,8 @@ final class ProcessCollectorTests: XCTestCase {
         let ratio = Double(me?.cpuNanos ?? 0) / Double(max(microseconds, 1))
         XCTAssertNotNil(me?.startedAt)
         XCTAssertLessThan(me?.startedAt ?? .distantFuture, Date().addingTimeInterval(1))
-        XCTAssertGreaterThan(ratio, 100, "CPU 시간이 나노초가 아닙니다. ratio=\(ratio)")
-        XCTAssertLessThan(ratio, 5_000, "CPU 시간 단위가 예상과 다릅니다. ratio=\(ratio)")
+        XCTAssertGreaterThan(ratio, 100, "CPU time is not in nanoseconds. ratio=\(ratio)")
+        XCTAssertLessThan(ratio, 5_000, "CPU time unit is not as expected. ratio=\(ratio)")
     }
 }
 
