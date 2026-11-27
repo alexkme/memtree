@@ -25,11 +25,19 @@ final class CLIParserTests: XCTestCase {
 
     func testTopSortFlags() throws {
         let memory = try CLIParser.parse(["memtree", "top", "--mem"])
-        XCTAssertEqual(memory.command, .top(sort: .memory))
+        XCTAssertEqual(memory.command, .top(sort: .memory, group: nil))
         let cpu = try CLIParser.parse(["memtree", "top", "--cpu"])
-        XCTAssertEqual(cpu.command, .top(sort: .cpu))
+        XCTAssertEqual(cpu.command, .top(sort: .cpu, group: nil))
         let defaultSort = try CLIParser.parse(["memtree", "top"])
-        XCTAssertEqual(defaultSort.command, .top(sort: .memory))
+        XCTAssertEqual(defaultSort.command, .top(sort: .memory, group: nil))
+        let grouped = try CLIParser.parse(["memtree", "top", "--group", "Google Chrome"])
+        XCTAssertEqual(grouped.command, .top(sort: .memory, group: "Google Chrome"))
+    }
+
+    func testTopGroupRequiresName() {
+        XCTAssertThrowsError(try CLIParser.parse(["memtree", "top", "--group"])) { error in
+            XCTAssertEqual(error as? CLIParseError, .missingGroupName)
+        }
     }
 
     func testTreePNG() throws {

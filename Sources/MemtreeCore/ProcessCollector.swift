@@ -31,12 +31,15 @@ public enum ProcessCollector {
 
         var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         let pathLength = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
-        let path = pathLength > 0 ? String(cString: pathBuffer) : ""
+        let path = pathLength > 0 ? String(cString: pathBuffer) : (ProcessArguments.executablePath(pid: pid) ?? "")
 
         var bsd = proc_bsdinfo()
         let bsdSize = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, Int32(MemoryLayout<proc_bsdinfo>.stride))
         let ppid: Int32 = bsdSize > 0 ? Int32(bsd.pbi_ppid) : 0
         let uid: UInt32 = bsdSize > 0 ? bsd.pbi_uid : 0
+        let startedAt: Date? = bsdSize > 0 && bsd.pbi_start_tvsec > 0
+            ? Date(timeIntervalSince1970: TimeInterval(bsd.pbi_start_tvsec) + TimeInterval(bsd.pbi_start_tvusec) / 1_000_000)
+            : nil
 
         var usage = rusage_info_v4()
         let usageResult = withUnsafeMutablePointer(to: &usage) { pointer -> Int32 in
@@ -56,7 +59,8 @@ public enum ProcessCollector {
             name: name,
             path: path,
             footprint: footprint,
-            cpuNanos: cpuNanos
+            cpuNanos: cpuNanos,
+            startedAt: startedAt
         )
     }
 }

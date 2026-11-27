@@ -19,6 +19,20 @@ final class ProcessGroupingTests: XCTestCase {
         XCTAssertEqual(cursor?.footprint, 1_200)
         XCTAssertEqual(cursor?.category, .developer)
         XCTAssertEqual(groups.count, 2)
+        let members = GroupDetail.ordered(chrome?.members ?? [], sort: .memory)
+        XCTAssertEqual(members.map(\.pid), [2, 1])
+        XCTAssertEqual(members[0].name, "Google Chrome Helper")
+        XCTAssertEqual(members[1].cpuPercent, nil)
+        let withCPU = ProcessGrouping.group(samples, cpuPercentByPID: [1: 1.5])
+        let cpuMember = withCPU.first { $0.name == "Google Chrome" }?.members.first { $0.pid == 1 }
+        XCTAssertEqual(cpuMember?.cpuPercent ?? 0, 1.5, accuracy: 0.001)
+        let detail = GroupDetail.text(group: chrome!, sort: .memory)
+        XCTAssertTrue(detail.contains("Google Chrome Helper"))
+        XCTAssertTrue(detail.contains("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
+        let json = TopFormat.json(groups: groups, sort: .memory)
+        XCTAssertTrue(json.contains("\"members\""))
+        XCTAssertEqual(GroupDetail.lookup(groups, query: "chrome"), .found(chrome!))
+        XCTAssertEqual(GroupDetail.lookup(groups, query: "o"), .ambiguous(["Cursor", "Google Chrome"]))
     }
 
     func testVMChildrenJoinParent() {
@@ -34,6 +48,26 @@ final class ProcessGroupingTests: XCTestCase {
         XCTAssertEqual(groups[0].childCount, 2)
     }
 
+    func testUnreadablePathDoesNotInheritTheWorkingDirectory() {
+        let samples = [
+            ProcessSample(pid: 10, ppid: 1, uid: 501, name: "chrome_crashpad_handler", path: "", footprint: 10),
+            ProcessSample(pid: 11, ppid: 1, uid: 501, name: "memtree", path: "/tmp/memtree", footprint: 20)
+        ]
+        let groups = ProcessGrouping.group(samples)
+        let crashpad = groups.first { $0.members.contains { $0.pid == 10 } }
+        XCTAssertEqual(crashpad?.name, "chrome_crashpad_handler")
+        XCTAssertEqual(groups.first { $0.members.contains { $0.pid == 11 } }?.name, "memtree")
+        let recovered = ProcessSample(
+            pid: 12,
+            ppid: 1,
+            uid: 501,
+            name: "chrome_crashpad_handler",
+            path: "/Applications/OpenBot.app/Contents/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler",
+            footprint: 5
+        )
+        XCTAssertEqual(ProcessGrouping.group([recovered])[0].name, "OpenBot")
+    }
+
     func testUnrelatedChildStaysSeparateAndSystemIsGrouped() {
         let samples = [
             ProcessSample(pid: 0, ppid: 0, uid: 0, name: "kernel_task", path: "", footprint: nil),
@@ -42,7 +76,7 @@ final class ProcessGroupingTests: XCTestCase {
             ProcessSample(pid: 31, ppid: 30, uid: 501, name: "node", path: "/usr/local/bin/node", footprint: 40)
         ]
         let groups = ProcessGrouping.group(samples)
-        let system = groups.first { $0.name == "시스템" }
+        let system = groups.first { $0.name == "System" }
         XCTAssertEqual(system?.unreadableCount, 1)
         XCTAssertEqual(system?.footprint, 50)
         XCTAssertEqual(system?.category, .system)
@@ -115,7 +149,7 @@ final class ProcessGroupingTests: XCTestCase {
         let groups = ProcessGrouping.group(samples)
         XCTAssertEqual(groups.first { $0.name == "TextInputMenuAgent" }?.category, .app)
         XCTAssertNil(groups.first { $0.name == "imklaunchagent" })
-        XCTAssertEqual(groups.first { $0.name == "시스템" }?.category, .system)
+        XCTAssertEqual(groups.first { $0.name == "System" }?.category, .system)
         XCTAssertFalse(groups.contains { $0.category == .vm })
     }
 
@@ -158,7 +192,7 @@ final class TreemapPagingTests: XCTestCase {
         let page = TreemapPaging.page(items: items(45), offset: 0)
         XCTAssertEqual(page.count, 21)
         XCTAssertEqual(page.last?.isOther, true)
-        XCTAssertEqual(page.last?.name, "기타")
+        XCTAssertEqual(page.last?.name, "Other")
         XCTAssertEqual(page[0].name, "앱1")
     }
 
@@ -176,9 +210,83 @@ final class TreemapPagingTests: XCTestCase {
         XCTAssertFalse(page.contains { $0.isOther })
     }
 
+    func testLargerPageDrawsFortyBeforeOther() {
+        let page = TreemapPaging.page(items: items(70), offset: 0, pageSize: 40)
+        XCTAssertEqual(page.count, 41)
+        XCTAssertEqual(page[39].name, "앱40")
+        XCTAssertEqual(page.last?.isOther, true)
+        XCTAssertEqual(TreemapPaging.breadcrumbs(offset: 40, pageSize: 40).map(\.offset), [0, 40])
+        let area = 960.0 * 520.0
+        XCTAssertEqual(TreemapCount.dynamicCount(area: area, coefficient: 0.04), 28)
+        XCTAssertEqual(TreemapCount.dynamicCount(area: 0, coefficient: 0.04), TreemapPaging.pageSize)
+        XCTAssertEqual(TreemapCount.dynamicCount(area: 10_000_000, coefficient: 1), TreemapCount.maximum)
+        XCTAssertEqual(TreemapCount.clampedCoefficient(0.001), TreemapCount.minimumCoefficient)
+    }
+
     func testBreadcrumbs() {
-        XCTAssertEqual(TreemapPaging.breadcrumbs(offset: 0).map(\.title), ["전체"])
+        XCTAssertEqual(TreemapPaging.breadcrumbs(offset: 0).map(\.title), ["All"])
         XCTAssertEqual(TreemapPaging.breadcrumbs(offset: 40).map(\.offset), [0, 20, 40])
+    }
+}
+
+final class ProcessArgumentTests: XCTestCase {
+    func testParsesArgumentsAndStopsBeforeTheEnvironment() {
+        var data = [UInt8]()
+        data.append(contentsOf: [2, 0, 0, 0])
+        data.append(contentsOf: Array("exec-path".utf8))
+        data.append(0)
+        data.append(0)
+        data.append(contentsOf: Array("prog".utf8))
+        data.append(0)
+        data.append(contentsOf: Array("file name.js".utf8))
+        data.append(0)
+        data.append(contentsOf: Array("ENV=secret".utf8))
+        data.append(0)
+        XCTAssertEqual(ProcessArguments.executablePath(parsing: data), nil)
+        var absolute = [UInt8]()
+        absolute.append(contentsOf: [1, 0, 0, 0])
+        absolute.append(contentsOf: Array("/Applications/OpenBot.app/Helpers/chrome_crashpad_handler".utf8))
+        absolute.append(0)
+        XCTAssertEqual(
+            ProcessArguments.executablePath(parsing: absolute),
+            "/Applications/OpenBot.app/Helpers/chrome_crashpad_handler"
+        )
+        XCTAssertEqual(ProcessArguments.argv(parsing: data), ["prog", "file name.js"])
+        XCTAssertEqual(ProcessArguments.display(["prog", "file name.js"]), "\"file name.js\"")
+        XCTAssertEqual(ProcessArguments.display(["prog"]), "—")
+        XCTAssertEqual(ProcessArguments.display(nil), "Unknown")
+    }
+
+    func testDetailSortsByMemoryPathAndElapsed() {
+        let older = Date(timeIntervalSince1970: 1_000)
+        let newer = Date(timeIntervalSince1970: 5_000)
+        let members = [
+            GroupMember(pid: 1, uid: 1, name: "b", path: "/tmp/b", footprint: 10, cpuPercent: 1, startedAt: newer),
+            GroupMember(pid: 2, uid: 1, name: "a", path: "/tmp/a", footprint: 50, cpuPercent: 9, startedAt: older),
+            GroupMember(pid: 3, uid: 1, name: "c", path: "/tmp/c", footprint: nil, cpuPercent: nil, startedAt: nil)
+        ]
+        XCTAssertEqual(GroupDetail.ordered(members, sort: MemberSort(order: .memory, ascending: true)).map(\.pid), [3, 1, 2])
+        XCTAssertEqual(GroupDetail.ordered(members, sort: MemberSort(order: .cpu, ascending: false)).map(\.pid), [2, 1, 3])
+        XCTAssertEqual(GroupDetail.ordered(members, sort: MemberSort(order: .path, ascending: true)).map(\.pid), [2, 1, 3])
+        XCTAssertEqual(GroupDetail.ordered(members, sort: MemberSort(order: .elapsed, ascending: false)).map(\.pid), [2, 1, 3])
+        XCTAssertEqual(ElapsedFormat.string(since: newer, now: newer.addingTimeInterval(45)), "45s")
+        XCTAssertEqual(ElapsedFormat.string(since: newer, now: newer.addingTimeInterval(3_600 + 120)), "1h 2m")
+        XCTAssertEqual(ElapsedFormat.string(since: newer, now: newer.addingTimeInterval(86_400 * 2 + 3_600)), "2d 1h")
+        XCTAssertEqual(ElapsedFormat.string(since: nil, now: newer), "—")
+    }
+
+    func testCurrentUserNameAndSignalGuards() {
+        let name = AccountName.display(uid: getuid())
+        XCTAssertFalse(name.isEmpty)
+        XCTAssertEqual(ProcessSignal.send(pid: 0, signal: SIGTERM), .rejected)
+        XCTAssertEqual(ProcessSignal.send(pid: 1, signal: SIGKILL), .rejected)
+        XCTAssertEqual(ProcessSignal.send(pid: 50, signal: SIGINT), .rejected)
+    }
+
+    func testSelfArgumentsAreReadable() {
+        let argv = ProcessArguments.argv(pid: Int32(ProcessInfo.processInfo.processIdentifier))
+        XCTAssertNotNil(argv)
+        XCTAssertFalse(argv?.first?.isEmpty ?? true)
     }
 }
 
@@ -261,7 +369,7 @@ final class TreemapRendererTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("memtree-test-\(UUID().uuidString).png")
         let tiles = [
             DrawTile(id: "a", name: "Cursor", valueText: "6.1GB", category: .developer, isOther: false, rect: TreemapRect(x: 0, y: 0, width: 500, height: 560)),
-            DrawTile(id: "other", name: "기타", valueText: "2GB", category: .other, isOther: true, rect: TreemapRect(x: 500, y: 0, width: 300, height: 560))
+            DrawTile(id: "other", name: "Other", valueText: "2GB", category: .other, isOther: true, rect: TreemapRect(x: 500, y: 0, width: 300, height: 560))
         ]
         try TreemapRenderer.writePNG(tiles, to: url)
         let data = try Data(contentsOf: url)
@@ -288,6 +396,8 @@ final class ProcessCollectorTests: XCTestCase {
         let microseconds = UInt64(usage.ru_utime.tv_sec) * 1_000_000 + UInt64(usage.ru_utime.tv_usec)
             + UInt64(usage.ru_stime.tv_sec) * 1_000_000 + UInt64(usage.ru_stime.tv_usec)
         let ratio = Double(me?.cpuNanos ?? 0) / Double(max(microseconds, 1))
+        XCTAssertNotNil(me?.startedAt)
+        XCTAssertLessThan(me?.startedAt ?? .distantFuture, Date().addingTimeInterval(1))
         XCTAssertGreaterThan(ratio, 100, "CPU 시간이 나노초가 아닙니다. ratio=\(ratio)")
         XCTAssertLessThan(ratio, 5_000, "CPU 시간 단위가 예상과 다릅니다. ratio=\(ratio)")
     }

@@ -1,5 +1,24 @@
 import Foundation
 
+public enum ElapsedFormat {
+    /// 시작 시각부터 `now`까지의 경과. 시작을 모르면 "—".
+    public static func string(since start: Date?, now: Date = Date()) -> String {
+        guard let start else { return "—" }
+        let seconds = max(0, Int(now.timeIntervalSince(start)))
+        let days = seconds / 86_400
+        let hours = (seconds % 86_400) / 3_600
+        let minutes = (seconds % 3_600) / 60
+        if days > 0 {
+            return hours > 0 ? "\(days)d \(hours)h" : "\(days)d"
+        }
+        if hours > 0 {
+            return minutes > 0 ? "\(hours)h \(minutes)m" : "\(hours)h"
+        }
+        if minutes > 0 { return "\(minutes)m" }
+        return "\(seconds)s"
+    }
+}
+
 public enum StatusFormat {
     public static func menuTitle(percent: Int, cpu: Double?, showCPU: Bool) -> String {
         guard showCPU, let cpu else { return "\(percent)%" }

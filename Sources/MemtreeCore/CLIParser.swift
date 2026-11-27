@@ -13,7 +13,7 @@ public enum HistoryBucket: String, Equatable, Sendable {
 public enum CLICommand: Equatable, Sendable {
     case help
     case status
-    case top(sort: TopSort)
+    case top(sort: TopSort, group: String?)
     case tree(png: String, openAfterWrite: Bool, cpu: Bool)
     case history(bucket: HistoryBucket)
 }
@@ -31,6 +31,7 @@ public struct CLIInvocation: Equatable, Sendable {
 public enum CLIParseError: Error, Equatable, Sendable {
     case missingPNGPath
     case missingHistoryBucket
+    case missingGroupName
     case unknownCommand(String)
 }
 
@@ -47,12 +48,19 @@ public enum CLIParser {
         var png: String?
         var openAfterWrite = false
         var bucket: HistoryBucket?
+        var groupName: String?
         var expectPNG = false
+        var expectGroup = false
 
         for token in tokens {
             if expectPNG {
                 png = token
                 expectPNG = false
+                continue
+            }
+            if expectGroup {
+                groupName = token
+                expectGroup = false
                 continue
             }
             switch token {
@@ -68,6 +76,8 @@ public enum CLIParser {
                 openAfterWrite = true
             case "--png":
                 expectPNG = true
+            case "--group":
+                expectGroup = true
             case "--1m":
                 bucket = .oneMinute
             case "--5m":
@@ -86,6 +96,9 @@ public enum CLIParser {
         if expectPNG {
             throw CLIParseError.missingPNGPath
         }
+        if expectGroup {
+            throw CLIParseError.missingGroupName
+        }
 
         switch command {
         case nil, "help":
@@ -93,7 +106,7 @@ public enum CLIParser {
         case "status":
             return CLIInvocation(json: json, command: .status)
         case "top":
-            return CLIInvocation(json: json, command: .top(sort: sort))
+            return CLIInvocation(json: json, command: .top(sort: sort, group: groupName))
         case "tree":
             guard let png else { throw CLIParseError.missingPNGPath }
             return CLIInvocation(
@@ -111,18 +124,19 @@ public enum CLIParser {
 
 public enum CLIHelp {
     public static let text = """
-    memtree — 메뉴바에 메모리 사용량을 보여주는 가벼운 도구
+    memtree — a small menu bar memory tool
 
-    사용법:
-      memtree                       메뉴바 앱을 실행합니다
-      memtree status                메모리, 압력, 스왑, CPU
-      memtree top [--mem|--cpu]     앱 그룹 상위 목록
-      memtree tree --png <파일> [--open] [--cpu]
-      memtree history --1m|--5m     링 버퍼 요약
-      memtree --json <명령>         JSON으로 출력
+    Usage:
+      memtree                       Run the menu bar app
+      memtree status                Memory, pressure, swap, CPU
+      memtree top [--mem|--cpu] [--group <name>]
+                                    Top app groups. --group lists that group's processes
+      memtree tree --png <file> [--open] [--cpu]
+      memtree history --1m|--5m     Ring buffer summary
+      memtree --json <command>      Print JSON
       memtree --help
 
-    설치 링크: ~/.local/bin/memtree
+    Install link: ~/.local/bin/memtree
     """
 }
 
@@ -130,11 +144,13 @@ extension CLIParseError: CustomStringConvertible {
     public var description: String {
         switch self {
         case .missingPNGPath:
-            return "tree 명령에는 --png <파일>이 필요합니다."
+            return "tree requires --png <file>."
         case .missingHistoryBucket:
-            return "history 명령에는 --1m 또는 --5m이 필요합니다."
+            return "history requires --1m or --5m."
+        case .missingGroupName:
+            return "top --group requires a group name."
         case let .unknownCommand(name):
-            return "알 수 없는 인자입니다: \(name)"
+            return "Unknown argument: \(name)"
         }
     }
 }

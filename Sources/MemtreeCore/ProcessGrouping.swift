@@ -8,6 +8,7 @@ public struct ProcessSample: Equatable, Sendable {
     public var path: String
     public var footprint: UInt64?
     public var cpuNanos: UInt64?
+    public var startedAt: Date?
 
     public init(
         pid: Int32,
@@ -16,7 +17,8 @@ public struct ProcessSample: Equatable, Sendable {
         name: String,
         path: String,
         footprint: UInt64?,
-        cpuNanos: UInt64? = nil
+        cpuNanos: UInt64? = nil,
+        startedAt: Date? = nil
     ) {
         self.pid = pid
         self.ppid = ppid
@@ -25,6 +27,7 @@ public struct ProcessSample: Equatable, Sendable {
         self.path = path
         self.footprint = footprint
         self.cpuNanos = cpuNanos
+        self.startedAt = startedAt
     }
 }
 
@@ -37,6 +40,38 @@ public enum ProcessCategory: String, Codable, Equatable, Sendable {
     case other
 }
 
+public struct GroupMember: Equatable, Sendable {
+    public var pid: Int32
+    public var uid: UInt32
+    public var name: String
+    public var path: String
+    public var footprint: UInt64?
+    public var cpuPercent: Double?
+    public var startedAt: Date?
+    /// argv. nil이면 아직 읽지 않았거나 권한이 없다.
+    public var arguments: [String]?
+
+    public init(
+        pid: Int32,
+        uid: UInt32,
+        name: String,
+        path: String,
+        footprint: UInt64?,
+        cpuPercent: Double?,
+        startedAt: Date? = nil,
+        arguments: [String]? = nil
+    ) {
+        self.pid = pid
+        self.uid = uid
+        self.name = name
+        self.path = path
+        self.footprint = footprint
+        self.cpuPercent = cpuPercent
+        self.startedAt = startedAt
+        self.arguments = arguments
+    }
+}
+
 public struct ProcessGroup: Equatable, Sendable {
     public var id: String
     public var name: String
@@ -46,6 +81,7 @@ public struct ProcessGroup: Equatable, Sendable {
     public var childCount: Int
     public var pids: [Int32]
     public var unreadableCount: Int
+    public var members: [GroupMember]
 
     public init(
         id: String,
@@ -55,7 +91,8 @@ public struct ProcessGroup: Equatable, Sendable {
         cpuPercent: Double?,
         childCount: Int,
         pids: [Int32],
-        unreadableCount: Int
+        unreadableCount: Int,
+        members: [GroupMember] = []
     ) {
         self.id = id
         self.name = name
@@ -65,6 +102,7 @@ public struct ProcessGroup: Equatable, Sendable {
         self.childCount = childCount
         self.pids = pids
         self.unreadableCount = unreadableCount
+        self.members = members
     }
 }
 
@@ -109,6 +147,20 @@ public enum ProcessGrouping {
                 bucket.cpu = (bucket.cpu ?? 0) + cpu
             }
             bucket.pids.append(sample.pid)
+            let memberName = sample.name.isEmpty
+                ? readableName(executable: executableName(sample.path), processName: sample.name)
+                : sample.name
+            bucket.members.append(
+                GroupMember(
+                    pid: sample.pid,
+                    uid: sample.uid,
+                    name: memberName,
+                    path: sample.path,
+                    footprint: sample.footprint,
+                    cpuPercent: cpuPercentByPID[sample.pid],
+                    startedAt: sample.startedAt
+                )
+            )
             buckets[key.id] = bucket
         }
         return buckets.values
@@ -137,7 +189,7 @@ public enum ProcessGrouping {
 
     static func preliminary(_ sample: ProcessSample) -> GroupKey {
         if sample.pid == 0 || sample.name == "kernel_task" {
-            return GroupKey(id: "system", name: "시스템", category: .system)
+            return GroupKey(id: "system", name: "System", category: .system)
         }
         if let bundleName = BundlePath.bundleFileName(sample.path) {
             let name = URL(fileURLWithPath: bundleName).deletingPathExtension().lastPathComponent
@@ -147,22 +199,28 @@ public enum ProcessGrouping {
                 category: category(name: name, path: sample.path, bundled: true)
             )
         }
-        let executable = URL(fileURLWithPath: sample.path).lastPathComponent
+        // 빈 경로는 현재 작업 폴더로 풀리므로, 읽지 못한 프로세스가 그 폴더 이름으로 묶이면 안 된다.
+        let executable = executableName(sample.path)
         let name = Self.readableName(executable: executable, processName: sample.name)
         if isVirtualMachine(name, sample.path) || isVirtualMachine(sample.name, sample.path) {
             return GroupKey(id: "vm:\(name.lowercased())", name: name, category: .vm)
         }
         if isSystem(sample) {
-            return GroupKey(id: "system", name: "시스템", category: .system)
+            return GroupKey(id: "system", name: "System", category: .system)
         }
         return GroupKey(id: "proc:\(name)", name: name, category: .other)
+    }
+
+    static func executableName(_ path: String) -> String {
+        guard !path.isEmpty else { return "" }
+        return URL(fileURLWithPath: path).lastPathComponent
     }
 
     static func readableName(executable: String, processName: String) -> String {
         if executable == "com.apple.Virtualization.VirtualMachine" { return "Virtual Machine" }
         if !executable.isEmpty { return executable }
         if !processName.isEmpty { return processName }
-        return "알 수 없음"
+        return "Unknown"
     }
 
     static func isSystem(_ sample: ProcessSample) -> Bool {
@@ -214,6 +272,7 @@ private struct Accumulator {
     var cpu: Double?
     var pids: [Int32] = []
     var unreadable = 0
+    var members: [GroupMember] = []
 
     func group() -> ProcessGroup {
         ProcessGroup(
@@ -224,7 +283,8 @@ private struct Accumulator {
             cpuPercent: cpu,
             childCount: pids.count,
             pids: pids,
-            unreadableCount: unreadable
+            unreadableCount: unreadable,
+            members: members
         )
     }
 }
