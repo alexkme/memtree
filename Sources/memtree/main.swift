@@ -15,14 +15,10 @@ enum CLIMain {
     static func run(_ arguments: [String]) -> Int32 {
         do {
             let invocation = try CLIParser.parse(arguments)
-            switch invocation.command {
-            case .help:
-                print(CLIHelp.text)
-                return 0
-            case .status, .top, .tree, .history:
-                fputs("이 명령은 아직 준비되지 않았습니다.\n", stderr)
-                return 1
-            }
+            let result = CLIRunner.execute(invocation)
+            if !result.stdout.isEmpty { print(result.stdout, terminator: result.stdout.hasSuffix("\n") ? "" : "\n") }
+            if !result.stderr.isEmpty { fputs(result.stderr, stderr) }
+            return result.code
         } catch let error as CLIParseError {
             fputs("\(error.description)\n\n\(CLIHelp.text)\n", stderr)
             return 2
