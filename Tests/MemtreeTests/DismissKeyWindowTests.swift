@@ -23,6 +23,37 @@ final class DismissKeyWindowTests: XCTestCase {
         XCTAssertTrue(probe.closed)
     }
 
+    func testOpeningDoesNotFocusAControl() {
+        let window = DismissKeyWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: true
+        )
+        window.isReleasedWhenClosed = false
+        let probe = CloseProbe()
+        window.delegate = probe
+        let button = NSButton(title: "Parent (1)", target: nil, action: nil)
+        button.isBordered = false
+        button.frame = NSRect(x: 20, y: 40, width: 180, height: 24)
+        let field = NSTextField(labelWithString: "/tmp/process")
+        field.isSelectable = true
+        field.frame = NSRect(x: 20, y: 80, width: 220, height: 20)
+        window.contentView?.addSubview(button)
+        window.contentView?.addSubview(field)
+        window.initialFirstResponder = button
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+
+        XCTAssertFalse(window.initialFirstResponder is NSButton)
+        XCTAssertFalse(window.initialFirstResponder is NSTextField)
+        XCTAssertFalse(window.firstResponder is NSButton)
+        XCTAssertFalse(window.firstResponder is NSTextField)
+
+        window.sendEvent(keyDown(window: window, keyCode: PanelCloseCommand.escapeKeyCode, characters: "ㄱ"))
+        XCTAssertTrue(probe.closed)
+    }
+
     func testOtherKeysStayWithTheTextView() {
         let window = sampleWindow()
         let probe = CloseProbe()

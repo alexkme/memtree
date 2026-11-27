@@ -330,6 +330,7 @@ public enum GroupDetail {
                 "name": member.name,
                 "path": member.path,
                 "pid": member.pid,
+                "ppid": member.ppid,
                 "startedAt": member.startedAt.map { NSNumber(value: $0.timeIntervalSince1970) } ?? NSNull(),
                 "uid": member.uid,
                 "user": AccountName.display(uid: member.uid)

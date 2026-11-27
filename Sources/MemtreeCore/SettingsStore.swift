@@ -110,6 +110,14 @@ public final class SettingsStore: @unchecked Sendable {
         )
     }
 
+    public func loadProcessListStyle() -> ProcessListStyle {
+        ProcessListStyle.resolved(defaults.string(forKey: ProcessListStyle.storageKey))
+    }
+
+    public func saveProcessListStyle(_ style: ProcessListStyle) {
+        defaults.set(style.rawValue, forKey: ProcessListStyle.storageKey)
+    }
+
     public func save(_ settings: AppSettings) {
         let normalized = AppSettings.normalized(
             showCPU: settings.showCPU,

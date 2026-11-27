@@ -88,6 +88,8 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
     private func build(in window: NSWindow) {
         guard let content = window.contentView else { return }
         parentButton.isBordered = false
+        parentButton.focusRingType = .none
+        parentButton.refusesFirstResponder = true
         parentButton.target = self
         parentButton.action = #selector(openParent)
         parentButton.alignment = .left

@@ -23,9 +23,17 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private var searchHits: [TreemapSearchHit] = []
     private var searchHeight: NSLayoutConstraint?
     private let hoverTip = HoverTip()
-    private let detailSource = DetailTableSource()
+    private let detailSource = DetailOutlineSource()
     private let detailScroll = NSScrollView()
-    private let detailTable = NSTableView()
+    private let detailTable = NSOutlineView()
+    private let listStyleControl = NSSegmentedControl(
+        labels: ["List", "Tree"],
+        trackingMode: .selectOne,
+        target: nil,
+        action: nil
+    )
+    private let settingsStore = SettingsStore(defaults: .standard)
+    private var listStyle = ProcessListStyle.list
     private let quitButton = NSButton(title: "Quit", target: nil, action: nil)
     private let forceButton = NSButton(title: "Force Quit", target: nil, action: nil)
     private let detailMenu = NSMenu()
@@ -487,6 +495,12 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     }
 
     private func installDetailWindow() {
+        listStyle = settingsStore.loadProcessListStyle()
+        listStyleControl.selectedSegment = listStyle == .tree ? 1 : 0
+        listStyleControl.target = self
+        listStyleControl.action = #selector(listStyleChanged)
+        listStyleControl.controlSize = .small
+        listStyleControl.setContentHuggingPriority(.required, for: .horizontal)
         detailScroll.translatesAutoresizingMaskIntoConstraints = false
         detailScroll.hasVerticalScroller = true
         detailScroll.hasHorizontalScroller = true
@@ -508,11 +522,14 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             column.minWidth = 48
             column.width = spec.2
             if spec.0 == "args" { column.resizingMask = .autoresizingMask }
+            if spec.0 == "name" { detailTable.outlineTableColumn = column }
             if sortable.contains(spec.0) {
                 column.sortDescriptorPrototype = NSSortDescriptor(key: spec.0, ascending: spec.0 == "path")
             }
             detailTable.addTableColumn(column)
         }
+        detailTable.indentationPerLevel = 16
+        detailTable.autoresizesOutlineColumn = false
         detailTable.headerView = NSTableHeaderView()
         detailTable.usesAlternatingRowBackgroundColors = true
         detailTable.rowHeight = 22
@@ -565,15 +582,19 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 920, height: 420))
         quitButton.translatesAutoresizingMaskIntoConstraints = false
         forceButton.translatesAutoresizingMaskIntoConstraints = false
+        listStyleControl.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(listStyleControl)
         root.addSubview(detailScroll)
         root.addSubview(quitButton)
         root.addSubview(forceButton)
         NSLayoutConstraint.activate([
+            listStyleControl.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
+            listStyleControl.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             forceButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             forceButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
             quitButton.trailingAnchor.constraint(equalTo: forceButton.leadingAnchor, constant: -8),
             quitButton.centerYAnchor.constraint(equalTo: forceButton.centerYAnchor),
-            detailScroll.topAnchor.constraint(equalTo: root.topAnchor),
+            detailScroll.topAnchor.constraint(equalTo: listStyleControl.bottomAnchor, constant: 6),
             detailScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             detailScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             detailScroll.bottomAnchor.constraint(equalTo: quitButton.topAnchor, constant: -8)
@@ -723,21 +744,28 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private func refreshDetail(bringForward: Bool = false) {
         guard let dialog = detailWindow else { return }
         guard let id = detailGroupID else { return }
+        let keep = selectedMember?.pid
         if let group = groups.first(where: { $0.id == id }) {
             if !detailSortPinned {
                 detailSort = MemberSort.matching(mode == .cpu ? .cpu : .memory)
             }
-            detailSource.rows = GroupDetail.presented(group.members, sort: detailSort)
+            detailSource.show(
+                GroupDetail.presented(group.members, sort: detailSort),
+                style: listStyle,
+                sort: detailSort,
+                groupID: id
+            )
             dialog.title = "\(group.name) · \(group.childCount) processes"
             applySortIndicator(detailSort)
         } else {
-            detailSource.rows = []
+            detailSource.reset()
         }
-        let keep = selectedMember?.pid
+        detailSource.suppressSelection = true
         detailTable.reloadData()
-        if let keep, let index = detailSource.rows.firstIndex(where: { $0.pid == keep }) {
-            detailTable.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-        } else {
+        detailSource.restoreExpansion(in: detailTable)
+        detailSource.suppressSelection = false
+        let revealed = keep.map { detailSource.reveal(pid: $0, in: detailTable) } ?? false
+        if !revealed {
             selectedMember = nil
             quitButton.isEnabled = false
             forceButton.isEnabled = false
@@ -771,10 +799,10 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === detailMenu else { return }
         let row = detailTable.clickedRow
-        if detailSource.rows.indices.contains(row) {
+        if detailSource.member(in: detailTable, at: row) != nil {
             detailTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
-        let enabled = detailSource.rows.indices.contains(row)
+        let enabled = detailSource.member(in: detailTable, at: row) != nil
         menu.items.forEach { $0.isEnabled = enabled }
     }
 
@@ -782,10 +810,17 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         confirmSignal(SIGTERM)
     }
 
+    @objc private func listStyleChanged() {
+        let next: ProcessListStyle = listStyleControl.selectedSegment == 1 ? .tree : .list
+        guard next != listStyle else { return }
+        listStyle = next
+        settingsStore.saveProcessListStyle(next)
+        refreshDetail()
+    }
+
     @objc private func inspectClickedRow() {
-        let row = detailTable.clickedRow
-        guard detailSource.rows.indices.contains(row) else { return }
-        ProcessInspectorController.show(pid: detailSource.rows[row].pid)
+        guard let member = detailSource.member(in: detailTable, at: detailTable.clickedRow) else { return }
+        ProcessInspectorController.show(pid: member.pid)
     }
 
     @objc private func inspectSelected() {
@@ -892,7 +927,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         if let closing = notification.object as? NSWindow, closing === detailWindow {
             detailGroupID = nil
             detailSortPinned = false
-            detailSource.rows = []
+            detailSource.reset()
             window?.removeChildWindow(closing)
             return
         }
@@ -901,7 +936,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         refreshTimer = nil
         hoverTip.hide()
         detailGroupID = nil
-        detailSource.rows = []
+        detailSource.reset()
         detailWindow?.close()
         groups = []
         baseline = nil
@@ -1188,19 +1223,106 @@ final class TreemapCanvasView: NSView {
 }
 
 @MainActor
-private final class DetailTableSource: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-    var rows: [GroupMember] = []
+private final class DetailNode: NSObject {
+    let node: ProcessTreeNode
+    let children: [DetailNode]
+    weak var parent: DetailNode?
+    var member: GroupMember { node.member }
+
+    init(_ node: ProcessTreeNode) {
+        self.node = node
+        children = node.children.map(DetailNode.init)
+        super.init()
+        for child in children {
+            child.parent = self
+        }
+    }
+}
+
+@MainActor
+private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     var onSelection: ((GroupMember?) -> Void)?
     var onSort: ((String, Bool) -> Void)?
     var suppressSortCallback = false
+    var suppressSelection = false
+    private(set) var style = ProcessListStyle.list
+    private var groupID: String?
+    private var roots: [DetailNode] = []
+    private var byPID: [Int32: DetailNode] = [:]
+    private var expanded = Set<Int32>()
 
-    func numberOfRows(in tableView: NSTableView) -> Int {
-        rows.count
+    func show(_ members: [GroupMember], style: ProcessListStyle, sort: MemberSort, groupID: String) {
+        if self.groupID != groupID {
+            self.groupID = groupID
+            expanded.removeAll()
+        }
+        self.style = style
+        switch style {
+        case .list:
+            roots = members.map {
+                DetailNode(ProcessTreeNode(member: $0, children: [], totalFootprint: $0.footprint, totalCPU: $0.cpuPercent))
+            }
+        case .tree:
+            roots = ProcessTree.build(members, sort: sort).map(DetailNode.init)
+        }
+        reindex()
     }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+    func reset() {
+        groupID = nil
+        roots = []
+        byPID = [:]
+        expanded.removeAll()
+    }
+
+    func restoreExpansion(in outline: NSOutlineView) {
+        expand(roots, in: outline)
+    }
+
+    @discardableResult
+    func reveal(pid: Int32, in outline: NSOutlineView) -> Bool {
+        guard let node = byPID[pid] else { return false }
+        var chain: [DetailNode] = []
+        var cursor = node.parent
+        while let current = cursor {
+            chain.append(current)
+            cursor = current.parent
+        }
+        for ancestor in chain.reversed() {
+            expanded.insert(ancestor.member.pid)
+            outline.expandItem(ancestor)
+        }
+        let row = outline.row(forItem: node)
+        guard row >= 0 else { return false }
+        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        outline.scrollRowToVisible(row)
+        return true
+    }
+
+    func member(in outline: NSOutlineView, at row: Int) -> GroupMember? {
+        guard row >= 0, let node = outline.item(atRow: row) as? DetailNode else { return nil }
+        return node.member
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        guard let node = item as? DetailNode else { return roots.count }
+        return node.children.count
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        guard let node = item as? DetailNode else { return roots[index] }
+        return node.children[index]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        guard let node = item as? DetailNode else { return false }
+        return !node.children.isEmpty
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let node = item as? DetailNode else { return nil }
         let identifier = tableColumn?.identifier ?? NSUserInterfaceItemIdentifier("name")
-        let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView ?? {
+        let cell = outlineView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView ?? {
             let created = NSTableCellView()
             let field = NSTextField(labelWithString: "")
             field.lineBreakMode = .byTruncatingMiddle
@@ -1209,46 +1331,92 @@ private final class DetailTableSource: NSObject, NSTableViewDataSource, NSTableV
             created.addSubview(field)
             created.textField = field
             NSLayoutConstraint.activate([
-                field.leadingAnchor.constraint(equalTo: created.leadingAnchor, constant: 6),
+                field.leadingAnchor.constraint(equalTo: created.leadingAnchor, constant: 4),
                 field.trailingAnchor.constraint(equalTo: created.trailingAnchor, constant: -4),
                 field.centerYAnchor.constraint(equalTo: created.centerYAnchor)
             ])
             return created
         }()
-        cell.textField?.stringValue = text(rows[row], column: identifier.rawValue)
+        let collapsed = style == .tree && !node.node.children.isEmpty && !outlineView.isItemExpanded(node)
+        cell.textField?.stringValue = text(node, column: identifier.rawValue, includingDescendants: collapsed)
         cell.textField?.lineBreakMode = identifier.rawValue == "path" ? .byTruncatingMiddle : .byTruncatingTail
         return cell
     }
 
-    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-        guard !suppressSortCallback, let descriptor = tableView.sortDescriptors.first, let key = descriptor.key else { return }
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        guard let outline = notification.object as? NSOutlineView, let node = node(from: notification) else { return }
+        expanded.insert(node.member.pid)
+        reloadRow(of: node, in: outline)
+    }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        guard let outline = notification.object as? NSOutlineView, let node = node(from: notification) else { return }
+        expanded.remove(node.member.pid)
+        reloadRow(of: node, in: outline)
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        guard !suppressSortCallback, let descriptor = outlineView.sortDescriptors.first, let key = descriptor.key else { return }
         onSort?(key, descriptor.ascending)
     }
 
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        guard let table = notification.object as? NSTableView else { return }
-        let row = table.selectedRow
-        onSelection?(rows.indices.contains(row) ? rows[row] : nil)
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !suppressSelection, let outline = notification.object as? NSOutlineView else { return }
+        onSelection?(member(in: outline, at: outline.selectedRow))
     }
 
-    private func text(_ member: GroupMember, column: String) -> String {
+    private func reloadRow(of node: DetailNode, in outline: NSOutlineView) {
+        let row = outline.row(forItem: node)
+        guard row >= 0 else { return }
+        outline.reloadData(
+            forRowIndexes: IndexSet(integer: row),
+            columnIndexes: IndexSet(integersIn: 0..<outline.tableColumns.count)
+        )
+    }
+
+    private func expand(_ nodes: [DetailNode], in outline: NSOutlineView) {
+        for node in nodes where expanded.contains(node.member.pid) {
+            outline.expandItem(node)
+            expand(node.children, in: outline)
+        }
+    }
+
+    private func reindex() {
+        var index: [Int32: DetailNode] = [:]
+        func walk(_ nodes: [DetailNode]) {
+            for node in nodes {
+                index[node.member.pid] = node
+                walk(node.children)
+            }
+        }
+        walk(roots)
+        byPID = index
+    }
+
+    private func node(from notification: Notification) -> DetailNode? {
+        if let node = notification.userInfo?["NSObject"] as? DetailNode { return node }
+        return notification.userInfo?.values.compactMap { $0 as? DetailNode }.first
+    }
+
+    private func text(_ node: DetailNode, column: String, includingDescendants: Bool) -> String {
+        let usage = node.node.usage(includingDescendants: includingDescendants)
         switch column {
         case "pid":
-            return String(member.pid)
+            return String(node.member.pid)
         case "user":
-            return AccountName.display(uid: member.uid)
+            return AccountName.display(uid: node.member.uid)
         case "memory":
-            return member.footprint.map(ByteFormat.string) ?? "Unreadable"
+            return usage.footprint.map(ByteFormat.string) ?? "Unreadable"
         case "cpu":
-            return member.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "—"
+            return usage.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "—"
         case "elapsed":
-            return ElapsedFormat.string(since: member.startedAt)
+            return ElapsedFormat.string(since: node.member.startedAt)
         case "path":
-            return member.path
+            return node.member.path
         case "args":
-            return ProcessArguments.display(member.arguments)
+            return ProcessArguments.display(node.member.arguments)
         default:
-            return member.name
+            return node.member.name
         }
     }
 }

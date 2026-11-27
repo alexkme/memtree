@@ -42,6 +42,7 @@ public enum ProcessCategory: String, Codable, Equatable, Sendable {
 
 public struct GroupMember: Equatable, Sendable {
     public var pid: Int32
+    public var ppid: Int32
     public var uid: UInt32
     public var name: String
     public var path: String
@@ -53,6 +54,7 @@ public struct GroupMember: Equatable, Sendable {
 
     public init(
         pid: Int32,
+        ppid: Int32 = 0,
         uid: UInt32,
         name: String,
         path: String,
@@ -62,6 +64,7 @@ public struct GroupMember: Equatable, Sendable {
         arguments: [String]? = nil
     ) {
         self.pid = pid
+        self.ppid = ppid
         self.uid = uid
         self.name = name
         self.path = path
@@ -153,6 +156,7 @@ public enum ProcessGrouping {
             bucket.members.append(
                 GroupMember(
                     pid: sample.pid,
+                    ppid: sample.ppid,
                     uid: sample.uid,
                     name: memberName,
                     path: sample.path,

@@ -9,11 +9,24 @@ import AppKit
 /// `sendEvent` runs first and matches the hardware key. ⌘W is a key equivalent,
 /// so it is handled in `performKeyEquivalent` before the text view or the menu.
 /// A sheet, such as the quit confirmation, keeps the key so it can cancel itself.
+///
+/// The window opens with no control focused. AppKit would otherwise make the
+/// first button — the parent-process link — first responder and draw its ring.
+/// An invisible anchor holds the focus until the user clicks or types.
 public final class DismissKeyWindow: NSWindow {
+    private let focusAnchor = FocusAnchor()
+    private var acceptsControlFocus = false
+
     public override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
+            acceptsControlFocus = true
+        }
         if attachedSheet == nil, event.type == .keyDown, closes(event) == .escape {
             performClose(nil)
             return
+        }
+        if event.type == .keyDown {
+            acceptsControlFocus = true
         }
         super.sendEvent(event)
     }
@@ -26,6 +39,51 @@ public final class DismissKeyWindow: NSWindow {
         return super.performKeyEquivalent(with: event)
     }
 
+    public override func makeKeyAndOrderFront(_ sender: Any?) {
+        prepareInitialFocus()
+        super.makeKeyAndOrderFront(sender)
+        applyInitialFocus()
+    }
+
+    public override func orderFrontRegardless() {
+        prepareInitialFocus()
+        super.orderFrontRegardless()
+        applyInitialFocus()
+    }
+
+    public override func becomeKey() {
+        super.becomeKey()
+        applyInitialFocus()
+    }
+
+    public override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        if !acceptsControlFocus, shouldHoldFocus(insteadOf: responder) {
+            prepareInitialFocus()
+            return super.makeFirstResponder(focusAnchor)
+        }
+        return super.makeFirstResponder(responder)
+    }
+
+    private func prepareInitialFocus() {
+        guard let content = contentView else { return }
+        if focusAnchor.superview !== content {
+            focusAnchor.removeFromSuperview()
+            content.addSubview(focusAnchor, positioned: .below, relativeTo: nil)
+        }
+        initialFirstResponder = focusAnchor
+    }
+
+    private func applyInitialFocus() {
+        guard !acceptsControlFocus else { return }
+        prepareInitialFocus()
+        _ = super.makeFirstResponder(focusAnchor)
+    }
+
+    private func shouldHoldFocus(insteadOf responder: NSResponder?) -> Bool {
+        guard let responder, responder !== self, responder !== focusAnchor else { return false }
+        return true
+    }
+
     private func closes(_ event: NSEvent) -> PanelCloseCommand? {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         return PanelCloseCommand.resolve(
@@ -36,5 +94,26 @@ public final class DismissKeyWindow: NSWindow {
             control: flags.contains(.control),
             shift: flags.contains(.shift)
         )
+    }
+}
+
+/// Holds keyboard focus without drawing a ring or receiving clicks.
+/// Tab still moves to the next control; the anchor itself stays out of the loop.
+private final class FocusAnchor: NSView {
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func keyDown(with event: NSEvent) {
+        interpretKeyEvents([event])
+    }
+
+    override func insertTab(_ sender: Any?) {
+        window?.selectNextKeyView(sender)
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        window?.selectPreviousKeyView(sender)
     }
 }
