@@ -9,6 +9,7 @@ public struct AppSettings: Equatable, Sendable {
     public var pageSize: Int
     public var dynamicPageCount: Bool
     public var pageCoefficient: Double
+    public var checkForUpdates: Bool
 
     public static let `default` = AppSettings(
         showCPU: false,
@@ -18,7 +19,8 @@ public struct AppSettings: Equatable, Sendable {
         menuIcon: MenuIcons.defaultID,
         pageSize: TreemapPaging.pageSize,
         dynamicPageCount: false,
-        pageCoefficient: TreemapCount.coefficient
+        pageCoefficient: TreemapCount.coefficient,
+        checkForUpdates: true
     )
 
     public init(
@@ -29,7 +31,8 @@ public struct AppSettings: Equatable, Sendable {
         menuIcon: String = MenuIcons.defaultID,
         pageSize: Int = TreemapPaging.pageSize,
         dynamicPageCount: Bool = false,
-        pageCoefficient: Double = TreemapCount.coefficient
+        pageCoefficient: Double = TreemapCount.coefficient,
+        checkForUpdates: Bool = true
     ) {
         self.showCPU = showCPU
         self.refreshSeconds = refreshSeconds
@@ -39,6 +42,7 @@ public struct AppSettings: Equatable, Sendable {
         self.pageSize = pageSize
         self.dynamicPageCount = dynamicPageCount
         self.pageCoefficient = pageCoefficient
+        self.checkForUpdates = checkForUpdates
     }
 
     public static func normalized(
@@ -49,7 +53,8 @@ public struct AppSettings: Equatable, Sendable {
         menuIcon: String = MenuIcons.defaultID,
         pageSize: Int = TreemapPaging.pageSize,
         dynamicPageCount: Bool = false,
-        pageCoefficient: Double = TreemapCount.coefficient
+        pageCoefficient: Double = TreemapCount.coefficient,
+        checkForUpdates: Bool = true
     ) -> AppSettings {
         let seconds = [5, 8, 10].contains(refreshSeconds) ? refreshSeconds : 8
         return AppSettings(
@@ -60,7 +65,8 @@ public struct AppSettings: Equatable, Sendable {
             menuIcon: MenuIcons.resolved(menuIcon).id,
             pageSize: TreemapPaging.normalizedPageSize(pageSize),
             dynamicPageCount: dynamicPageCount,
-            pageCoefficient: TreemapCount.clampedCoefficient(pageCoefficient)
+            pageCoefficient: TreemapCount.clampedCoefficient(pageCoefficient),
+            checkForUpdates: checkForUpdates
         )
     }
 }
@@ -75,6 +81,7 @@ public final class SettingsStore: @unchecked Sendable {
     private let pageSizeKey = "pageSize"
     private let dynamicPageKey = "dynamicPageCount"
     private let coefficientKey = "pageCoefficient"
+    private let updatesKey = "checkForUpdates"
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -89,6 +96,7 @@ public final class SettingsStore: @unchecked Sendable {
         let pageSize = defaults.object(forKey: pageSizeKey) as? Int ?? TreemapPaging.pageSize
         let dynamic = defaults.object(forKey: dynamicPageKey) as? Bool ?? false
         let coefficient = defaults.object(forKey: coefficientKey) as? Double ?? TreemapCount.coefficient
+        let updates = defaults.object(forKey: updatesKey) as? Bool ?? true
         return AppSettings.normalized(
             showCPU: showCPU,
             refreshSeconds: refresh,
@@ -97,7 +105,8 @@ public final class SettingsStore: @unchecked Sendable {
             menuIcon: icon,
             pageSize: pageSize,
             dynamicPageCount: dynamic,
-            pageCoefficient: coefficient
+            pageCoefficient: coefficient,
+            checkForUpdates: updates
         )
     }
 
@@ -110,7 +119,8 @@ public final class SettingsStore: @unchecked Sendable {
             menuIcon: settings.menuIcon,
             pageSize: settings.pageSize,
             dynamicPageCount: settings.dynamicPageCount,
-            pageCoefficient: settings.pageCoefficient
+            pageCoefficient: settings.pageCoefficient,
+            checkForUpdates: settings.checkForUpdates
         )
         defaults.set(normalized.showCPU, forKey: showCPUKey)
         defaults.set(normalized.refreshSeconds, forKey: refreshKey)
@@ -120,6 +130,7 @@ public final class SettingsStore: @unchecked Sendable {
         defaults.set(normalized.pageSize, forKey: pageSizeKey)
         defaults.set(normalized.dynamicPageCount, forKey: dynamicPageKey)
         defaults.set(normalized.pageCoefficient, forKey: coefficientKey)
+        defaults.set(normalized.checkForUpdates, forKey: updatesKey)
     }
 }
 

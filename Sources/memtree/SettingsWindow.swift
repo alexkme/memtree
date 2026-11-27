@@ -28,6 +28,7 @@ final class SettingsWindowController: NSWindowController {
     )
     private let iconToggle = NSButton(checkboxWithTitle: "Show", target: nil, action: nil)
     private let dynamicToggle = NSButton(checkboxWithTitle: "Fit to window", target: nil, action: nil)
+    private let updateToggle = NSButton(checkboxWithTitle: "Once a day", target: nil, action: nil)
     private var iconButtons: [NSButton] = []
     private let scaleSlider = NSSlider(
         value: TreemapScale.exponent,
@@ -71,6 +72,7 @@ final class SettingsWindowController: NSWindowController {
         countControl.selectedSegment = sizes.firstIndex(of: settings.pageSize) ?? 0
         iconToggle.state = settings.showMenuIcon ? .on : .off
         dynamicToggle.state = settings.dynamicPageCount ? .on : .off
+        updateToggle.state = settings.checkForUpdates ? .on : .off
         scaleSlider.doubleValue = TreemapScale.clamped(settings.areaExponent)
         coefficientSlider.doubleValue = TreemapCount.clampedCoefficient(settings.pageCoefficient)
         showNumbers()
@@ -126,6 +128,8 @@ final class SettingsWindowController: NSWindowController {
         iconToggle.action = #selector(iconToggleChanged)
         dynamicToggle.target = self
         dynamicToggle.action = #selector(dynamicChanged)
+        updateToggle.target = self
+        updateToggle.action = #selector(updateToggleChanged)
         configure(scaleSlider, action: #selector(scaleChanged))
         configure(coefficientSlider, action: #selector(coefficientChanged))
         for label in [scaleValue, coefficientValue] {
@@ -185,6 +189,10 @@ final class SettingsWindowController: NSWindowController {
             indented(countPreview),
             row("Area", sliderRow(scaleSlider, scaleValue)),
             indented(note("Shown sizes and percents stay the same. Lower values shrink large tiles and grow small ones.")),
+            separator(),
+            heading("Updates"),
+            row("Check", updateToggle),
+            indented(note("Asks GitHub for the latest release. Nothing is downloaded or installed.")),
             separator(),
             coffeeBlock
         ])
@@ -365,6 +373,11 @@ final class SettingsWindowController: NSWindowController {
     @objc private func dynamicChanged() {
         settings.dynamicPageCount = dynamicToggle.state == .on
         refreshCountState()
+        emit()
+    }
+
+    @objc private func updateToggleChanged() {
+        settings.checkForUpdates = updateToggle.state == .on
         emit()
     }
 

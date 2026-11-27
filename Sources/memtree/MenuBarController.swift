@@ -15,6 +15,10 @@ final class MenuBarController: NSObject {
     private var treemap: TreemapWindowController?
     private var settingsWindow: SettingsWindowController?
     private var wakeObserver: NSObjectProtocol?
+    private let updateState = UpdateState(defaults: .standard)
+    private var updateTimer: DispatchSourceTimer?
+    private var updateInFlight = false
+    private var availableUpdate: (version: String, url: URL)?
 
     override init() {
         history = HistoryStore(directory: AppPaths.supportDirectory())
@@ -24,6 +28,7 @@ final class MenuBarController: NSObject {
     }
 
     func start() {
+        availableUpdate = settings.checkForUpdates ? updateState.pending(current: AppVersion.current) : nil
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.imagePosition = .imageOnly
         item.button?.imageScaling = .scaleNone
@@ -49,6 +54,7 @@ final class MenuBarController: NSObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshMenu()
+                self?.scheduleUpdateCheck()
             }
         }
 
@@ -59,6 +65,7 @@ final class MenuBarController: NSObject {
         }
         scheduleUITimer()
         scheduleHistoryTimer()
+        scheduleUpdateCheck()
     }
 
     private static func readingImage(top: String, bottom: String?, tint: NSColor?, symbolName: String?) -> NSImage {
@@ -174,11 +181,15 @@ final class MenuBarController: NSObject {
         )
         let minutes = history.samples(bucket: .oneMinute)
         let fives = history.samples(bucket: .fiveMinute)
-        statusItem?.button?.toolTip = StatusFormat.tooltip(
+        var tip = StatusFormat.tooltip(
             snapshot,
             previousMinute: minutes.dropLast().last,
             recentFive: fives.last
         )
+        if let update = availableUpdate {
+            tip += "\nUpdate available: \(update.version)"
+        }
+        statusItem?.button?.toolTip = tip
     }
 
     private func menuSymbolName() -> String? {
@@ -204,6 +215,10 @@ final class MenuBarController: NSObject {
 
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
+        if let update = availableUpdate {
+            menu.addItem(item("Update Available: \(update.version)…", action: #selector(showUpdate)))
+            menu.addItem(.separator())
+        }
         menu.addItem(item("Open Treemap", action: #selector(openTreemap)))
         menu.addItem(item("Refresh Now", action: #selector(refreshNow)))
         menu.addItem(.separator())
@@ -222,6 +237,7 @@ final class MenuBarController: NSObject {
         }
         menu.addItem(.separator())
         menu.addItem(item("Settings…", action: #selector(openSettings)))
+        menu.addItem(item("Check for Updates…", action: #selector(checkForUpdatesNow)))
         menu.addItem(checkedItem("Start at Login", action: #selector(toggleLogin), on: LoginItem.isEnabled))
         menu.addItem(item("Quit", action: #selector(quit), key: "q"))
         return menu
@@ -273,12 +289,17 @@ final class MenuBarController: NSObject {
 
     private func apply(_ next: AppSettings) {
         let intervalChanged = next.refreshSeconds != settings.refreshSeconds
+        let updatesChanged = next.checkForUpdates != settings.checkForUpdates
         let resetPage = next.pageSize != settings.pageSize || next.dynamicPageCount != settings.dynamicPageCount
         let layoutChanged = resetPage
             || next.pageCoefficient != settings.pageCoefficient
             || next.areaExponent != settings.areaExponent
         settings = next
         settingsStore.save(next)
+        if updatesChanged {
+            availableUpdate = next.checkForUpdates ? updateState.pending(current: AppVersion.current) : nil
+            scheduleUpdateCheck()
+        }
         if intervalChanged {
             scheduleUITimer()
         }
@@ -319,8 +340,107 @@ final class MenuBarController: NSObject {
         }
     }
 
+    // MARK: Updates
+
+    private func scheduleUpdateCheck() {
+        updateTimer?.cancel()
+        updateTimer = nil
+        guard settings.checkForUpdates else { return }
+        let now = Date()
+        let delay = max(updateState.nextCheck(now: now).timeIntervalSince(now), 60)
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(wallDeadline: .now() + delay, leeway: .seconds(600))
+        timer.setEventHandler { [weak self] in
+            self?.runUpdateCheck(manual: false)
+        }
+        timer.resume()
+        updateTimer = timer
+    }
+
+    private func runUpdateCheck(manual: Bool) {
+        guard !updateInFlight else { return }
+        updateInFlight = true
+        let current = AppVersion.current
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let status = UpdateChecker.check(current: current)
+            Task { @MainActor in
+                self?.finishUpdateCheck(status, manual: manual)
+            }
+        }
+    }
+
+    private func finishUpdateCheck(_ status: UpdateStatus, manual: Bool) {
+        updateInFlight = false
+        updateState.record(status, at: Date())
+        switch status {
+        case .available(let version, let url):
+            availableUpdate = (version, url)
+        case .upToDate, .noRelease:
+            availableUpdate = nil
+        case .failed:
+            break
+        }
+        refreshMenu()
+        if manual {
+            showUpdateResult(status)
+        }
+        scheduleUpdateCheck()
+    }
+
+    private func showUpdateResult(_ status: UpdateStatus) {
+        let alert = NSAlert()
+        alert.messageText = "Check for Updates"
+        switch status {
+        case .upToDate:
+            alert.informativeText = "memtree \(AppVersion.current) is the latest release."
+        case .noRelease:
+            alert.informativeText = "No release has been published yet. You have memtree \(AppVersion.current)."
+        case .failed(let reason):
+            alert.informativeText = "Couldn't check for updates: \(reason)"
+        case .available:
+            showUpdate()
+            return
+        }
+        NSApp.activate()
+        alert.runModal()
+    }
+
+    @objc private func checkForUpdatesNow() {
+        runUpdateCheck(manual: true)
+    }
+
+    @objc private func showUpdate() {
+        guard let update = availableUpdate else { return }
+        let alert = NSAlert()
+        alert.messageText = "memtree \(update.version) is available"
+        let homebrew = InstallSource.current() == .homebrew
+        if homebrew {
+            alert.informativeText = "You have \(AppVersion.current). memtree was installed with Homebrew. Run this in Terminal:\n\n\(UpdateConfig.brewUpgradeCommand)"
+            alert.addButton(withTitle: "Copy Command")
+            alert.addButton(withTitle: "Release Page")
+            alert.addButton(withTitle: "Close")
+        } else {
+            alert.informativeText = "You have \(AppVersion.current). Download the new Memtree.app.zip from the release page. Nothing is installed automatically."
+            alert.addButton(withTitle: "Release Page")
+            alert.addButton(withTitle: "Close")
+        }
+        NSApp.activate()
+        let response = alert.runModal()
+        if homebrew {
+            if response == .alertFirstButtonReturn {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(UpdateConfig.brewUpgradeCommand, forType: .string)
+            } else if response == .alertSecondButtonReturn {
+                NSWorkspace.shared.open(update.url)
+            }
+        } else if response == .alertFirstButtonReturn {
+            NSWorkspace.shared.open(update.url)
+        }
+    }
+
     @objc private func quit() {
         uiTimer?.cancel()
+        updateTimer?.cancel()
         historyTimer?.cancel()
         pressureSource?.cancel()
         NSApp.terminate(nil)

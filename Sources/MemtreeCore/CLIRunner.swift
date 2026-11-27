@@ -17,9 +17,22 @@ public struct CLIResult: Equatable, Sendable {
 public enum CLIRunner {
     public static func execute(
         _ invocation: CLIInvocation,
-        historyDirectory: URL? = nil
+        historyDirectory: URL? = nil,
+        version: String = AppVersion.current,
+        build: String = AppVersion.build,
+        installSource: InstallSource? = nil,
+        updateFetch: UpdateFetch? = nil
     ) -> CLIResult {
         switch invocation.command {
+        case .version:
+            return versionResult(version: version, build: build, json: invocation.json)
+        case .updateCheck:
+            return updateCheck(
+                version: version,
+                source: installSource ?? InstallSource.current(),
+                fetch: updateFetch ?? UpdateChecker.liveFetch,
+                json: invocation.json
+            )
         case .help:
             return CLIResult(stdout: CLIHelp.text + "\n", stderr: "", code: 0)
         case .status:
@@ -32,6 +45,28 @@ public enum CLIRunner {
         case .tree(let png, let openAfterWrite, let cpu):
             return tree(png: png, openAfterWrite: openAfterWrite, cpu: cpu)
         }
+    }
+
+    private static func versionResult(version: String, build: String, json: Bool) -> CLIResult {
+        if json {
+            let object = ["build": build, "version": version]
+            let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+            return CLIResult(stdout: (String(data: data, encoding: .utf8) ?? "{}") + "\n", stderr: "", code: 0)
+        }
+        return CLIResult(stdout: "memtree \(AppVersion.display(version: version, build: build))\n", stderr: "", code: 0)
+    }
+
+    private static func updateCheck(version: String, source: InstallSource, fetch: UpdateFetch, json: Bool) -> CLIResult {
+        let status = UpdateChecker.check(current: version, fetch: fetch)
+        let code = UpdateFormat.exitCode(status)
+        if json {
+            return CLIResult(stdout: UpdateFormat.json(current: version, status: status, source: source) + "\n", stderr: "", code: code)
+        }
+        let text = UpdateFormat.text(current: version, status: status, source: source) + "\n"
+        if case .failed = status {
+            return CLIResult(stdout: "", stderr: text, code: code)
+        }
+        return CLIResult(stdout: text, stderr: "", code: code)
     }
 
     private static func top(sort: TopSort, json: Bool, group: String?) -> CLIResult {

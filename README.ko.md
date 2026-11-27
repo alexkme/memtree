@@ -8,12 +8,46 @@
 
 ## 요구 사항
 
-- macOS 26 이상
-- Swift 6.2 이상 (Xcode 26)
+- macOS 26 이상, Apple Silicon
+- 소스에서 빌드하려면 Swift 6.2 이상(Xcode 26)도 필요합니다
 
 Electron, Python, 웹뷰는 쓰지 않습니다. 수집은 `ps`나 `top`을 띄우지 않고 `host_statistics64`, `sysctl`, `libproc`, `proc_pid_rusage`만 사용합니다.
 
-## 빌드와 실행
+## 설치
+
+### Homebrew (권장)
+
+```sh
+brew install alexkme/tap/memtree
+open "$(brew --prefix memtree)/Memtree.app"
+```
+
+Homebrew 6부터는 서드파티 tap을 신뢰한다고 알려 줘야 합니다. 위처럼 전체 이름으로 설치하면 tap 전체가 아니라 이 formula만 신뢰합니다. formula는 소스에서 빌드하므로 Xcode 26이 필요하고, 결과물에는 다운로드 격리 표시가 붙지 않습니다. `memtree` 명령은 PATH에 연결됩니다.
+
+### 직접 내려받기
+
+[Releases](https://github.com/alexkme/memtree/releases)에서 `Memtree.app.zip`을 받아 풀고 `Memtree.app`을 `/Applications`로 옮깁니다. 앱은 ad-hoc 서명이고 **공증을 받지 않아서** 처음 실행할 때 macOS가 막습니다. 아래 중 하나를 한 번만 하면 됩니다.
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Memtree.app
+```
+
+또는 앱을 오른쪽 클릭해서 열기를 고르고 확인합니다. 그래도 막히면 시스템 설정의 개인정보 보호 및 보안에서 "그래도 열기"를 누릅니다. 체크섬은 릴리스 페이지의 `SHA256SUMS.txt`에 있습니다. CLI를 PATH에 연결하려면:
+
+```sh
+ln -sfn /Applications/Memtree.app/Contents/MacOS/memtree ~/.local/bin/memtree
+```
+
+### 업데이트
+
+memtree는 하루에 한 번쯤 GitHub에서 새 릴리스가 있는지 확인합니다. 있으면 메뉴에 "Update Available" 항목이 생기고 툴팁에도 표시됩니다. 내려받거나 설치하지는 않습니다. `api.github.com`에 요청 한 번을 보내며, User-Agent의 버전 말고는 식별 정보를 보내지 않습니다. 설정의 Updates에서 끌 수 있습니다. Homebrew로 설치했다면 `brew upgrade alexkme/tap/memtree`를 안내하고, 아니면 릴리스 페이지를 엽니다.
+
+```sh
+memtree --version         # memtree 0.1.0 (1)
+memtree update-check      # 종료 코드 0 최신, 1 업데이트 있음, 3 확인 실패
+```
+
+## 소스에서 빌드
 
 ```sh
 swift test
@@ -31,6 +65,8 @@ memtree top [--mem|--cpu] [--group <name>]
 memtree tree --png out.png [--open] [--cpu]
 memtree history --1m|--5m
 memtree --json status
+memtree --version
+memtree update-check
 memtree --help
 ```
 
@@ -42,7 +78,7 @@ memtree --help
 
 - 기본 표시는 퍼센트 기호 없는 메모리 정수입니다. 오른쪽 클릭이나 설정에서 그 아래에 CPU를 쌓고, 갱신 주기와 메뉴바 아이콘을 바꿀 수 있습니다.
 - 압력은 보통일 때 기본 색, 주의는 주황, 긴급은 빨강입니다.
-- 오른쪽 클릭(또는 option-클릭): 트리맵 열기, 새로고침, 메모리 / 메모리+CPU, 갱신 간격(5/8/10초), 설정, 로그인 시 시작, 종료.
+- 오른쪽 클릭(또는 option-클릭): 업데이트 있음(있을 때), 트리맵 열기, 새로고침, 메모리 / 메모리+CPU, 갱신 간격(5/8/10초), 설정, 업데이트 확인, 로그인 시 시작, 종료.
 - 왼쪽 클릭: 트리맵. 이미 열려 있으면 앞으로 가져옵니다.
 
 ## 메모리 %
@@ -81,6 +117,10 @@ memtree --help
 | CLI 한 번 | 끝나고 프로세스가 없습니다 | |
 
 유휴 목표(20MB 미만, CPU 0.1% 미만)는 트리맵을 열기 전에 맞습니다. 창을 한 번 연 뒤에는 메모리가 바로 13MB로 돌아가지 않습니다. 목록 문자열과 그래픽 버퍼가 남아 있습니다.
+
+## 릴리스
+
+관리자용 절차는 [docs/RELEASING.md](docs/RELEASING.md)(영문)를 보세요.
 
 ## Buy me a coffee
 

@@ -8,12 +8,46 @@ The menu bar shows used memory as an integer, with no percent sign. Hover for pr
 
 ## Requirements
 
-- macOS 26 or later
-- Swift 6.2 or later (Xcode 26)
+- macOS 26 or later, Apple Silicon
+- Building from source also needs Swift 6.2 or later (Xcode 26)
 
 No Electron, Python, or webview. Collection uses only `host_statistics64`, `sysctl`, `libproc`, and `proc_pid_rusage`. It does not launch `ps` or `top`.
 
-## Build and run
+## Install
+
+### Homebrew (recommended)
+
+```sh
+brew install alexkme/tap/memtree
+open "$(brew --prefix memtree)/Memtree.app"
+```
+
+Homebrew 6 and later asks you to trust third-party taps. Installing by the full name above trusts only this formula, not the whole tap. The formula builds from source, so it needs Xcode 26, and the result carries no download quarantine flag. The `memtree` command is linked onto your PATH.
+
+### Direct download
+
+Download `Memtree.app.zip` from [Releases](https://github.com/alexkme/memtree/releases), unzip it, and move `Memtree.app` to `/Applications`. The app is ad-hoc signed and **not notarized**, so macOS blocks the first launch. Do one of these once:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Memtree.app
+```
+
+or right-click the app, choose Open, and confirm. If macOS still refuses, open System Settings, Privacy & Security, and choose Open Anyway. `SHA256SUMS.txt` on the release page has the checksum. To get the CLI on your PATH:
+
+```sh
+ln -sfn /Applications/Memtree.app/Contents/MacOS/memtree ~/.local/bin/memtree
+```
+
+### Updates
+
+memtree checks GitHub for a newer release about once a day. If there is one, the menu gets an "Update Available" item and the tooltip mentions it. Nothing is downloaded or installed for you. It sends one request to `api.github.com` with no identifying data beyond the version in the User-Agent. Turn it off in Settings, Updates. For a Homebrew install it points you to `brew upgrade alexkme/tap/memtree`; otherwise it opens the release page.
+
+```sh
+memtree --version         # memtree 0.1.0 (1)
+memtree update-check      # exit 0 up to date, 1 update available, 3 check failed
+```
+
+## Build from source
 
 ```sh
 swift test
@@ -31,6 +65,8 @@ memtree top [--mem|--cpu] [--group <name>]
 memtree tree --png out.png [--open] [--cpu]
 memtree history --1m|--5m
 memtree --json status
+memtree --version
+memtree update-check
 memtree --help
 ```
 
@@ -42,7 +78,7 @@ Start at login is toggled from the menu or Settings. It is registered only when 
 
 - The default display is the memory integer only, with no percent sign. Right-click or Settings can stack CPU under it, change the refresh interval, and show or hide a menu bar icon.
 - Pressure uses the default color when normal, orange for warn, and red for critical.
-- Right-click (or option-click): Open Treemap, Refresh Now, Show Memory / Memory + CPU, refresh interval (5/8/10 seconds), Settings, Start at Login, Quit.
+- Right-click (or option-click): Update Available (when there is one), Open Treemap, Refresh Now, Show Memory / Memory + CPU, refresh interval (5/8/10 seconds), Settings, Check for Updates, Start at Login, Quit.
 - Left-click: treemap. If it is already open, brings it to the front.
 
 ## Memory %
@@ -81,6 +117,10 @@ Figures are for a release binary, before opening the window, using `footprint` p
 | One-shot CLI | the process is gone when it finishes | |
 
 The idle goal (under 20MB, under 0.1% CPU) is met before the treemap is opened. After the window has been opened once, memory does not return to 13MB immediately. List strings and graphics buffers remain.
+
+## Releasing
+
+Maintainers: see [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Buy me a coffee
 

@@ -16,6 +16,8 @@ public enum CLICommand: Equatable, Sendable {
     case top(sort: TopSort, group: String?)
     case tree(png: String, openAfterWrite: Bool, cpu: Bool)
     case history(bucket: HistoryBucket)
+    case version
+    case updateCheck
 }
 
 public struct CLIInvocation: Equatable, Sendable {
@@ -68,6 +70,8 @@ public enum CLIParser {
                 json = true
             case "--help", "-h", "help":
                 return CLIInvocation(json: json, command: .help)
+            case "--version", "-V":
+                return CLIInvocation(json: json, command: .version)
             case "--mem":
                 sort = .memory
             case "--cpu":
@@ -116,6 +120,10 @@ public enum CLIParser {
         case "history":
             guard let bucket else { throw CLIParseError.missingHistoryBucket }
             return CLIInvocation(json: json, command: .history(bucket: bucket))
+        case "version":
+            return CLIInvocation(json: json, command: .version)
+        case "update-check":
+            return CLIInvocation(json: json, command: .updateCheck)
         case let name?:
             throw CLIParseError.unknownCommand(name)
         }
@@ -133,6 +141,8 @@ public enum CLIHelp {
                                     Top app groups. --group lists that group's processes
       memtree tree --png <file> [--open] [--cpu]
       memtree history --1m|--5m     Ring buffer summary
+      memtree --version             Print the version and build number
+      memtree update-check          Ask GitHub for the latest release (exit 1 if newer, 3 on error)
       memtree --json <command>      Print JSON
       memtree --help
 
