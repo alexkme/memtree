@@ -11,6 +11,8 @@ public struct DrawTile: Equatable, Sendable {
     public var category: ProcessCategory
     public var isOther: Bool
     public var rect: TreemapRect
+    /// 1이면 칸 라벨과 호버에 개수를 붙이지 않는다.
+    public var processCount: Int
 
     public init(
         id: String,
@@ -18,7 +20,8 @@ public struct DrawTile: Equatable, Sendable {
         valueText: String,
         category: ProcessCategory,
         isOther: Bool,
-        rect: TreemapRect
+        rect: TreemapRect,
+        processCount: Int = 1
     ) {
         self.id = id
         self.name = name
@@ -26,6 +29,7 @@ public struct DrawTile: Equatable, Sendable {
         self.category = category
         self.isOther = isOther
         self.rect = rect
+        self.processCount = processCount
     }
 }
 
@@ -121,7 +125,8 @@ public enum TreemapRenderer {
                 valueText: valueText(item, mode: mode),
                 category: item.category,
                 isOther: item.isOther,
-                rect: tile.rect
+                rect: tile.rect,
+                processCount: item.childCount
             )
         }
     }
@@ -133,6 +138,17 @@ public enum TreemapRenderer {
         case .cpu:
             return String(format: "%.1f%%", item.value)
         }
+    }
+
+    /// 여러 프로세스를 묶은 칸만 `name · N`을 쓴다. 그 문자열이 폭에 안 들어가면 개수를 빼고 이름만 맞춘다.
+    static func tileTitle(_ tile: DrawTile, size: CGFloat, width: CGFloat) -> String? {
+        if tile.processCount > 1 {
+            let counted = "\(tile.name) · \(tile.processCount)"
+            if textWidth(counted, size: size) <= width {
+                return counted
+            }
+        }
+        return fittingText(tile.name, size: size, width: width)
     }
 
     static func textWidth(_ text: String, size: CGFloat) -> CGFloat {
@@ -174,7 +190,7 @@ public enum TreemapRenderer {
         guard availableWidth >= 16, textHeight >= 11 else { return }
         let nameSize: CGFloat = availableWidth >= 120 ? 12 : 11
         let valueSize = nameSize - 1
-        guard let name = fittingText(tile.name, size: nameSize, width: availableWidth) else { return }
+        guard let name = tileTitle(tile, size: nameSize, width: availableWidth) else { return }
         let textColor: CGColor = tile.category == .other || tile.category == .system
             ? CGColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1)
             : CGColor(gray: 1, alpha: 1)
@@ -215,6 +231,30 @@ public enum TreemapRenderer {
         ]
         let attributed = CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)!
         return CTLineCreateWithAttributedString(attributed)
+    }
+}
+
+public enum TreemapHoverText {
+    /// 단일 프로세스 칸에는 개수를 붙이지 않는다.
+    public static func line(
+        name: String,
+        valueText: String,
+        sharePercent: Int,
+        subtitle: String?,
+        processCount: Int,
+        pid: Int32?
+    ) -> String {
+        var line = "\(name)  \(valueText) · \(sharePercent)% of total"
+        if let subtitle, !subtitle.isEmpty {
+            line += " · \(subtitle)"
+        }
+        if processCount > 1 {
+            line += " · \(processCount) processes"
+        }
+        if let pid {
+            line += " · PID \(pid)"
+        }
+        return line
     }
 }
 

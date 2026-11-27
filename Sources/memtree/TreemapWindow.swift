@@ -704,15 +704,15 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         let items = TreemapPaging.items(groups: groups, mode: mode)
         let total = items.reduce(0) { $0 + $1.value }
         let share = total > 0 ? tileValue(tile) / total * 100 : 0
-        var line = "\(tile.name)  \(tile.valueText) · \(Int(share.rounded()))% of total"
-        if let subtitle = executableSubtitle(for: tile) {
-            line += " · \(subtitle)"
-        }
-        if let match = pageMatch(tile) {
-            line += " · \(match.childCount) processes"
-            if let pid = match.pid { line += " · PID \(pid)" }
-        }
-        return line
+        let match = pageMatch(tile)
+        return TreemapHoverText.line(
+            name: tile.name,
+            valueText: tile.valueText,
+            sharePercent: Int(share.rounded()),
+            subtitle: executableSubtitle(for: tile),
+            processCount: match?.childCount ?? tile.processCount,
+            pid: match?.pid
+        )
     }
 
     private func executableSubtitle(for tile: DrawTile) -> String? {

@@ -399,6 +399,55 @@ final class TreemapRendererTests: XCTestCase {
         XCTAssertNil(TreemapRenderer.fittingText("watchman", size: 12, width: 8))
     }
 
+    func testGroupedTileShowsTheProcessCountWhenItFits() {
+        let tile = DrawTile(
+            id: "proc:node",
+            name: "node",
+            valueText: "1.1GB",
+            category: .developer,
+            isOther: false,
+            rect: TreemapRect(x: 0, y: 0, width: 200, height: 80),
+            processCount: 59
+        )
+        XCTAssertEqual(TreemapRenderer.tileTitle(tile, size: 12, width: 200), "node · 59")
+    }
+
+    func testGroupedTileDropsTheCountWhenTheNameBarelyFits() {
+        let tile = DrawTile(
+            id: "other",
+            name: "Other",
+            valueText: "2GB",
+            category: .other,
+            isOther: true,
+            rect: TreemapRect(x: 0, y: 0, width: 40, height: 40),
+            processCount: 59
+        )
+        let width = TreemapRenderer.textWidth("Other", size: 11)
+        XCTAssertEqual(TreemapRenderer.tileTitle(tile, size: 11, width: width), "Other")
+        XCTAssertGreaterThan(TreemapRenderer.textWidth("Other · 59", size: 11), width)
+    }
+
+    func testSingleProcessTileOmitsTheCount() {
+        let tile = DrawTile(
+            id: "app:Finder",
+            name: "Finder",
+            valueText: "80MB",
+            category: .app,
+            isOther: false,
+            rect: TreemapRect(x: 0, y: 0, width: 200, height: 80),
+            processCount: 1
+        )
+        XCTAssertEqual(TreemapRenderer.tileTitle(tile, size: 12, width: 200), "Finder")
+        XCTAssertEqual(
+            TreemapHoverText.line(name: "Finder", valueText: "80MB", sharePercent: 4, subtitle: nil, processCount: 1, pid: 100),
+            "Finder  80MB · 4% of total · PID 100"
+        )
+        XCTAssertEqual(
+            TreemapHoverText.line(name: "node", valueText: "1.1GB", sharePercent: 12, subtitle: nil, processCount: 59, pid: nil),
+            "node  1.1GB · 12% of total · 59 processes"
+        )
+    }
+
     func testWritesPNG() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("memtree-test-\(UUID().uuidString).png")
         let tiles = [
