@@ -17,10 +17,11 @@ No Electron, Python, or webview. Collection uses only `host_statistics64`, `sysc
 
 ### Homebrew (recommended)
 
-Add the tap, then install by the short name:
+Add the tap, trust it, then install by the short name:
 
 ```sh
 brew tap alexkme/tap
+brew trust alexkme/tap
 brew install memtree
 ```
 
@@ -36,7 +37,7 @@ Then start the app:
 open "$(brew --prefix memtree)/Memtree.app"
 ```
 
-Homebrew 6 and later asks you to trust third-party taps. The one-line install trusts only this formula, not the whole tap. If you added the tap first, you may need `brew trust --formula alexkme/tap/memtree` before the short name works. The formula builds from source, so it needs Xcode 26, and the result carries no download quarantine flag. The `memtree` command is linked onto your PATH.
+Homebrew 6 and later asks you to trust third-party taps, which is what `brew trust alexkme/tap` does. It trusts every formula in the tap, now and later. The one-line install trusts only the memtree formula. The formula builds from source, so it needs Xcode 26, and the result carries no download quarantine flag. The `memtree` command is linked onto your PATH.
 
 ### Direct download
 
