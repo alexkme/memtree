@@ -38,14 +38,15 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private var groups: [ProcessGroup] = []
     private var baseline: ProcessCPUBaseline?
     private var mode: TreemapMode = .memory
-    private var pageSize = TreemapPaging.pageSize
+    private var nav = TreemapNavState()
+    private var pageSize: Int { nav.pageSize }
+    private var offset: Int { nav.offset }
     private var fixedPageSize = TreemapPaging.pageSize
     private var dynamicPageCount = false
     private var pageCoefficient = TreemapCount.coefficient
     private var syncingPage = false
     var onCanvasArea: ((Double) -> Void)?
     private var areaExponent = TreemapScale.exponent
-    private var offset = 0
     private var loading = false
     private var closed = false
     private var refreshTimer: DispatchSourceTimer?
@@ -71,6 +72,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         self.init(window: window)
         window.delegate = self
         window.onBackMouse = { [weak self] in self?.stepBack() }
+        window.onForwardMouse = { [weak self] in self?.stepForward() ?? false }
         window.onFind = { [weak self] in self?.openSearch() }
         window.onSettings = { [weak self] in self?.showSettings() }
         window.onCancel = { [weak self] in
@@ -338,11 +340,10 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         fixedPageSize = settings.pageSize
         let next = resolvedPageSize()
         if resetPage {
-            offset = 0
+            nav.reset(pageSize: next)
         } else if next != pageSize {
-            offset = (offset / max(next, 1)) * next
+            nav.resizePage(to: next)
         }
-        pageSize = next
         redraw()
     }
 
@@ -358,8 +359,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             onCanvasArea?(canvasArea())
             return
         }
-        pageSize = next
-        offset = (offset / max(next, 1)) * next
+        nav.resizePage(to: next)
         syncingPage = true
         redraw()
         syncingPage = false
@@ -446,7 +446,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         let items = TreemapPaging.items(groups: groups, mode: mode)
         if let index = items.firstIndex(where: { $0.id == hit.groupID }) {
             let size = max(pageSize, 1)
-            offset = (index / size) * size
+            nav.jump(to: (index / size) * size, rememberForward: false)
         }
         if let pid = hit.memberPID,
            let member = groups.first(where: { $0.id == hit.groupID })?.members.first(where: { $0.pid == pid }) {
@@ -588,6 +588,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         dialog.contentView = root
         dialog.delegate = self
         dialog.onBackMouse = { [weak self] in self?.stepBack() }
+        dialog.onForwardMouse = { [weak self] in self?.stepForward() ?? false }
         dialog.onFind = { [weak self] in self?.openSearch() }
         dialog.onSettings = { [weak self] in self?.showSettings() }
         dialog.onCancel = { [weak self] in
@@ -635,7 +636,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         let items = TreemapPaging.items(groups: groups, mode: mode)
         let page = TreemapPaging.page(items: items, offset: offset, pageSize: pageSize)
         if page.isEmpty, offset > 0 {
-            offset = max(0, offset - pageSize)
+            nav.retreatFromEmpty()
             redraw()
             return
         }
@@ -826,23 +827,30 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             detailWindow?.close()
             return
         }
-        guard offset > 0 else { return }
         goBack()
     }
 
+    @discardableResult
+    private func stepForward() -> Bool {
+        if detailWindow?.isVisible == true { return false }
+        guard nav.goForward() else { return false }
+        redraw()
+        return true
+    }
+
     @objc private func goBack() {
-        offset = max(0, offset - pageSize)
+        guard nav.goBack() else { return }
         redraw()
     }
 
     @objc private func crumbTapped(_ sender: NSButton) {
-        offset = sender.tag
+        nav.jump(to: sender.tag)
         redraw()
     }
 
     @objc private func modeChanged() {
         mode = modeControl.selectedSegment == 1 ? .cpu : .memory
-        offset = 0
+        nav.reset()
         if mode == .cpu, baseline == nil {
             reload(waitIfNeeded: true)
         }
@@ -850,7 +858,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     }
 
     private func drill() {
-        offset += pageSize
+        nav.drill()
         redraw()
     }
 
@@ -906,16 +914,51 @@ enum TreemapShortcutMenu {
 
 final class BackMouseWindow: NSWindow {
     var onBackMouse: (() -> Void)?
+    var onForwardMouse: (() -> Bool)?
     var onFind: (() -> Void)?
     var onSettings: (() -> Void)?
     var onCancel: (() -> Bool)?
+    private var capturedButton: Int?
 
-    override func otherMouseDown(with event: NSEvent) {
-        if event.buttonNumber == 3 {
-            onBackMouse?()
+    // Subviews swallow otherMouseDown, so intercept buttons at the window.
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .otherMouseDown:
+            if let command = TreemapPointerCommand.resolveMouseButton(event.buttonNumber), handlePointer(command) {
+                capturedButton = event.buttonNumber
+                return
+            }
+        case .otherMouseUp, .otherMouseDragged:
+            if event.buttonNumber == capturedButton {
+                if event.type == .otherMouseUp { capturedButton = nil }
+                return
+            }
+        case .swipe:
+            if let command = TreemapPointerCommand.resolveSwipe(deltaX: event.deltaX), handlePointer(command) {
+                return
+            }
+        default:
+            break
+        }
+        super.sendEvent(event)
+    }
+
+    override func swipe(with event: NSEvent) {
+        if let command = TreemapPointerCommand.resolveSwipe(deltaX: event.deltaX), handlePointer(command) {
             return
         }
-        super.otherMouseDown(with: event)
+        super.swipe(with: event)
+    }
+
+    private func handlePointer(_ command: TreemapPointerCommand) -> Bool {
+        switch command {
+        case .back:
+            guard onBackMouse != nil else { return false }
+            onBackMouse?()
+            return true
+        case .forward:
+            return onForwardMouse?() ?? false
+        }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

@@ -143,7 +143,7 @@ The default layout is the top 20 plus an "Other" group. Settings can fix the til
 A title-bar toggle switches between memory and CPU. CPU is the difference in accumulated time divided by elapsed time and the number of logical cores, so the first sample is left blank. Click a tile to open that group's processes (name, user, PID, memory, CPU, elapsed time, path, and arguments). From the list you can Quit (SIGTERM) or Force Quit (SIGKILL) a process, after a confirmation.
 
 Search (⌘F) matches an app, a helper, a path, a PID, or arguments, and ranks the parent app ahead of its helpers. Settings (⌘,) stay inside the app and are remembered after a relaunch, including area scale, page size, and the menu bar icon.
-In the treemap window, ⌘F opens search and focuses the field; Esc closes it.
+In the treemap window, ⌘F opens search and focuses the field; Esc closes it. The mouse back button (and a trackpad swipe back) goes up a page.
 
 ## History
 
