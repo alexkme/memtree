@@ -402,3 +402,102 @@ final class ProcessCollectorTests: XCTestCase {
         XCTAssertLessThan(ratio, 5_000, "CPU 시간 단위가 예상과 다릅니다. ratio=\(ratio)")
     }
 }
+
+final class TreemapSearchTests: XCTestCase {
+    func testBlankQueryReturnsNothing() {
+        XCTAssertTrue(TreemapSearch.hits(matching: "   ", groups: [chromeGroup()], mode: .memory).isEmpty)
+    }
+
+    func testAppNameRanksAheadOfItsHelper() {
+        let hits = TreemapSearch.hits(matching: "chrome", groups: [chromeGroup(), nodeGroup()], mode: .memory)
+        XCTAssertEqual(hits.map(\.title), ["Google Chrome", "Google Chrome Helper"])
+        XCTAssertNil(hits[0].memberPID)
+        XCTAssertEqual(hits[1].memberPID, 2)
+        XCTAssertEqual(hits[0].valueText, ByteFormat.string(3_000_000_000))
+        XCTAssertTrue(hits[1].subtitle.contains("PID 2"))
+    }
+
+    func testHelperQuerySkipsTheParentApp() {
+        let hits = TreemapSearch.hits(matching: "helper", groups: [chromeGroup()], mode: .memory)
+        XCTAssertEqual(hits.map(\.memberPID), [2])
+    }
+
+    func testPathPidAndArgumentsMatchAMember() {
+        let groups = [chromeGroup()]
+        XCTAssertEqual(TreemapSearch.hits(matching: "Frameworks", groups: groups, mode: .memory).first?.memberPID, 2)
+        XCTAssertEqual(TreemapSearch.hits(matching: "42", groups: groups, mode: .memory).first?.memberPID, 42)
+        XCTAssertEqual(TreemapSearch.hits(matching: "renderer", groups: groups, mode: .memory).first?.memberPID, 2)
+    }
+
+    func testMatchIsCaseInsensitiveAndKeepsCpuTextLinear() {
+        let hits = TreemapSearch.hits(matching: "NODE", groups: [nodeGroup()], mode: .cpu)
+        XCTAssertEqual(hits.first?.title, "node")
+        XCTAssertEqual(hits.first?.valueText, "3.5%")
+    }
+
+    func testResultCountIsCapped() {
+        let groups = (0..<12).map { index in
+            ProcessGroup(
+                id: "app-\(index)",
+                name: "Alpha \(index)",
+                category: .app,
+                footprint: UInt64(index + 1),
+                cpuPercent: nil,
+                childCount: 1,
+                pids: [Int32(index)],
+                unreadableCount: 0,
+                members: []
+            )
+        }
+        XCTAssertEqual(TreemapSearch.hits(matching: "alpha", groups: groups, mode: .memory).count, TreemapSearch.resultLimit)
+    }
+
+    private func chromeGroup() -> ProcessGroup {
+        ProcessGroup(
+            id: "chrome",
+            name: "Google Chrome",
+            category: .browser,
+            footprint: 3_000_000_000,
+            cpuPercent: 4,
+            childCount: 2,
+            pids: [42, 2],
+            unreadableCount: 0,
+            members: [
+                GroupMember(
+                    pid: 42,
+                    uid: 501,
+                    name: "Google Chrome",
+                    path: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                    footprint: 1_000_000_000,
+                    cpuPercent: 1,
+                    arguments: ["--flag"]
+                ),
+                GroupMember(
+                    pid: 2,
+                    uid: 501,
+                    name: "Google Chrome Helper",
+                    path: "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper",
+                    footprint: 2_000_000_000,
+                    cpuPercent: 3,
+                    arguments: ["--type=renderer"]
+                )
+            ]
+        )
+    }
+
+    private func nodeGroup() -> ProcessGroup {
+        ProcessGroup(
+            id: "node",
+            name: "node",
+            category: .developer,
+            footprint: 40,
+            cpuPercent: 3.5,
+            childCount: 1,
+            pids: [9],
+            unreadableCount: 0,
+            members: [
+                GroupMember(pid: 9, uid: 501, name: "node", path: "/usr/local/bin/node", footprint: 40, cpuPercent: 3.5)
+            ]
+        )
+    }
+}
