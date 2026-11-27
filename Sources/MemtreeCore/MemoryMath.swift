@@ -47,9 +47,9 @@ public enum MemoryPressure: String, Codable, Sendable, Equatable {
 
     public var label: String {
         switch self {
-        case .normal: return "보통"
-        case .warning: return "주의"
-        case .urgent: return "긴급"
+        case .normal: return "Normal"
+        case .warning: return "Warning"
+        case .urgent: return "Urgent"
         }
     }
 

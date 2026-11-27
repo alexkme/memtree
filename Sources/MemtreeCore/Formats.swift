@@ -21,8 +21,9 @@ public enum ElapsedFormat {
 
 public enum StatusFormat {
     public static func menuTitle(percent: Int, cpu: Double?, showCPU: Bool) -> String {
-        guard showCPU, let cpu else { return "\(percent)%" }
-        return "\(percent)%  \(Int(cpu.rounded()))%"
+        guard showCPU else { return "\(percent)" }
+        let cpuText = cpu.map { String(Int($0.rounded())) } ?? "–"
+        return "\(percent)\n\(cpuText)"
     }
 
     public static func tooltip(
@@ -31,19 +32,19 @@ public enum StatusFormat {
         recentFive: HistorySample? = nil
     ) -> String {
         var lines = [
-            "사용 중 \(ByteFormat.string(snapshot.usedBytes)) / \(ByteFormat.string(snapshot.totalBytes)) (\(snapshot.percent)%)",
-            "압력 \(snapshot.pressure.label)",
-            "스왑 \(ByteFormat.string(snapshot.swapUsedBytes)) / \(ByteFormat.string(snapshot.swapTotalBytes))",
+            "Used \(ByteFormat.string(snapshot.usedBytes)) / \(ByteFormat.string(snapshot.totalBytes)) (\(snapshot.percent)%)",
+            "Pressure \(snapshot.pressure.label)",
+            "Swap \(ByteFormat.string(snapshot.swapUsedBytes)) / \(ByteFormat.string(snapshot.swapTotalBytes))",
             "CPU \(cpuText(snapshot.cpuPercent))"
         ]
         var trend: [String] = []
         if let previousMinute {
             let percent = MemoryMath.percent(used: previousMinute.usedBytes, total: previousMinute.totalBytes)
-            trend.append("1분 전 \(percent)%")
+            trend.append("1 min ago \(percent)%")
         }
         if let recentFive {
             let percent = MemoryMath.percent(used: recentFive.usedBytes, total: recentFive.totalBytes)
-            trend.append("최근 5분 \(percent)%")
+            trend.append("Last 5 min \(percent)%")
         }
         if !trend.isEmpty {
             lines.append(trend.joined(separator: " · "))
@@ -53,10 +54,10 @@ public enum StatusFormat {
 
     public static func text(_ snapshot: HostSnapshot) -> String {
         """
-        메모리  \(ByteFormat.string(snapshot.usedBytes)) / \(ByteFormat.string(snapshot.totalBytes)) (\(snapshot.percent)%)
-          앱 \(ByteFormat.string(snapshot.appBytes)) · 와이어드 \(ByteFormat.string(snapshot.wiredBytes)) · 압축 \(ByteFormat.string(snapshot.compressedBytes))
-        압력    \(snapshot.pressure.label)
-        스왑    \(ByteFormat.string(snapshot.swapUsedBytes)) / \(ByteFormat.string(snapshot.swapTotalBytes))
+        Memory  \(ByteFormat.string(snapshot.usedBytes)) / \(ByteFormat.string(snapshot.totalBytes)) (\(snapshot.percent)%)
+          App \(ByteFormat.string(snapshot.appBytes)) · Wired \(ByteFormat.string(snapshot.wiredBytes)) · Compressed \(ByteFormat.string(snapshot.compressedBytes))
+        Pressure \(snapshot.pressure.label)
+        Swap    \(ByteFormat.string(snapshot.swapUsedBytes)) / \(ByteFormat.string(snapshot.swapTotalBytes))
         CPU     \(cpuText(snapshot.cpuPercent))
         """
     }
@@ -87,12 +88,12 @@ public enum StatusFormat {
 
 public enum HistoryFormat {
     public static func text(samples: [HistorySample], bucket: HistoryBucket, limit: Int = 20) -> String {
-        let title = bucket == .oneMinute ? "1분 기록" : "5분 기록"
+        let title = bucket == .oneMinute ? "1-minute history" : "5-minute history"
         guard !samples.isEmpty else {
-            return "\(title) 0개\n기록이 없습니다. 메뉴바 앱이 샘플을 쌓으면 여기에 표시됩니다."
+            return "\(title) 0 samples\nNo history yet. Samples appear here after the menu bar app records them."
         }
         let shown = samples.suffix(limit)
-        var lines = ["\(title) \(samples.count)개"]
+        var lines = ["\(title) \(samples.count) samples"]
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "MM-dd HH:mm"
@@ -100,7 +101,7 @@ public enum HistoryFormat {
             let percent = MemoryMath.percent(used: sample.usedBytes, total: sample.totalBytes)
             let cpu = sample.cpuPercent.map { "\(Int($0.rounded()))%" } ?? "—"
             lines.append(
-                "\(formatter.string(from: sample.timestamp))  \(percent)%  \(ByteFormat.string(sample.usedBytes))/\(ByteFormat.string(sample.totalBytes))  압력 \(sample.pressure.label)  스왑 \(ByteFormat.string(sample.swapUsed))/\(ByteFormat.string(sample.swapTotal))  CPU \(cpu)"
+                "\(formatter.string(from: sample.timestamp))  \(percent)%  \(ByteFormat.string(sample.usedBytes))/\(ByteFormat.string(sample.totalBytes))  Pressure \(sample.pressure.label)  Swap \(ByteFormat.string(sample.swapUsed))/\(ByteFormat.string(sample.swapTotal))  CPU \(cpu)"
             )
         }
         return lines.joined(separator: "\n")

@@ -176,10 +176,10 @@ final class SettingsStoreTests: XCTestCase {
 }
 
 final class FormatTests: XCTestCase {
-    func testMenuTitleHidesCPUUntilEnabled() {
-        XCTAssertEqual(StatusFormat.menuTitle(percent: 62, cpu: 13.4, showCPU: false), "62%")
-        XCTAssertEqual(StatusFormat.menuTitle(percent: 62, cpu: 13.4, showCPU: true), "62%  13%")
-        XCTAssertEqual(StatusFormat.menuTitle(percent: 62, cpu: nil, showCPU: true), "62%")
+    func testMenuTitleStacksMemoryOverCPUWithoutPercent() {
+        XCTAssertEqual(StatusFormat.menuTitle(percent: 62, cpu: 13.4, showCPU: false), "62")
+        XCTAssertEqual(StatusFormat.menuTitle(percent: 62, cpu: 13.4, showCPU: true), "62\n13")
+        XCTAssertEqual(StatusFormat.menuTitle(percent: 62, cpu: nil, showCPU: true), "62\n–")
     }
 
     func testTooltipIncludesComponentsWithoutProcesses() {
@@ -197,16 +197,16 @@ final class FormatTests: XCTestCase {
             cpuPercent: 13
         )
         let text = StatusFormat.tooltip(snapshot)
-        XCTAssertTrue(text.contains("사용 중"))
-        XCTAssertTrue(text.contains("압력 보통"))
-        XCTAssertTrue(text.contains("스왑"))
+        XCTAssertTrue(text.contains("Used"))
+        XCTAssertTrue(text.contains("Pressure Normal"))
+        XCTAssertTrue(text.contains("Swap"))
         XCTAssertTrue(text.contains("CPU 13%"))
         XCTAssertFalse(text.contains("PID"))
     }
 
     func testEmptyHistoryMessage() {
         let text = HistoryFormat.text(samples: [], bucket: .oneMinute)
-        XCTAssertTrue(text.contains("기록이 없습니다"))
+        XCTAssertTrue(text.contains("No history yet"))
     }
 }
 

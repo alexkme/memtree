@@ -12,8 +12,8 @@ final class MenuBarController: NSObject {
     private let history: HistoryStore
     private let settingsStore: SettingsStore
     private var settings: AppSettings
-    private let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
     private var treemap: TreemapWindowController?
+    private var settingsWindow: SettingsWindowController?
     private var wakeObserver: NSObjectProtocol?
 
     override init() {
@@ -25,7 +25,8 @@ final class MenuBarController: NSObject {
 
     func start() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.font = font
+        item.button?.imagePosition = .imageOnly
+        item.button?.imageScaling = .scaleNone
         item.button?.target = self
         item.button?.action = #selector(handleClick(_:))
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -60,6 +61,57 @@ final class MenuBarController: NSObject {
         scheduleHistoryTimer()
     }
 
+    private static func readingImage(top: String, bottom: String?, tint: NSColor?, symbolName: String?) -> NSImage {
+        let base = NSFont.systemFont(ofSize: 11, weight: .bold)
+        let font = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 11) } ?? base
+        let color = tint ?? NSColor.black
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color
+        ]
+        let topText = top as NSString
+        let bottomText = (bottom ?? "") as NSString
+        let topSize = topText.size(withAttributes: attributes)
+        let bottomSize = bottom == nil ? NSSize.zero : bottomText.size(withAttributes: attributes)
+        let digitWidth = ("100" as NSString).size(withAttributes: attributes).width
+        let textWidth = ceil(max(digitWidth, topSize.width, bottomSize.width))
+        let textHeight = bottom == nil ? topSize.height : topSize.height + bottomSize.height - 2
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 15, weight: .bold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        let symbol = symbolName.flatMap {
+            NSImage(systemSymbolName: $0, accessibilityDescription: nil)?.withSymbolConfiguration(symbolConfig)
+        }
+        let symbolSize = symbol?.size ?? .zero
+        let iconInkRight = symbol?.alignmentRect.maxX ?? 0
+        let textX = symbol == nil ? 0 : iconInkRight + 1
+        let column = max(topSize.width, bottomSize.width)
+        let width = ceil(max(symbolSize.width, textX + max(column, textWidth)))
+        let height = ceil(max(textHeight, symbolSize.height))
+        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
+            if let symbol {
+                let iconY = (height - symbolSize.height) / 2
+                symbol.draw(in: NSRect(x: 0, y: iconY, width: symbolSize.width, height: symbolSize.height))
+            }
+            let blockHeight = bottom == nil ? topSize.height : topSize.height + bottomSize.height - 2
+            let textY = (height - blockHeight) / 2
+            let topY = bottom == nil ? textY : textY + bottomSize.height - 2
+            topText.draw(
+                at: NSPoint(x: textX + column - topSize.width, y: topY),
+                withAttributes: attributes
+            )
+            if bottom != nil {
+                bottomText.draw(
+                    at: NSPoint(x: textX + column - bottomSize.width, y: textY),
+                    withAttributes: attributes
+                )
+            }
+            return true
+        }
+        image.isTemplate = tint == nil
+        image.accessibilityDescription = bottom.map { "Memory \(top), CPU \($0)" } ?? "Memory \(top)"
+        return image
+    }
+
     private func scheduleUITimer() {
         uiTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: .main)
@@ -89,8 +141,10 @@ final class MenuBarController: NSObject {
 
     private func refreshMenu() {
         guard let snapshot = HostSampler.snapshot(previousCPU: previousTicks) else {
-            statusItem?.button?.title = "—"
-            statusItem?.button?.toolTip = "메모리 정보를 읽지 못했습니다."
+            statusItem?.button?.contentTintColor = nil
+            statusItem?.button?.title = ""
+            statusItem?.button?.image = Self.readingImage(top: "–", bottom: nil, tint: nil, symbolName: menuSymbolName())
+            statusItem?.button?.toolTip = "Couldn't read memory."
             return
         }
         previousTicks = snapshot.cpuTicks
@@ -100,16 +154,24 @@ final class MenuBarController: NSObject {
             cpu: snapshot.cpuPercent,
             showCPU: settings.showCPU
         )
-        var attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let lines = title.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let tint: NSColor?
         switch snapshot.pressure {
         case .normal:
-            break
+            tint = nil
         case .warning:
-            attributes[.foregroundColor] = NSColor.systemOrange
+            tint = .systemOrange
         case .urgent:
-            attributes[.foregroundColor] = NSColor.systemRed
+            tint = .systemRed
         }
-        statusItem?.button?.attributedTitle = NSAttributedString(string: title, attributes: attributes)
+        statusItem?.button?.contentTintColor = nil
+        statusItem?.button?.title = ""
+        statusItem?.button?.image = Self.readingImage(
+            top: lines.first ?? "–",
+            bottom: lines.count > 1 ? lines[1] : nil,
+            tint: tint,
+            symbolName: menuSymbolName()
+        )
         let minutes = history.samples(bucket: .oneMinute)
         let fives = history.samples(bucket: .fiveMinute)
         statusItem?.button?.toolTip = StatusFormat.tooltip(
@@ -117,6 +179,11 @@ final class MenuBarController: NSObject {
             previousMinute: minutes.dropLast().last,
             recentFive: fives.last
         )
+    }
+
+    private func menuSymbolName() -> String? {
+        guard settings.showMenuIcon else { return nil }
+        return MenuIcons.resolved(settings.menuIcon).symbolName
     }
 
     private func recordHistory() {
@@ -137,16 +204,16 @@ final class MenuBarController: NSObject {
 
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(item("트리맵 열기", action: #selector(openTreemap)))
-        menu.addItem(item("지금 새로고침", action: #selector(refreshNow)))
+        menu.addItem(item("Open Treemap", action: #selector(openTreemap)))
+        menu.addItem(item("Refresh Now", action: #selector(refreshNow)))
         menu.addItem(.separator())
-        menu.addItem(checkedItem("표시: 메모리만", action: #selector(showMemoryOnly), on: !settings.showCPU))
-        menu.addItem(checkedItem("표시: 메모리+CPU", action: #selector(showMemoryAndCPU), on: settings.showCPU))
+        menu.addItem(checkedItem("Show: Memory", action: #selector(showMemoryOnly), on: !settings.showCPU))
+        menu.addItem(checkedItem("Show: Memory + CPU", action: #selector(showMemoryAndCPU), on: settings.showCPU))
         menu.addItem(.separator())
         for seconds in [5, 8, 10] {
             menu.addItem(
                 checkedItem(
-                    "갱신 간격 \(seconds)초",
+                    "Refresh every \(seconds)s",
                     action: #selector(selectInterval(_:)),
                     on: settings.refreshSeconds == seconds,
                     tag: seconds
@@ -154,8 +221,9 @@ final class MenuBarController: NSObject {
             )
         }
         menu.addItem(.separator())
-        menu.addItem(checkedItem("로그인 시 시작", action: #selector(toggleLogin), on: LoginItem.isEnabled))
-        menu.addItem(item("종료", action: #selector(quit), key: "q"))
+        menu.addItem(item("Settings…", action: #selector(openSettings)))
+        menu.addItem(checkedItem("Start at Login", action: #selector(toggleLogin), on: LoginItem.isEnabled))
+        menu.addItem(item("Quit", action: #selector(quit), key: "q"))
         return menu
     }
 
@@ -181,8 +249,43 @@ final class MenuBarController: NSObject {
         controller.onClose = { [weak self] in
             self?.treemap = nil
         }
+        controller.onShowSettings = { [weak self] in
+            self?.openSettings()
+        }
+        controller.onCanvasArea = { [weak self] area in
+            self?.settingsWindow?.setCanvasArea(area)
+        }
+        controller.applyLayout(settings, resetPage: false)
         treemap = controller
         controller.show()
+    }
+
+    @objc private func openSettings() {
+        if settingsWindow == nil {
+            let controller = SettingsWindowController()
+            controller.onChange = { [weak self] settings in
+                self?.apply(settings)
+            }
+            settingsWindow = controller
+        }
+        settingsWindow?.show(settings, canvasArea: treemap?.canvasArea() ?? 0, near: treemap?.window)
+    }
+
+    private func apply(_ next: AppSettings) {
+        let intervalChanged = next.refreshSeconds != settings.refreshSeconds
+        let resetPage = next.pageSize != settings.pageSize || next.dynamicPageCount != settings.dynamicPageCount
+        let layoutChanged = resetPage
+            || next.pageCoefficient != settings.pageCoefficient
+            || next.areaExponent != settings.areaExponent
+        settings = next
+        settingsStore.save(next)
+        if intervalChanged {
+            scheduleUITimer()
+        }
+        refreshMenu()
+        if layoutChanged {
+            treemap?.applyLayout(next, resetPage: resetPage)
+        }
     }
 
     @objc private func refreshNow() {
@@ -210,7 +313,7 @@ final class MenuBarController: NSObject {
     @objc private func toggleLogin() {
         if let message = LoginItem.toggle() {
             let alert = NSAlert()
-            alert.messageText = "로그인 시 시작"
+            alert.messageText = "Start at Login"
             alert.informativeText = message
             alert.runModal()
         }

@@ -13,7 +13,8 @@ let package = Package(
         .target(name: "MemtreeCore"),
         .executableTarget(
             name: "memtree",
-            dependencies: ["MemtreeCore"]
+            dependencies: ["MemtreeCore"],
+            resources: [.process("Resources")]
         ),
         .testTarget(
             name: "MemtreeTests",

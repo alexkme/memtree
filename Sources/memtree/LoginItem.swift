@@ -16,7 +16,7 @@ enum LoginItem {
             }
             return nil
         } catch {
-            return "로그인 항목은 앱 번들(Memtree.app)로 실행할 때만 등록할 수 있습니다. make app으로 만든 앱을 실행해 주세요."
+            return "Login items can only be registered when memtree is launched as Memtree.app. Run the app built with make app."
         }
     }
 }

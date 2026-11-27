@@ -3,37 +3,76 @@ import Darwin
 import MemtreeCore
 
 @MainActor
-final class TreemapWindowController: NSWindowController, NSWindowDelegate {
+final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSearchFieldDelegate, NSMenuDelegate {
     var onClose: (() -> Void)?
 
     private let canvas = TreemapCanvasView()
-    private let backButton = NSButton(title: "뒤로", target: nil, action: nil)
+    private let backButton = NSButton()
     private let crumbStack = NSStackView()
-    private let modeControl = NSSegmentedControl(labels: ["메모리", "CPU"], trackingMode: .selectOne, target: nil, action: nil)
-    private let footer = NSTextField(labelWithString: "수집 중")
+    private let modeControl = NSSegmentedControl(labels: ["Memory", "CPU"], trackingMode: .selectOne, target: nil, action: nil)
+    private let searchButton = NSButton()
+    private let settingsButton = NSButton()
+    var onShowSettings: (() -> Void)?
+    private let searchPanel = NSView()
+    private let searchBox = SearchChrome()
+    private let searchField = NSSearchField()
+    private let searchScroll = NSScrollView()
+    private let searchTable = NSTableView()
+    private let searchEmpty = NSTextField(labelWithString: "No matches")
+    private let searchSource = SearchResultSource()
+    private var searchHits: [TreemapSearchHit] = []
+    private var searchHeight: NSLayoutConstraint?
+    private let hoverTip = HoverTip()
+    private let detailSource = DetailTableSource()
+    private let detailScroll = NSScrollView()
+    private let detailTable = NSTableView()
+    private let quitButton = NSButton(title: "Quit", target: nil, action: nil)
+    private let forceButton = NSButton(title: "Force Quit", target: nil, action: nil)
+    private let detailMenu = NSMenu()
+    private var selectedMember: GroupMember?
+    private var detailSort = MemberSort.matching(.memory)
+    private var detailSortPinned = false
+    private var detailWindow: NSWindow?
+    private var hoverScreenPoint: NSPoint?
+    private var detailGroupID: String?
     private var groups: [ProcessGroup] = []
     private var baseline: ProcessCPUBaseline?
     private var mode: TreemapMode = .memory
+    private var pageSize = TreemapPaging.pageSize
+    private var fixedPageSize = TreemapPaging.pageSize
+    private var dynamicPageCount = false
+    private var pageCoefficient = TreemapCount.coefficient
+    private var syncingPage = false
+    var onCanvasArea: ((Double) -> Void)?
+    private var areaExponent = TreemapScale.exponent
     private var offset = 0
     private var loading = false
     private var closed = false
     private var refreshTimer: DispatchSourceTimer?
+    private var navigationAccessory: NSTitlebarAccessoryViewController?
     private let capturedAt = DateFormatter()
 
     convenience init() {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 800, height: 560),
+        let window = BackMouseWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 560),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: true
         )
-        window.title = "memtree"
+        window.title = "Collecting"
+        window.titleVisibility = .visible
+        window.acceptsMouseMovedEvents = true
+        window.titlebarSeparatorStyle = .none
+        window.toolbarStyle = .automatic
         window.isReleasedWhenClosed = true
         window.minSize = NSSize(width: 520, height: 360)
-        window.setContentSize(NSSize(width: 800, height: 560))
+        window.setContentSize(NSSize(width: 960, height: 560))
         window.center()
         self.init(window: window)
         window.delegate = self
+        window.onBackMouse = { [weak self] in self?.stepBack() }
+        window.onFind = { [weak self] in self?.toggleSearch() }
+        window.onSettings = { [weak self] in self?.showSettings() }
         capturedAt.dateFormat = "HH:mm:ss"
         buildContent()
     }
@@ -48,53 +87,505 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate {
     private func buildContent() {
         guard let content = window?.contentView else { return }
         canvas.translatesAutoresizingMaskIntoConstraints = false
-        footer.translatesAutoresizingMaskIntoConstraints = false
-        footer.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        footer.lineBreakMode = .byTruncatingTail
+        backButton.image = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Back")
+        backButton.imagePosition = .imageOnly
+        backButton.bezelStyle = .texturedRounded
+        backButton.controlSize = .small
+        backButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        backButton.toolTip = "Back"
         backButton.target = self
         backButton.action = #selector(goBack)
-        backButton.bezelStyle = .rounded
-        backButton.controlSize = .small
-        backButton.font = NSFont.systemFont(ofSize: 12)
+        backButton.isEnabled = false
         modeControl.target = self
         modeControl.action = #selector(modeChanged)
         modeControl.selectedSegment = 0
         modeControl.controlSize = .small
+        modeControl.setContentHuggingPriority(.required, for: .horizontal)
+        modeControl.setContentCompressionResistancePriority(.required, for: .horizontal)
         crumbStack.orientation = .horizontal
         crumbStack.spacing = 4
-        let header = NSView()
-        header.translatesAutoresizingMaskIntoConstraints = false
+        crumbStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        crumbStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        installDetailWindow()
+        content.addSubview(canvas)
+        NSLayoutConstraint.activate([
+            canvas.topAnchor.constraint(equalTo: content.topAnchor),
+            canvas.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            canvas.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            canvas.bottomAnchor.constraint(equalTo: content.bottomAnchor)
+        ])
+        canvas.onSelectOther = { [weak self] in self?.drill() }
+        canvas.onSelectGroup = { [weak self] id in
+            self?.detailGroupID = id
+            self?.refreshDetail(bringForward: true)
+        }
+        canvas.onHover = { [weak self] tile, point in self?.showHover(tile, at: point) }
+        canvas.onCanvasResize = { [weak self] in self?.resizePageIfNeeded() }
+        canvas.onPointerDown = { [weak self] point in
+            guard let self, !self.searchPanel.isHidden else { return false }
+            if let host = self.searchPanel.superview,
+               self.searchPanel.frame.contains(host.convert(point, from: nil)) {
+                self.window?.makeFirstResponder(self.searchField)
+                return true
+            }
+            self.closeSearch()
+            return true
+        }
+        installTitlebar()
+        installSearch()
+        rebuildCrumbs()
+    }
+
+    private func installTitlebar() {
+        guard let window else { return }
         backButton.translatesAutoresizingMaskIntoConstraints = false
         crumbStack.translatesAutoresizingMaskIntoConstraints = false
         modeControl.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(backButton)
-        header.addSubview(crumbStack)
-        header.addSubview(modeControl)
-        content.addSubview(header)
-        content.addSubview(canvas)
-        content.addSubview(footer)
+
+        let leading = NSView()
+        leading.translatesAutoresizingMaskIntoConstraints = false
+        leading.addSubview(backButton)
+        leading.addSubview(crumbStack)
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: content.topAnchor),
-            header.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: 40),
-            backButton.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 12),
-            backButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            leading.heightAnchor.constraint(equalToConstant: 28),
+            backButton.leadingAnchor.constraint(equalTo: leading.leadingAnchor, constant: 12),
+            backButton.centerYAnchor.constraint(equalTo: leading.centerYAnchor),
+            backButton.widthAnchor.constraint(equalToConstant: 28),
             crumbStack.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8),
-            crumbStack.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            crumbStack.trailingAnchor.constraint(lessThanOrEqualTo: modeControl.leadingAnchor, constant: -8),
-            modeControl.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -12),
-            modeControl.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            footer.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            footer.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-            footer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
-            canvas.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
-            canvas.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8),
-            canvas.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
-            canvas.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -4)
+            crumbStack.trailingAnchor.constraint(lessThanOrEqualTo: leading.trailingAnchor, constant: -12),
+            crumbStack.centerYAnchor.constraint(equalTo: leading.centerYAnchor)
         ])
-        canvas.onSelectOther = { [weak self] in self?.drill() }
-        canvas.onHover = { [weak self] tile in self?.showHover(tile) }
+        let leadingAccessory = NSTitlebarAccessoryViewController()
+        leadingAccessory.view = leading
+        leadingAccessory.layoutAttribute = .bottom
+        leadingAccessory.isHidden = true
+        navigationAccessory = leadingAccessory
+
+        let clusterWidth = ceil(max(modeControl.intrinsicContentSize.width, modeControl.fittingSize.width) + 12)
+        let trailing = NSView(frame: NSRect(x: 0, y: 0, width: clusterWidth, height: 22))
+        trailing.translatesAutoresizingMaskIntoConstraints = false
+        let trailingGap = NSView()
+        trailingGap.translatesAutoresizingMaskIntoConstraints = false
+        trailing.addSubview(modeControl)
+        trailing.addSubview(trailingGap)
+        NSLayoutConstraint.activate([
+            trailing.heightAnchor.constraint(equalToConstant: 22),
+            trailing.widthAnchor.constraint(equalToConstant: clusterWidth),
+            modeControl.leadingAnchor.constraint(equalTo: trailing.leadingAnchor),
+            modeControl.centerYAnchor.constraint(equalTo: trailing.centerYAnchor),
+            trailingGap.leadingAnchor.constraint(equalTo: modeControl.trailingAnchor),
+            trailingGap.trailingAnchor.constraint(equalTo: trailing.trailingAnchor),
+            trailingGap.widthAnchor.constraint(equalToConstant: 12),
+            trailingGap.topAnchor.constraint(equalTo: trailing.topAnchor),
+            trailingGap.bottomAnchor.constraint(equalTo: trailing.bottomAnchor)
+        ])
+        let trailingAccessory = NSTitlebarAccessoryViewController()
+        trailingAccessory.view = trailing
+        trailingAccessory.layoutAttribute = .right
+
+        searchButton.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search")
+        searchButton.imagePosition = .imageOnly
+        searchButton.bezelStyle = .texturedRounded
+        searchButton.controlSize = .small
+        searchButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        searchButton.toolTip = "Search (⌘F)"
+        searchButton.target = self
+        searchButton.action = #selector(toggleSearch)
+        searchButton.translatesAutoresizingMaskIntoConstraints = false
+        settingsButton.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")
+        settingsButton.imagePosition = .imageOnly
+        settingsButton.bezelStyle = .texturedRounded
+        settingsButton.controlSize = .small
+        settingsButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        settingsButton.toolTip = "Settings (⌘,)"
+        settingsButton.target = self
+        settingsButton.action = #selector(showSettings)
+        settingsButton.translatesAutoresizingMaskIntoConstraints = false
+        let buttonWidth = ceil(max(
+            searchButton.fittingSize.width,
+            settingsButton.fittingSize.width,
+            28
+        ))
+        let hostWidth = buttonWidth * 2 + 4
+        let searchHost = NSView(frame: NSRect(x: 0, y: 0, width: hostWidth, height: 22))
+        searchHost.translatesAutoresizingMaskIntoConstraints = false
+        searchHost.addSubview(searchButton)
+        searchHost.addSubview(settingsButton)
+        NSLayoutConstraint.activate([
+            searchHost.widthAnchor.constraint(equalToConstant: hostWidth),
+            searchHost.heightAnchor.constraint(equalToConstant: 22),
+            searchButton.leadingAnchor.constraint(equalTo: searchHost.leadingAnchor),
+            searchButton.centerYAnchor.constraint(equalTo: searchHost.centerYAnchor),
+            searchButton.widthAnchor.constraint(equalToConstant: buttonWidth),
+            settingsButton.leadingAnchor.constraint(equalTo: searchButton.trailingAnchor, constant: 4),
+            settingsButton.centerYAnchor.constraint(equalTo: searchHost.centerYAnchor),
+            settingsButton.widthAnchor.constraint(equalToConstant: buttonWidth)
+        ])
+        let searchAccessory = NSTitlebarAccessoryViewController()
+        searchAccessory.view = searchHost
+        searchAccessory.layoutAttribute = .left
+
+        window.addTitlebarAccessoryViewController(searchAccessory)
+        window.addTitlebarAccessoryViewController(leadingAccessory)
+        window.addTitlebarAccessoryViewController(trailingAccessory)
+    }
+
+    private func installSearch() {
+        guard let content = window?.contentView else { return }
+        searchPanel.translatesAutoresizingMaskIntoConstraints = false
+        searchPanel.isHidden = true
+
+        searchBox.wantsLayer = true
+        searchBox.layer?.cornerRadius = 12
+        searchBox.layer?.masksToBounds = true
+        searchBox.translatesAutoresizingMaskIntoConstraints = false
+
+        let searchCell = CenteredSearchCell()
+        searchCell.isBordered = false
+        searchCell.isBezeled = false
+        searchCell.drawsBackground = false
+        searchCell.isEditable = true
+        searchCell.isSelectable = true
+        searchCell.searchButtonCell = nil
+        searchField.cell = searchCell
+        searchField.placeholderString = "Search processes or apps"
+        searchField.focusRingType = .none
+        searchField.delegate = self
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("hit"))
+        column.title = ""
+        searchTable.addTableColumn(column)
+        searchTable.headerView = nil
+        searchTable.rowHeight = 40
+        searchTable.intercellSpacing = NSSize(width: 0, height: 0)
+        searchTable.style = .fullWidth
+        searchTable.backgroundColor = .clear
+        searchTable.selectionHighlightStyle = .regular
+        searchTable.dataSource = searchSource
+        searchTable.delegate = searchSource
+        searchTable.target = self
+        searchTable.action = #selector(commitSearch)
+        searchScroll.documentView = searchTable
+        searchScroll.hasVerticalScroller = true
+        searchScroll.drawsBackground = false
+        searchScroll.translatesAutoresizingMaskIntoConstraints = false
+        searchScroll.isHidden = true
+
+        searchEmpty.font = NSFont.systemFont(ofSize: 12)
+        searchEmpty.textColor = .secondaryLabelColor
+        searchEmpty.translatesAutoresizingMaskIntoConstraints = false
+        searchEmpty.isHidden = true
+
+        let searchIcon = NSImageView()
+        searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search")
+        searchIcon.contentTintColor = .secondaryLabelColor
+        searchIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        searchIcon.translatesAutoresizingMaskIntoConstraints = false
+        searchBox.interactiveViews = [searchField, searchScroll]
+        searchBox.onMouseDown = { [weak self] in
+            guard let self else { return }
+            self.window?.makeFirstResponder(self.searchField)
+        }
+        searchPanel.addSubview(searchBox)
+        searchBox.addSubview(searchField)
+        searchBox.addSubview(searchIcon)
+        searchBox.addSubview(searchScroll)
+        searchBox.addSubview(searchEmpty)
+        content.addSubview(searchPanel)
+        let barHeight: CGFloat = 44
+        let height = searchPanel.heightAnchor.constraint(equalToConstant: barHeight)
+        searchHeight = height
+        NSLayoutConstraint.activate([
+            searchPanel.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
+            searchPanel.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            searchPanel.widthAnchor.constraint(equalToConstant: 460),
+            height,
+            searchBox.topAnchor.constraint(equalTo: searchPanel.topAnchor),
+            searchBox.leadingAnchor.constraint(equalTo: searchPanel.leadingAnchor),
+            searchBox.trailingAnchor.constraint(equalTo: searchPanel.trailingAnchor),
+            searchBox.bottomAnchor.constraint(equalTo: searchPanel.bottomAnchor),
+            searchIcon.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 14),
+            searchIcon.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
+            searchIcon.widthAnchor.constraint(equalToConstant: 16),
+            searchIcon.heightAnchor.constraint(equalToConstant: 16),
+            searchField.centerYAnchor.constraint(equalTo: searchBox.topAnchor, constant: barHeight / 2),
+            searchField.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 8),
+            searchField.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -10),
+            searchField.heightAnchor.constraint(equalToConstant: 28),
+            searchScroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),
+            searchScroll.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 4),
+            searchScroll.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -4),
+            searchScroll.bottomAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: -6),
+            searchEmpty.centerXAnchor.constraint(equalTo: searchBox.centerXAnchor),
+            searchEmpty.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8)
+        ])
+    }
+
+    func canvasArea() -> Double {
+        Double(canvas.bounds.width * canvas.bounds.height)
+    }
+
+    func applyLayout(_ settings: AppSettings, resetPage: Bool) {
+        areaExponent = TreemapScale.clamped(settings.areaExponent)
+        dynamicPageCount = settings.dynamicPageCount
+        pageCoefficient = TreemapCount.clampedCoefficient(settings.pageCoefficient)
+        fixedPageSize = settings.pageSize
+        let next = resolvedPageSize()
+        if resetPage {
+            offset = 0
+        } else if next != pageSize {
+            offset = (offset / max(next, 1)) * next
+        }
+        pageSize = next
+        redraw()
+    }
+
+    private func resolvedPageSize() -> Int {
+        guard dynamicPageCount else { return fixedPageSize }
+        return TreemapCount.dynamicCount(area: canvasArea(), coefficient: pageCoefficient)
+    }
+
+    private func resizePageIfNeeded() {
+        guard dynamicPageCount, !syncingPage else { return }
+        let next = resolvedPageSize()
+        guard next != pageSize else {
+            onCanvasArea?(canvasArea())
+            return
+        }
+        pageSize = next
+        offset = (offset / max(next, 1)) * next
+        syncingPage = true
+        redraw()
+        syncingPage = false
+    }
+
+    @objc private func showSettings() {
+        onShowSettings?()
+    }
+
+    @objc private func toggleSearch() {
+        if searchPanel.isHidden {
+            openSearch()
+        } else {
+            closeSearch()
+        }
+    }
+
+    private func openSearch() {
+        hoverTip.hide()
+        searchPanel.isHidden = false
+        searchPanel.superview?.addSubview(searchPanel)
+        refreshSearchResults()
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(searchField)
+        searchField.currentEditor()?.selectAll(nil)
+    }
+
+    private func closeSearch() {
+        guard !searchPanel.isHidden else { return }
+        searchPanel.isHidden = true
+        hoverTip.hide()
+        window?.makeFirstResponder(nil)
+    }
+
+    private func refreshSearchResults() {
+        let previous = selectedSearchIdentity()
+        searchHits = TreemapSearch.hits(matching: searchField.stringValue, groups: groups, mode: mode)
+        searchSource.hits = searchHits
+        searchTable.reloadData()
+        let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let showEmpty = !query.isEmpty && searchHits.isEmpty
+        searchEmpty.isHidden = !showEmpty
+        searchScroll.isHidden = searchHits.isEmpty
+        if searchHits.isEmpty {
+            searchHeight?.constant = showEmpty ? 72 : 44
+        } else {
+            searchHeight?.constant = 52 + CGFloat(searchHits.count) * 40
+        }
+        guard !searchHits.isEmpty else { return }
+        let index = previous.flatMap { identity in
+            searchHits.firstIndex { searchIdentity($0) == identity }
+        } ?? 0
+        searchTable.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        searchTable.scrollRowToVisible(index)
+    }
+
+    private func selectedSearchIdentity() -> String? {
+        let row = searchTable.selectedRow
+        guard searchHits.indices.contains(row) else { return nil }
+        return searchIdentity(searchHits[row])
+    }
+
+    private func searchIdentity(_ hit: TreemapSearchHit) -> String {
+        "\(hit.groupID)#\(hit.memberPID.map(String.init) ?? "")"
+    }
+
+    @objc private func commitSearch() {
+        let row = searchTable.selectedRow
+        let index = searchHits.indices.contains(row) ? row : 0
+        guard searchHits.indices.contains(index) else { return }
+        reveal(searchHits[index])
+    }
+
+    private func moveSearch(_ delta: Int) {
+        guard !searchHits.isEmpty else { return }
+        let current = searchTable.selectedRow
+        let base = current < 0 ? 0 : current
+        let next = min(max(base + delta, 0), searchHits.count - 1)
+        searchTable.selectRowIndexes(IndexSet(integer: next), byExtendingSelection: false)
+        searchTable.scrollRowToVisible(next)
+    }
+
+    private func reveal(_ hit: TreemapSearchHit) {
+        let items = TreemapPaging.items(groups: groups, mode: mode)
+        if let index = items.firstIndex(where: { $0.id == hit.groupID }) {
+            let size = max(pageSize, 1)
+            offset = (index / size) * size
+        }
+        if let pid = hit.memberPID,
+           let member = groups.first(where: { $0.id == hit.groupID })?.members.first(where: { $0.pid == pid }) {
+            detailGroupID = hit.groupID
+            selectedMember = member
+        } else if detailWindow?.isVisible == true {
+            detailWindow?.close()
+        }
+        let opensDetail = hit.memberPID != nil
+        closeSearch()
+        redraw()
+        canvas.pin(hit.groupID)
+        if opensDetail {
+            refreshDetail(bringForward: true)
+        }
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard (notification.object as? NSSearchField) === searchField else { return }
+        refreshSearchResults()
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === searchField else { return false }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            closeSearch()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.moveDown(_:)) {
+            moveSearch(1)
+            return true
+        }
+        if commandSelector == #selector(NSResponder.moveUp(_:)) {
+            moveSearch(-1)
+            return true
+        }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            commitSearch()
+            return true
+        }
+        return false
+    }
+
+    private func installDetailWindow() {
+        detailScroll.translatesAutoresizingMaskIntoConstraints = false
+        detailScroll.hasVerticalScroller = true
+        detailScroll.hasHorizontalScroller = true
+        detailScroll.autohidesScrollers = true
+        let specs: [(String, String, CGFloat)] = [
+            ("name", "Name", 160),
+            ("user", "User", 100),
+            ("pid", "PID", 64),
+            ("memory", "Memory", 88),
+            ("cpu", "CPU", 72),
+            ("elapsed", "Elapsed", 96),
+            ("path", "Path", 280),
+            ("args", "Arguments", 320)
+        ]
+        let sortable = Set(["memory", "cpu", "path", "elapsed"])
+        for spec in specs {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(spec.0))
+            column.title = spec.1
+            column.minWidth = 48
+            column.width = spec.2
+            if spec.0 == "args" { column.resizingMask = .autoresizingMask }
+            if sortable.contains(spec.0) {
+                column.sortDescriptorPrototype = NSSortDescriptor(key: spec.0, ascending: spec.0 == "path")
+            }
+            detailTable.addTableColumn(column)
+        }
+        detailTable.headerView = NSTableHeaderView()
+        detailTable.usesAlternatingRowBackgroundColors = true
+        detailTable.rowHeight = 22
+        detailTable.allowsColumnReordering = false
+        detailTable.style = .fullWidth
+        detailTable.dataSource = detailSource
+        detailTable.delegate = detailSource
+        detailScroll.documentView = detailTable
+        let quitItem = NSMenuItem(title: "Quit", action: #selector(quitSelected), keyEquivalent: "")
+        quitItem.target = self
+        let forceItem = NSMenuItem(title: "Force Quit", action: #selector(forceQuitSelected), keyEquivalent: "")
+        forceItem.target = self
+        detailMenu.addItem(quitItem)
+        detailMenu.addItem(forceItem)
+        detailMenu.delegate = self
+        detailTable.menu = detailMenu
+        detailSource.onSort = { [weak self] key, ascending in
+            guard let self else { return }
+            let order: MemberOrder
+            switch key {
+            case "cpu": order = .cpu
+            case "path": order = .path
+            case "elapsed": order = .elapsed
+            default: order = .memory
+            }
+            self.detailSortPinned = true
+            self.detailSort = MemberSort(order: order, ascending: ascending)
+            self.refreshDetail()
+        }
+        detailSource.onSelection = { [weak self] member in
+            self?.selectedMember = member
+            let enabled = member != nil
+            self?.quitButton.isEnabled = enabled
+            self?.forceButton.isEnabled = enabled
+        }
+        quitButton.target = self
+        quitButton.action = #selector(quitSelected)
+        quitButton.bezelStyle = .rounded
+        quitButton.isEnabled = false
+        forceButton.target = self
+        forceButton.action = #selector(forceQuitSelected)
+        forceButton.bezelStyle = .rounded
+        forceButton.isEnabled = false
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 920, height: 420))
+        quitButton.translatesAutoresizingMaskIntoConstraints = false
+        forceButton.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(detailScroll)
+        root.addSubview(quitButton)
+        root.addSubview(forceButton)
+        NSLayoutConstraint.activate([
+            forceButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            forceButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
+            quitButton.trailingAnchor.constraint(equalTo: forceButton.leadingAnchor, constant: -8),
+            quitButton.centerYAnchor.constraint(equalTo: forceButton.centerYAnchor),
+            detailScroll.topAnchor.constraint(equalTo: root.topAnchor),
+            detailScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            detailScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            detailScroll.bottomAnchor.constraint(equalTo: quitButton.topAnchor, constant: -8)
+        ])
+        let dialog = BackMouseWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 920, height: 420),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: true
+        )
+        dialog.title = "Processes"
+        dialog.minSize = NSSize(width: 520, height: 280)
+        dialog.isReleasedWhenClosed = false
+        dialog.contentView = root
+        dialog.delegate = self
+        dialog.onBackMouse = { [weak self] in self?.stepBack() }
+        dialog.onFind = { [weak self] in self?.toggleSearch() }
+        dialog.onSettings = { [weak self] in self?.showSettings() }
+        detailWindow = dialog
     }
 
     private func scheduleRefresh() {
@@ -132,16 +623,18 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate {
 
     private func redraw() {
         let items = TreemapPaging.items(groups: groups, mode: mode)
-        let page = TreemapPaging.page(items: items, offset: offset)
+        let page = TreemapPaging.page(items: items, offset: offset, pageSize: pageSize)
         if page.isEmpty, offset > 0 {
-            offset = max(0, offset - TreemapPaging.pageSize)
+            offset = max(0, offset - pageSize)
             redraw()
             return
         }
         let total = items.reduce(0) { $0 + $1.value }
-        canvas.update(page: page, mode: mode, total: total)
+        canvas.update(page: page, mode: mode, total: total, exponent: areaExponent)
+        refreshDetail()
         backButton.isEnabled = offset > 0
         rebuildCrumbs()
+        navigationAccessory?.isHidden = offset == 0
         let value: String
         switch mode {
         case .memory:
@@ -151,28 +644,42 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate {
             value = String(format: "%.1f%%", cpu)
         }
         let unreadable = groups.reduce(0) { $0 + $1.unreadableCount }
-        var line = "합계 \(value) · \(capturedAt.string(from: Date()))"
-        if unreadable > 0 { line += " · 권한 없음 \(unreadable)개" }
-        footer.stringValue = line
-        defaultFooter = line
+        var line = "Total \(value) · \(capturedAt.string(from: Date()))"
+        if unreadable > 0 { line += " · \(unreadable) unreadable" }
+        window?.title = line
+        onCanvasArea?(canvasArea())
+        if !searchPanel.isHidden {
+            refreshSearchResults()
+        } else if let tile = canvas.hoveredTile(), let point = hoverScreenPoint {
+            hoverTip.show(detailLine(for: tile), near: point)
+        }
     }
 
-    private var defaultFooter = ""
-
-    private func showHover(_ tile: DrawTile?) {
-        guard let tile else {
-            footer.stringValue = defaultFooter
+    private func showHover(_ tile: DrawTile?, at point: NSPoint?) {
+        guard searchPanel.isHidden else {
+            hoverScreenPoint = point
+            hoverTip.hide()
             return
         }
+        guard let tile, let point else {
+            hoverScreenPoint = nil
+            hoverTip.hide()
+            return
+        }
+        hoverScreenPoint = point
+        hoverTip.show(detailLine(for: tile), near: point)
+    }
+
+    private func detailLine(for tile: DrawTile) -> String {
         let items = TreemapPaging.items(groups: groups, mode: mode)
         let total = items.reduce(0) { $0 + $1.value }
         let share = total > 0 ? tileValue(tile) / total * 100 : 0
-        var line = "\(tile.name)  \(tile.valueText) · 전체의 \(Int(share.rounded()))%"
+        var line = "\(tile.name)  \(tile.valueText) · \(Int(share.rounded()))% of total"
         if let match = pageMatch(tile) {
-            line += " · 프로세스 \(match.childCount)"
+            line += " · \(match.childCount) processes"
             if let pid = match.pid { line += " · PID \(pid)" }
         }
-        footer.stringValue = line
+        return line
     }
 
     private func tileValue(_ tile: DrawTile) -> Double {
@@ -181,7 +688,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate {
 
     private func pageMatch(_ tile: DrawTile) -> TreemapItem? {
         let items = TreemapPaging.items(groups: groups, mode: mode)
-        return TreemapPaging.page(items: items, offset: offset).first { $0.id == tile.id }
+        return TreemapPaging.page(items: items, offset: offset, pageSize: pageSize).first { $0.id == tile.id }
     }
 
     private func rebuildCrumbs() {
@@ -189,13 +696,14 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate {
             crumbStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        for crumb in TreemapPaging.breadcrumbs(offset: offset) {
+        let crumbs = TreemapPaging.breadcrumbs(offset: offset, pageSize: pageSize)
+        for crumb in crumbs {
             let button = NSButton(title: crumb.title, target: self, action: #selector(crumbTapped(_:)))
             button.tag = crumb.offset
             button.isBordered = false
             button.font = NSFont.systemFont(ofSize: 12, weight: crumb.offset == offset ? .semibold : .regular)
             crumbStack.addArrangedSubview(button)
-            if crumb.offset != offset {
+            if crumb.offset != crumbs.last?.offset {
                 let separator = NSTextField(labelWithString: "/")
                 separator.font = NSFont.systemFont(ofSize: 12)
                 crumbStack.addArrangedSubview(separator)
@@ -203,8 +711,117 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    private func refreshDetail(bringForward: Bool = false) {
+        guard let dialog = detailWindow else { return }
+        guard let id = detailGroupID else { return }
+        if let group = groups.first(where: { $0.id == id }) {
+            if !detailSortPinned {
+                detailSort = MemberSort.matching(mode == .cpu ? .cpu : .memory)
+            }
+            detailSource.rows = GroupDetail.presented(group.members, sort: detailSort)
+            dialog.title = "\(group.name) · \(group.childCount) processes"
+            applySortIndicator(detailSort)
+        } else {
+            detailSource.rows = []
+        }
+        let keep = selectedMember?.pid
+        detailTable.reloadData()
+        if let keep, let index = detailSource.rows.firstIndex(where: { $0.pid == keep }) {
+            detailTable.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        } else {
+            selectedMember = nil
+            quitButton.isEnabled = false
+            forceButton.isEnabled = false
+        }
+        guard let parent = window else { return }
+        if !dialog.isVisible {
+            let size = dialog.frame.size
+            let frame = parent.frame
+            dialog.setFrameOrigin(NSPoint(
+                x: frame.midX - size.width / 2,
+                y: frame.midY - size.height / 2
+            ))
+            if parent.childWindows?.contains(where: { $0 === dialog }) != true {
+                parent.addChildWindow(dialog, ordered: .above)
+            }
+            dialog.orderFront(nil)
+        } else if bringForward {
+            dialog.orderFront(nil)
+        }
+    }
+
+    private func applySortIndicator(_ sort: MemberSort) {
+        let descriptor = NSSortDescriptor(key: sort.columnKey, ascending: sort.ascending)
+        let current = detailTable.sortDescriptors.first
+        if current?.key == descriptor.key && current?.ascending == descriptor.ascending { return }
+        detailSource.suppressSortCallback = true
+        detailTable.sortDescriptors = [descriptor]
+        detailSource.suppressSortCallback = false
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === detailMenu else { return }
+        let row = detailTable.clickedRow
+        if detailSource.rows.indices.contains(row) {
+            detailTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+        let enabled = detailSource.rows.indices.contains(row)
+        menu.items.forEach { $0.isEnabled = enabled }
+    }
+
+    @objc private func quitSelected() {
+        confirmSignal(SIGTERM)
+    }
+
+    @objc private func forceQuitSelected() {
+        confirmSignal(SIGKILL)
+    }
+
+    private func confirmSignal(_ signal: Int32) {
+        guard let member = selectedMember, let dialog = detailWindow else { return }
+        let forcing = signal == SIGKILL
+        let alert = NSAlert()
+        alert.alertStyle = forcing ? .critical : .warning
+        alert.messageText = forcing ? "Force quit this process?" : "Quit this process?"
+        var detail = "\(member.name)\nPID \(member.pid) · \(AccountName.display(uid: member.uid))"
+        if forcing {
+            detail += "\nUnsaved work may be lost."
+        }
+        alert.informativeText = detail
+        alert.addButton(withTitle: forcing ? "Force Quit" : "Quit")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: dialog) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            switch ProcessSignal.send(pid: member.pid, signal: signal) {
+            case .sent:
+                self.reload(waitIfNeeded: false)
+            case .rejected:
+                self.presentSignalFailure("This process can't be quit.", on: dialog)
+            case .failed(let message):
+                self.presentSignalFailure(message, on: dialog)
+            }
+        }
+    }
+
+    private func presentSignalFailure(_ message: String, on dialog: NSWindow) {
+        let alert = NSAlert()
+        alert.messageText = "Couldn't quit"
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        alert.beginSheetModal(for: dialog) { _ in }
+    }
+
+    private func stepBack() {
+        if detailWindow?.isVisible == true {
+            detailWindow?.close()
+            return
+        }
+        guard offset > 0 else { return }
+        goBack()
+    }
+
     @objc private func goBack() {
-        offset = max(0, offset - TreemapPaging.pageSize)
+        offset = max(0, offset - pageSize)
         redraw()
     }
 
@@ -223,14 +840,25 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func drill() {
-        offset += TreemapPaging.pageSize
+        offset += pageSize
         redraw()
     }
 
     func windowWillClose(_ notification: Notification) {
+        if let closing = notification.object as? NSWindow, closing === detailWindow {
+            detailGroupID = nil
+            detailSortPinned = false
+            detailSource.rows = []
+            window?.removeChildWindow(closing)
+            return
+        }
         closed = true
         refreshTimer?.cancel()
         refreshTimer = nil
+        hoverTip.hide()
+        detailGroupID = nil
+        detailSource.rows = []
+        detailWindow?.close()
         groups = []
         baseline = nil
         canvas.update(page: [], mode: .memory, total: 0)
@@ -240,18 +868,56 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
+
+final class BackMouseWindow: NSWindow {
+    var onBackMouse: (() -> Void)?
+    var onFind: (() -> Void)?
+    var onSettings: (() -> Void)?
+
+    override func otherMouseDown(with event: NSEvent) {
+        if event.buttonNumber == 3 {
+            onBackMouse?()
+            return
+        }
+        super.otherMouseDown(with: event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let command = flags.contains(.command) && !flags.contains(.option) && !flags.contains(.control) && !flags.contains(.shift)
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if command, key == "f", let onFind {
+            onFind()
+            return true
+        }
+        if command, key == ",", let onSettings {
+            onSettings()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
 final class TreemapCanvasView: NSView {
     var onSelectOther: (() -> Void)?
-    var onHover: ((DrawTile?) -> Void)?
+    var onSelectGroup: ((String) -> Void)?
+    var onHover: ((DrawTile?, NSPoint?) -> Void)?
+    var onPointerDown: ((NSPoint) -> Bool)?
+    var onCanvasResize: (() -> Void)?
+    private var lastCanvasSize: CGSize = .zero
     private var page: [TreemapItem] = []
     private var tiles: [DrawTile] = []
     private var mode: TreemapMode = .memory
+    private var exponent = TreemapScale.exponent
+    private var hoveredID: String?
+    private var pinnedID: String?
 
     override var isFlipped: Bool { false }
 
-    func update(page: [TreemapItem], mode: TreemapMode, total: Double) {
+    func update(page: [TreemapItem], mode: TreemapMode, total: Double, exponent: Double = TreemapScale.exponent) {
         self.page = page
         self.mode = mode
+        self.exponent = TreemapScale.clamped(exponent)
         _ = total
         relayout()
         needsDisplay = true
@@ -261,6 +927,9 @@ final class TreemapCanvasView: NSView {
         super.layout()
         relayout()
         needsDisplay = true
+        guard bounds.size != lastCanvasSize else { return }
+        lastCanvasSize = bounds.size
+        onCanvasResize?()
     }
 
     private func relayout() {
@@ -271,8 +940,32 @@ final class TreemapCanvasView: NSView {
         tiles = TreemapRenderer.tiles(
             page: page,
             mode: mode,
-            in: TreemapRect(x: 0, y: 0, width: Double(bounds.width), height: Double(bounds.height))
+            in: TreemapRect(x: 0, y: 0, width: Double(bounds.width), height: Double(bounds.height)),
+            exponent: exponent
         )
+        if let hoveredID, !tiles.contains(where: { $0.id == hoveredID }) {
+            self.hoveredID = nil
+        }
+        if let pinnedID, !tiles.contains(where: { $0.id == pinnedID }) {
+            self.pinnedID = nil
+        }
+    }
+
+    func pin(_ id: String?) {
+        pinnedID = id
+        needsDisplay = true
+    }
+
+    func hoveredTile() -> DrawTile? {
+        guard let hoveredID else { return nil }
+        return tiles.first { $0.id == hoveredID }
+    }
+
+    func clearHover() {
+        guard hoveredID != nil else { return }
+        hoveredID = nil
+        needsDisplay = true
+        onHover?(nil, nil)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -280,6 +973,24 @@ final class TreemapCanvasView: NSView {
         if tiles.isEmpty { relayout() }
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         TreemapRenderer.draw(tiles, in: context, canvas: bounds.size, dark: dark)
+        mark(pinnedID, in: context)
+        if hoveredID != pinnedID {
+            mark(hoveredID, in: context)
+        }
+    }
+
+    private func mark(_ id: String?, in context: CGContext) {
+        guard let id, let tile = tiles.first(where: { $0.id == id }) else { return }
+        let rect = CGRect(
+            x: tile.rect.x, y: tile.rect.y, width: tile.rect.width, height: tile.rect.height
+        ).insetBy(dx: 2, dy: 2)
+        guard rect.width > 1, rect.height > 1 else { return }
+        let accent = NSColor.controlAccentColor
+        context.setFillColor(accent.withAlphaComponent(0.28).cgColor)
+        context.fill(rect)
+        context.setStrokeColor(accent.cgColor)
+        context.setLineWidth(3)
+        context.stroke(rect)
     }
 
     override func updateTrackingAreas() {
@@ -293,22 +1004,289 @@ final class TreemapCanvasView: NSView {
         ))
     }
 
+    override func mouseEntered(with event: NSEvent) {
+        mouseMoved(with: event)
+    }
+
     override func mouseMoved(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        onHover?(tiles.first { tile in
-            CGRect(x: tile.rect.x, y: tile.rect.y, width: tile.rect.width, height: tile.rect.height).contains(point)
-        })
+        let screen = window?.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin
+        setHovered(tile(at: convert(event.locationInWindow, from: nil)), screenPoint: screen)
     }
 
     override func mouseExited(with event: NSEvent) {
-        onHover?(nil)
+        setHovered(nil, screenPoint: nil)
     }
 
     override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        guard let tile = tiles.first(where: { tile in
+        if onPointerDown?(event.locationInWindow) == true { return }
+        if pinnedID != nil {
+            pinnedID = nil
+            needsDisplay = true
+        }
+        guard let tile = tile(at: convert(event.locationInWindow, from: nil)) else { return }
+        if tile.isOther {
+            onSelectOther?()
+        } else {
+            onSelectGroup?(tile.id)
+        }
+    }
+
+    private func tile(at point: CGPoint) -> DrawTile? {
+        tiles.first { tile in
             CGRect(x: tile.rect.x, y: tile.rect.y, width: tile.rect.width, height: tile.rect.height).contains(point)
-        }), tile.isOther else { return }
-        onSelectOther?()
+        }
+    }
+
+    private func setHovered(_ tile: DrawTile?, screenPoint: NSPoint?) {
+        let newID = tile?.id
+        if hoveredID != newID {
+            hoveredID = newID
+            needsDisplay = true
+        }
+        onHover?(tile, screenPoint)
+    }
+}
+
+@MainActor
+private final class DetailTableSource: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    var rows: [GroupMember] = []
+    var onSelection: ((GroupMember?) -> Void)?
+    var onSort: ((String, Bool) -> Void)?
+    var suppressSortCallback = false
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        rows.count
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let identifier = tableColumn?.identifier ?? NSUserInterfaceItemIdentifier("name")
+        let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView ?? {
+            let created = NSTableCellView()
+            let field = NSTextField(labelWithString: "")
+            field.lineBreakMode = .byTruncatingMiddle
+            field.translatesAutoresizingMaskIntoConstraints = false
+            created.identifier = identifier
+            created.addSubview(field)
+            created.textField = field
+            NSLayoutConstraint.activate([
+                field.leadingAnchor.constraint(equalTo: created.leadingAnchor, constant: 6),
+                field.trailingAnchor.constraint(equalTo: created.trailingAnchor, constant: -4),
+                field.centerYAnchor.constraint(equalTo: created.centerYAnchor)
+            ])
+            return created
+        }()
+        cell.textField?.stringValue = text(rows[row], column: identifier.rawValue)
+        cell.textField?.lineBreakMode = identifier.rawValue == "path" ? .byTruncatingMiddle : .byTruncatingTail
+        return cell
+    }
+
+    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        guard !suppressSortCallback, let descriptor = tableView.sortDescriptors.first, let key = descriptor.key else { return }
+        onSort?(key, descriptor.ascending)
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard let table = notification.object as? NSTableView else { return }
+        let row = table.selectedRow
+        onSelection?(rows.indices.contains(row) ? rows[row] : nil)
+    }
+
+    private func text(_ member: GroupMember, column: String) -> String {
+        switch column {
+        case "pid":
+            return String(member.pid)
+        case "user":
+            return AccountName.display(uid: member.uid)
+        case "memory":
+            return member.footprint.map(ByteFormat.string) ?? "Unreadable"
+        case "cpu":
+            return member.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "—"
+        case "elapsed":
+            return ElapsedFormat.string(since: member.startedAt)
+        case "path":
+            return member.path
+        case "args":
+            return ProcessArguments.display(member.arguments)
+        default:
+            return member.name
+        }
+    }
+}
+
+@MainActor
+private final class HoverTip {
+    private let panel: NSPanel
+    private let label = NSTextField(labelWithString: "")
+
+    init() {
+        label.font = NSFont.systemFont(ofSize: 12)
+        label.textColor = .labelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let background = NSVisualEffectView()
+        background.material = .hudWindow
+        background.blendingMode = .withinWindow
+        background.state = .active
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 6
+        background.layer?.masksToBounds = true
+        background.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -8),
+            label.topAnchor.constraint(equalTo: background.topAnchor, constant: 4),
+            label.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -4)
+        ])
+        panel = NSPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .popUpMenu
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .transient]
+        panel.contentView = background
+    }
+
+    func show(_ text: String, near point: NSPoint) {
+        label.stringValue = text
+        let measured = (text as NSString).size(withAttributes: [.font: label.font as Any])
+        let size = NSSize(width: min(ceil(measured.width) + 16, 640), height: ceil(measured.height) + 8)
+        var origin = NSPoint(x: point.x + 14, y: point.y - size.height - 6)
+        if let visible = NSScreen.screens.first(where: { $0.frame.contains(point) })?.visibleFrame {
+            if origin.x + size.width > visible.maxX {
+                origin.x = max(visible.minX, visible.maxX - size.width - 4)
+            }
+            if origin.y < visible.minY {
+                origin.y = point.y + 16
+            }
+        }
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        panel.orderFrontRegardless()
+    }
+
+    func hide() {
+        panel.orderOut(nil)
+    }
+}
+
+@MainActor
+private final class SearchResultSource: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    var hits: [TreemapSearchHit] = []
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        hits.count
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let identifier = NSUserInterfaceItemIdentifier("hit")
+        let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? SearchHitCell ?? SearchHitCell()
+        cell.identifier = identifier
+        cell.show(hits[row])
+        return cell
+    }
+}
+
+private final class SearchHitCell: NSTableCellView {
+    private let titleField = NSTextField(labelWithString: "")
+    private let subtitleField = NSTextField(labelWithString: "")
+    private let valueField = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        titleField.font = .systemFont(ofSize: 13, weight: .medium)
+        titleField.lineBreakMode = .byTruncatingTail
+        subtitleField.font = .systemFont(ofSize: 11)
+        subtitleField.textColor = .secondaryLabelColor
+        subtitleField.lineBreakMode = .byTruncatingMiddle
+        valueField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        valueField.alignment = .right
+        valueField.setContentHuggingPriority(.required, for: .horizontal)
+        valueField.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for field in [titleField, subtitleField, valueField] {
+            field.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(field)
+        }
+        NSLayoutConstraint.activate([
+            valueField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            valueField.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            titleField.trailingAnchor.constraint(lessThanOrEqualTo: valueField.leadingAnchor, constant: -8),
+            titleField.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            subtitleField.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
+            subtitleField.trailingAnchor.constraint(lessThanOrEqualTo: valueField.leadingAnchor, constant: -8),
+            subtitleField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    func show(_ hit: TreemapSearchHit) {
+        titleField.stringValue = hit.title
+        subtitleField.stringValue = hit.subtitle
+        valueField.stringValue = hit.valueText
+    }
+}
+
+/// 검색 글자를 칸 높이의 한가운데에 둔다. 베젤은 그리지 않는다.
+private final class CenteredSearchCell: NSSearchFieldCell {
+    override func searchTextRect(forBounds rect: NSRect) -> NSRect {
+        verticallyCentered(super.searchTextRect(forBounds: rect), in: rect)
+    }
+
+    override func titleRect(forBounds rect: NSRect) -> NSRect {
+        verticallyCentered(super.titleRect(forBounds: rect), in: rect)
+    }
+
+    private func verticallyCentered(_ text: NSRect, in bounds: NSRect) -> NSRect {
+        var text = text
+        let delta = (bounds.height - text.height) / 2
+        guard delta > 0 else { return text }
+        text.origin.y = bounds.origin.y + delta
+        return text
+    }
+}
+
+/// 검색 막대 배경. 면은 20% 투명하고, 굵은 외곽선만 그린다. 클릭은 뒤로 통과하지 않는다.
+private final class SearchChrome: NSView {
+    var interactiveViews: [NSView] = []
+    var onMouseDown: (() -> Void)?
+
+    override var isOpaque: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden else { return nil }
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        for child in subviews.reversed() where !child.isHidden {
+            guard let hit = child.hitTest(local) else { continue }
+            if interactiveViews.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) {
+                return hit
+            }
+        }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onMouseDown?()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let radius: CGFloat = 12
+        let line: CGFloat = 3
+        let rect = bounds.insetBy(dx: line, dy: line)
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius - line, yRadius: radius - line)
+        NSColor(calibratedWhite: 0.16, alpha: 0.8).setFill()
+        path.fill()
+        NSColor(calibratedWhite: 0.92, alpha: 1).setStroke()
+        path.lineWidth = line
+        path.stroke()
     }
 }
