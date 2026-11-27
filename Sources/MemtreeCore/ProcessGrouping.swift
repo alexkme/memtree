@@ -9,6 +9,10 @@ public struct ProcessSample: Equatable, Sendable {
     public var footprint: UInt64?
     public var cpuNanos: UInt64?
     public var startedAt: Date?
+    /// 어댑터가 만든 표시 이름. 없으면 실행 파일 이름을 그대로 쓴다.
+    public var displayName: String?
+    /// 표시 이름 옆에서 볼 원래 실행 파일 이름.
+    public var subtitle: String?
 
     public init(
         pid: Int32,
@@ -18,7 +22,9 @@ public struct ProcessSample: Equatable, Sendable {
         path: String,
         footprint: UInt64?,
         cpuNanos: UInt64? = nil,
-        startedAt: Date? = nil
+        startedAt: Date? = nil,
+        displayName: String? = nil,
+        subtitle: String? = nil
     ) {
         self.pid = pid
         self.ppid = ppid
@@ -28,6 +34,8 @@ public struct ProcessSample: Equatable, Sendable {
         self.footprint = footprint
         self.cpuNanos = cpuNanos
         self.startedAt = startedAt
+        self.displayName = displayName
+        self.subtitle = subtitle
     }
 }
 
@@ -51,6 +59,8 @@ public struct GroupMember: Equatable, Sendable {
     public var startedAt: Date?
     /// argv. nil이면 아직 읽지 않았거나 권한이 없다.
     public var arguments: [String]?
+    /// 원래 실행 파일 이름. 이름 열 툴팁과 검색에 쓴다.
+    public var subtitle: String?
 
     public init(
         pid: Int32,
@@ -61,7 +71,8 @@ public struct GroupMember: Equatable, Sendable {
         footprint: UInt64?,
         cpuPercent: Double?,
         startedAt: Date? = nil,
-        arguments: [String]? = nil
+        arguments: [String]? = nil,
+        subtitle: String? = nil
     ) {
         self.pid = pid
         self.ppid = ppid
@@ -72,6 +83,7 @@ public struct GroupMember: Equatable, Sendable {
         self.cpuPercent = cpuPercent
         self.startedAt = startedAt
         self.arguments = arguments
+        self.subtitle = subtitle
     }
 }
 
@@ -150,9 +162,14 @@ public enum ProcessGrouping {
                 bucket.cpu = (bucket.cpu ?? 0) + cpu
             }
             bucket.pids.append(sample.pid)
-            let memberName = sample.name.isEmpty
-                ? readableName(executable: executableName(sample.path), processName: sample.name)
-                : sample.name
+            let memberName: String
+            if let displayName = sample.displayName, !displayName.isEmpty {
+                memberName = displayName
+            } else if sample.name.isEmpty {
+                memberName = readableName(executable: executableName(sample.path), processName: sample.name)
+            } else {
+                memberName = sample.name
+            }
             bucket.members.append(
                 GroupMember(
                     pid: sample.pid,
@@ -162,7 +179,8 @@ public enum ProcessGrouping {
                     path: sample.path,
                     footprint: sample.footprint,
                     cpuPercent: cpuPercentByPID[sample.pid],
-                    startedAt: sample.startedAt
+                    startedAt: sample.startedAt,
+                    subtitle: sample.subtitle
                 )
             )
             buckets[key.id] = bucket
@@ -176,6 +194,7 @@ public enum ProcessGrouping {
     }
 
     static func resolve(_ sample: ProcessSample, byPID: [Int32: ProcessSample]) -> GroupKey {
+        if let named = namedKey(sample) { return named }
         let own = preliminary(sample)
         if own.id.hasPrefix("app:") || own.id == "system" { return own }
         let helper = sample.name.range(of: "helper", options: .caseInsensitive) != nil
@@ -213,6 +232,16 @@ public enum ProcessGrouping {
             return GroupKey(id: "system", name: "System", category: .system)
         }
         return GroupKey(id: "proc:\(name)", name: name, category: .other)
+    }
+
+    /// 어댑터가 붙인 이름은 묶음 앱 안이어도 트리맵 칸 이름이 된다.
+    static func namedKey(_ sample: ProcessSample) -> GroupKey? {
+        guard let displayName = sample.displayName, !displayName.isEmpty else { return nil }
+        return GroupKey(
+            id: "named:\(displayName)",
+            name: displayName,
+            category: category(name: displayName, path: sample.path, bundled: false)
+        )
     }
 
     static func executableName(_ path: String) -> String {

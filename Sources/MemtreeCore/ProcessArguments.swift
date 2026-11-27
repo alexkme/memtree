@@ -60,15 +60,30 @@ public enum ProcessArguments {
             arguments.append(String(decoding: data[start..<index], as: UTF8.self))
             index += 1
         }
+        // process.title이 argv를 덮으면 argc만 남고 뒤 슬롯은 NUL이다. ps는 그 빈 슬롯을 제목 뒤 공백으로 붙였다 잘라 낸 것과 같다.
+        while arguments.last?.isEmpty == true {
+            arguments.removeLast()
+        }
         return arguments
     }
 
     /// 경로 열과 겹치는 argv[0]은 빼고, 나머지 인자를 한 줄로 만든다.
+    /// argv가 제목 한 줄로 덮였으면 ps -o command와 같이 그 줄을 보여 준다.
     public static func display(_ argv: [String]?) -> String {
         guard let argv else { return "Unknown" }
-        let rest = argv.dropFirst()
+        if let command = overwrittenCommand(argv) { return command }
+        let rest = argv.dropFirst().reversed().drop(while: \.isEmpty).reversed()
         if rest.isEmpty { return "—" }
         return rest.map(word).joined(separator: " ")
+    }
+
+    /// argc가 가리키는 뒤 슬롯이 비어 있고, 남은 문자열이 실행 경로가 아니라 명령 줄이면 그 줄이 ps의 command다.
+    static func overwrittenCommand(_ argv: [String]) -> String? {
+        guard let first = argv.first, !first.isEmpty else { return nil }
+        guard argv.dropFirst().allSatisfy(\.isEmpty) else { return nil }
+        guard first.contains(where: \.isWhitespace) else { return nil }
+        if first.hasPrefix("/") || first.hasPrefix("./") || first.hasPrefix("../") { return nil }
+        return first
     }
 
     private static func word(_ value: String) -> String {

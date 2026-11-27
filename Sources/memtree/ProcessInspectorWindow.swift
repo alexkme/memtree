@@ -216,6 +216,7 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         current = next
 
         window?.title = "\(next.name) (\(pid))"
+        window?.subtitle = next.subtitle ?? ""
         set(.path, next.path.isEmpty ? ProcessInspectorFormat.unavailable : next.path)
         fields[.path]?.toolTip = next.path
         if next.ppid > 0 {

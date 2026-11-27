@@ -49,7 +49,10 @@ public enum TreemapSearch {
             let groupName = fold(group.name)
             for member in group.members {
                 if groupMatched, fold(member.name) == groupName { continue }
-                let extra = ([member.path, String(member.pid)] + (member.arguments ?? [])).joined(separator: " ")
+                var parts = [member.path, String(member.pid)]
+                if let subtitle = member.subtitle, !subtitle.isEmpty { parts.append(subtitle) }
+                parts.append(contentsOf: member.arguments ?? [])
+                let extra = parts.joined(separator: " ")
                 guard let score = matchScore(tokens: tokens, query: query, name: member.name, extra: extra) else { continue }
                 ranked.append((
                     score + 3,

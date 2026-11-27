@@ -705,11 +705,20 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         let total = items.reduce(0) { $0 + $1.value }
         let share = total > 0 ? tileValue(tile) / total * 100 : 0
         var line = "\(tile.name)  \(tile.valueText) · \(Int(share.rounded()))% of total"
+        if let subtitle = executableSubtitle(for: tile) {
+            line += " · \(subtitle)"
+        }
         if let match = pageMatch(tile) {
             line += " · \(match.childCount) processes"
             if let pid = match.pid { line += " · PID \(pid)" }
         }
         return line
+    }
+
+    private func executableSubtitle(for tile: DrawTile) -> String? {
+        guard let group = groups.first(where: { $0.id == tile.id }) else { return nil }
+        let names = Set(group.members.compactMap(\.subtitle).filter { !$0.isEmpty })
+        return names.count == 1 ? names.first : nil
     }
 
     private func tileValue(_ tile: DrawTile) -> Double {
@@ -940,6 +949,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         detailWindow?.close()
         groups = []
         baseline = nil
+        ProcessPresentationCache.shared.removeAll()
         canvas.update(page: [], mode: .memory, total: 0)
         onClose?()
         onClose = nil
@@ -1340,6 +1350,9 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
         let collapsed = style == .tree && !node.node.children.isEmpty && !outlineView.isItemExpanded(node)
         cell.textField?.stringValue = text(node, column: identifier.rawValue, includingDescendants: collapsed)
         cell.textField?.lineBreakMode = identifier.rawValue == "path" ? .byTruncatingMiddle : .byTruncatingTail
+        if identifier.rawValue == "name" {
+            cell.toolTip = node.member.subtitle
+        }
         return cell
     }
 

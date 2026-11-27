@@ -8,6 +8,8 @@ public struct ProcessInspection: Equatable, Sendable {
     public var pid: Int32
     public var exists = false
     public var name = ""
+    /// 원래 실행 파일 이름. 창 부제목으로 보여 준다.
+    public var subtitle: String?
     public var path = ""
     public var ppid: Int32 = 0
     public var parentName = ""
@@ -64,6 +66,20 @@ public enum ProcessInspector {
         }
         if result.ppid > 0 {
             result.parentName = processName(result.ppid)
+        }
+        let startedAt: Date? = bsdSize > 0 && bsd.pbi_start_tvsec > 0
+            ? Date(timeIntervalSince1970: TimeInterval(bsd.pbi_start_tvsec) + TimeInterval(bsd.pbi_start_tvusec) / 1_000_000)
+            : nil
+        if let presentation = ProcessNaming.presentation(
+            pid: pid,
+            ppid: result.ppid,
+            executablePath: result.path,
+            startedAt: startedAt,
+            parentPath: nil,
+            parentName: result.parentName.isEmpty ? nil : result.parentName
+        ) {
+            result.name = presentation.displayName
+            result.subtitle = presentation.subtitle
         }
         if result.pgid > 0 {
             result.groupName = result.pgid == pid ? result.name : processName(result.pgid)

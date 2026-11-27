@@ -73,7 +73,7 @@ public enum ProcessSnapshotter {
             cpu = [:]
         }
         return ProcessSnapshot(
-            groups: ProcessGrouping.group(samples, cpuPercentByPID: cpu),
+            groups: ProcessGrouping.group(ProcessNaming.annotate(samples), cpuPercentByPID: cpu),
             takenAt: now,
             baseline: baseline(samples, at: now)
         )

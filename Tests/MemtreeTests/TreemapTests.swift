@@ -257,6 +257,40 @@ final class ProcessArgumentTests: XCTestCase {
         XCTAssertEqual(ProcessArguments.display(nil), "Unknown")
     }
 
+    /// process.title이 argv 영역을 한 줄로 덮고 argc만 예전 값으로 남는 경우.
+    /// ps -o command는 그 제목을 보여주고, 뒤의 빈 슬롯과 환경 변수는 넣지 않는다.
+    func testRewrittenArgumentVectorMatchesPSCommand() {
+        let title = "PM2 v5.2.2: God Daemon (/var/pm2)"
+        var daemon = [UInt8]()
+        daemon.append(contentsOf: [2, 0, 0, 0])
+        daemon.append(contentsOf: Array("/usr/local/bin/node".utf8))
+        daemon.append(0)
+        daemon.append(contentsOf: [UInt8](repeating: 0, count: 8))
+        daemon.append(contentsOf: Array(title.utf8))
+        daemon.append(0)
+        daemon.append(0)
+        daemon.append(contentsOf: Array("SILENT=true".utf8))
+        daemon.append(0)
+        XCTAssertEqual(ProcessArguments.executablePath(parsing: daemon), "/usr/local/bin/node")
+        XCTAssertEqual(ProcessArguments.argv(parsing: daemon), [title])
+        XCTAssertEqual(ProcessArguments.display([title]), title)
+        XCTAssertEqual(ProcessArguments.display([title, ""]), title)
+
+        let command = "node /work/app/main.js"
+        var child = [UInt8]()
+        child.append(contentsOf: [2, 0, 0, 0])
+        child.append(contentsOf: Array("/usr/local/bin/node".utf8))
+        child.append(0)
+        child.append(contentsOf: [UInt8](repeating: 0, count: 4))
+        child.append(contentsOf: Array(command.utf8))
+        child.append(0)
+        child.append(0)
+        child.append(contentsOf: Array("pmx_module=true".utf8))
+        child.append(0)
+        XCTAssertEqual(ProcessArguments.argv(parsing: child), [command])
+        XCTAssertEqual(ProcessArguments.display([command]), command)
+    }
+
     func testDetailSortsByMemoryPathAndElapsed() {
         let older = Date(timeIntervalSince1970: 1_000)
         let newer = Date(timeIntervalSince1970: 5_000)
