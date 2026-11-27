@@ -33,6 +33,7 @@ Packages/
 *.pkg
 dist/
 /release/
+Memtree.app/
 
 # Editor
 *.swp
