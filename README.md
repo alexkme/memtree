@@ -1,83 +1,91 @@
 # memtree
 
-맥 메뉴바에 메모리 사용량을 보여주는 가벼운 도구입니다. 같은 바이너리로 CLI도 됩니다.
+[English](README.md) | [한국어](README.ko.md)
 
-메뉴바에는 사용 중인 메모리 %가 있습니다. 마우스를 올리면 압력, 스왑, CPU가 나오고, 클릭하면 앱별 트리맵이 열립니다. 창을 닫으면 그 화면은 해제됩니다.
+A lightweight macOS menu bar tool that shows memory usage. The same binary also works as a CLI.
 
-## 요구 사항
+The menu bar shows used memory as an integer, with no percent sign. Hover for pressure, swap, and CPU; click to open a per-app treemap. Closing the window releases that view.
 
-- macOS 26 이상
-- Swift 6.2 이상 (Xcode 26)
+## Requirements
 
-Electron, Python, 웹뷰는 쓰지 않습니다. 수집은 `ps`나 `top`을 띄우지 않고 `host_statistics64`, `sysctl`, `libproc`, `proc_pid_rusage`만 사용합니다.
+- macOS 26 or later
+- Swift 6.2 or later (Xcode 26)
 
-## 빌드와 실행
+No Electron, Python, or webview. Collection uses only `host_statistics64`, `sysctl`, `libproc`, and `proc_pid_rusage`. It does not launch `ps` or `top`.
+
+## Build and run
 
 ```sh
 swift test
 swift build -c release
-make app          # Memtree.app, ad-hoc 서명
-make install      # ~/.local/bin/memtree 로 연결
+make app          # Memtree.app, ad-hoc signed
+make install      # symlink to ~/.local/bin/memtree
 ```
 
-`~/.local/bin`이 PATH에 있으면 터미널에서 `memtree`를 쓸 수 있습니다.
+If `~/.local/bin` is on your PATH, you can run `memtree` from a terminal.
 
 ```sh
-memtree                 # 메뉴바 앱
+memtree                 # menu bar app
 memtree status
-memtree top [--mem|--cpu]
+memtree top [--mem|--cpu] [--group <name>]
 memtree tree --png out.png [--open] [--cpu]
 memtree history --1m|--5m
 memtree --json status
 memtree --help
 ```
 
-로그인 시 시작은 메뉴의 항목으로 켜고 끕니다. `Memtree.app`으로 실행할 때만 등록됩니다. 시스템 설정에서 한 번 더 승인이 필요할 수 있습니다.
+`top --group <name>` lists the processes in that app group, including arguments and elapsed time.
 
-## 메뉴바
+Start at login is toggled from the menu or Settings. It is registered only when you run `Memtree.app`. You may need to approve it once in System Settings.
 
-- 기본 표시는 메모리 %만입니다. 오른쪽 클릭이나 설정에서 메모리+CPU, 갱신 주기, 메뉴바 아이콘을 바꿉니다.
-- 압력은 보통일 때 기본 색, 주의는 주황, 긴급은 빨강입니다.
-- 오른쪽 클릭(또는 option-클릭): 트리맵, 새로고침, 표시, 갱신 간격(5/8/10초), 로그인 시 시작, 종료.
-- 왼쪽 클릭: 트리맵. 이미 열려 있으면 앞으로 가져옵니다.
+## Menu bar
 
-## 메모리 %
+- The default display is the memory integer only, with no percent sign. Right-click or Settings can stack CPU under it, change the refresh interval, and show or hide a menu bar icon.
+- Pressure uses the default color when normal, orange for warn, and red for critical.
+- Right-click (or option-click): Open Treemap, Refresh Now, Show Memory / Memory + CPU, refresh interval (5/8/10 seconds), Settings, Start at Login, Quit.
+- Left-click: treemap. If it is already open, brings it to the front.
 
-활동 모니터의 "사용된 메모리"와 같은 기준입니다.
+## Memory %
 
-- 앱 메모리 = (anonymous internal − purgeable) 페이지
-- 사용된 양 = 앱 메모리 + 와이어드 + 압축
-- 파일 캐시는 넣지 않습니다
-- 분모는 `hw.memsize`입니다
-- 메뉴바 숫자는 0.5에서 올림한 정수 %입니다
+This uses the same basis as the Memory Used figure in Activity Monitor.
 
-프로세스 메모리는 RSS가 아니라 `phys_footprint`입니다. 같은 앱 묶음의 헬퍼는 부모 앱으로 합칩니다. 묶음이 없으면 실행 파일 이름, 커널과 루트 데몬은 "시스템"입니다. 가상화 프로세스는 VM으로 표시하고, 부모를 알 수 있으면 그 아래에 둡니다. 값을 읽지 못한 프로세스는 "권한 없음"이고 면적에는 넣지 않습니다.
+- App memory = (anonymous internal − purgeable) pages
+- Used = app memory + wired + compressed
+- File cache is excluded
+- The denominator is `hw.memsize`
+- The menu bar value is an integer percent rounded up from 0.5
 
-## 트리맵
+Process memory is `phys_footprint`, not RSS. Helpers in the same app bundle are rolled into the parent app. If there is no bundle, the executable name is used; kernel and root daemons are "System". Virtualization processes are shown as VM, and placed under their parent when the parent is known. Processes whose values cannot be read are "No permission" and are excluded from area.
 
-기본은 상위 20개와 나머지 "기타"입니다. 설정에서 20, 40, 60, 80, 100을 고르거나, 창 면적의 제곱근에 계수를 곱해 칸 수를 맞출 수 있습니다. "기타"를 누르면 다음 묶음과 새로운 "기타"가 나오고, 뒤로와 브레드크럼으로 올라옵니다. 위쪽 토글로 메모리와 CPU를 바꿉니다. CPU는 누적 시간의 차이를 경과 시간과 논리 코어 수로 나눈 값이라, 첫 샘플은 비워 둡니다.
+## Treemap
 
-## 기록
+The default layout is the top 20 plus an "Other" group. Settings can fix the tile count at 20, 40, 60, 80, or 100, or derive it from the window area (square root of the area times a factor). Clicking "Other" shows the next page and a new "Other"; Back and breadcrumbs go up. The largest tiles sit toward the top-left. Names that do not fit are truncated. A mild area curve keeps large processes from crowding out the rest; shown sizes and percents stay linear.
 
-1분 샘플 1440개(24시간), 5분 샘플 2016개(7일)를 메모리에 두고 같은 크기의 `history.bin`에 덮어 씁니다. 위치는 사용자 Application Support의 `memtree` 디렉터리입니다. 슬립으로 비는 구간은 5분 평균에 섞지 않습니다. 메뉴바 앱이 깨어나면 숫자를 바로 다시 읽습니다.
+A title-bar toggle switches between memory and CPU. CPU is the difference in accumulated time divided by elapsed time and the number of logical cores, so the first sample is left blank. Click a tile to open that group's processes (name, user, PID, memory, CPU, elapsed time, path, and arguments). From the list you can Quit (SIGTERM) or Force Quit (SIGKILL) a process, after a confirmation.
 
-## 측정
+Search (⌘F) matches an app, a helper, a path, a PID, or arguments, and ranks the parent app ahead of its helpers. Settings (⌘,) stay inside the app and are remembered after a relaunch, including area scale, page size, and the menu bar icon.
 
-릴리스 바이너리, 창을 열기 전, `footprint`의 phys_footprint 기준입니다. 이 기계(Apple Silicon, 64GB)에서 확인했습니다.
+## History
 
-| 상태 | phys_footprint | CPU |
+1,440 one-minute samples (24 hours) and 2,016 five-minute samples (7 days) are kept in memory and overwritten into a same-sized `history.bin`. The file lives in the `memtree` directory under Application Support for the current user. Gaps caused by sleep are not mixed into the 5-minute averages. When the menu bar app wakes, it rereads the numbers immediately.
+
+## Measurements
+
+Figures are for a release binary, before opening the window, using `footprint` phys_footprint. Confirmed on this machine (Apple Silicon, 64GB).
+
+| State | phys_footprint | CPU |
 | --- | --- | --- |
-| 유휴, 메뉴바만 | 13–14MB | 0.0%. 측정 도중 0.1%가 한 번 보였습니다 |
-| 트리맵을 연 직후 | 27–36MB | 프로세스 목록을 읽는 동안 잠시 올라갑니다 |
-| 트리맵을 닫은 뒤 | 약 30–34MB | 곧 0%대 |
-| CLI 한 번 | 끝나고 프로세스가 없습니다 | |
+| Idle, menu bar only | 13–14MB | 0.0%. 0.1% appeared once during measurement |
+| Right after opening the treemap | 27–36MB | Rises briefly while reading the process list |
+| After closing the treemap | about 30–34MB | Soon back to ~0% |
+| One-shot CLI | the process is gone when it finishes | |
 
-유휴 목표(20MB 미만, CPU 0.1% 미만)는 트리맵을 열기 전에 맞습니다. 창을 한 번 연 뒤에는 메모리가 바로 13MB로 돌아가지 않습니다. 목록 문자열과 그래픽 버퍼가 남아 있습니다.
+The idle goal (under 20MB, under 0.1% CPU) is met before the treemap is opened. After the window has been opened once, memory does not return to 13MB immediately. List strings and graphics buffers remain.
 
 ## Buy me a coffee
 
-이 도구가 도움이 되면 [Buy me a coffee](https://buymeacoffee.com/alexkme)로 커피 한 잔을 살 수 있습니다.
+If memtree helps, you can [buy me a coffee](https://buymeacoffee.com/alexkme).
 
-## 라이선스
+## License
 
-MIT. `LICENSE`를 보세요.
+MIT. See `LICENSE`.
