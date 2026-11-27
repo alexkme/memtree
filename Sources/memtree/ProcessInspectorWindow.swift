@@ -21,7 +21,7 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
     }
 
     private enum Field: Hashable {
-        case path, user, group, cpu, hangs
+        case path, arguments, user, group, cpu, hangs
     }
 
     private let pid: Int32
@@ -100,6 +100,8 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         header.columnSpacing = 8
         header.addRow(with: [caption("Executable Path:"), field(.path), NSGridCell.emptyContentView, NSGridCell.emptyContentView])
         header.mergeCells(inHorizontalRange: NSRange(location: 1, length: 3), verticalRange: NSRange(location: 0, length: 1))
+        header.addRow(with: [caption("Arguments:"), field(.arguments), NSGridCell.emptyContentView, NSGridCell.emptyContentView])
+        header.mergeCells(inHorizontalRange: NSRange(location: 1, length: 3), verticalRange: NSRange(location: 1, length: 1))
         header.addRow(with: [caption("Parent Process:"), parentButton, caption("User:"), field(.user)])
         header.addRow(with: [caption("Process Group:"), field(.group), caption("Recent Hangs:"), field(.hangs)])
         header.addRow(with: [caption("% CPU:"), field(.cpu), NSGridCell.emptyContentView, NSGridCell.emptyContentView])
@@ -108,6 +110,8 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         header.column(at: 2).leadingPadding = 16
         fields[.path]?.lineBreakMode = .byTruncatingMiddle
         fields[.path]?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        fields[.arguments]?.lineBreakMode = .byTruncatingMiddle
+        fields[.arguments]?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         tabs.selectedSegment = 0
         tabs.target = self
@@ -219,6 +223,9 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         window?.subtitle = next.subtitle ?? ""
         set(.path, next.path.isEmpty ? ProcessInspectorFormat.unavailable : next.path)
         fields[.path]?.toolTip = next.path
+        let arguments = ProcessArguments.display(next.arguments)
+        set(.arguments, arguments)
+        fields[.arguments]?.toolTip = arguments
         if next.ppid > 0 {
             let name = next.parentName.isEmpty ? "PID" : next.parentName
             parentButton.attributedTitle = NSAttributedString(string: "\(name) (\(next.ppid))", attributes: [

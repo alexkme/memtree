@@ -1,5 +1,19 @@
 import Foundation
 
+/// Columns shown in the process list. Path and arguments stay in the info window.
+public enum ProcessListColumns {
+    public static let specs: [(id: String, title: String)] = [
+        ("name", "Name"),
+        ("pid", "PID"),
+        ("user", "User"),
+        ("memory", "Memory"),
+        ("cpu", "CPU"),
+        ("elapsed", "Elapsed")
+    ]
+
+    public static var identifiers: [String] { specs.map(\.id) }
+}
+
 public enum ProcessListStyle: String, Equatable, Sendable {
     case list
     case tree

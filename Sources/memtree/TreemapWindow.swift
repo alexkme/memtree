@@ -506,26 +506,21 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         detailScroll.hasVerticalScroller = true
         detailScroll.hasHorizontalScroller = true
         detailScroll.autohidesScrollers = true
-        let specs: [(String, String, CGFloat)] = [
-            ("name", "Name", 160),
-            ("user", "User", 100),
-            ("pid", "PID", 64),
-            ("memory", "Memory", 88),
-            ("cpu", "CPU", 72),
-            ("elapsed", "Elapsed", 96),
-            ("path", "Path", 280),
-            ("args", "Arguments", 320)
+        let widths: [String: CGFloat] = [
+            "name": 180, "pid": 64, "user": 110, "memory": 120, "cpu": 88, "elapsed": 96
         ]
-        let sortable = Set(["memory", "cpu", "path", "elapsed"])
-        for spec in specs {
-            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(spec.0))
-            column.title = spec.1
+        let sortable = Set(["memory", "cpu", "elapsed"])
+        for spec in ProcessListColumns.specs {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(spec.id))
+            column.title = spec.title
             column.minWidth = 48
-            column.width = spec.2
-            if spec.0 == "args" { column.resizingMask = .autoresizingMask }
-            if spec.0 == "name" { detailTable.outlineTableColumn = column }
-            if sortable.contains(spec.0) {
-                column.sortDescriptorPrototype = NSSortDescriptor(key: spec.0, ascending: spec.0 == "path")
+            column.width = widths[spec.id] ?? 80
+            if spec.id == "name" {
+                detailTable.outlineTableColumn = column
+                column.resizingMask = .autoresizingMask
+            }
+            if sortable.contains(spec.id) {
+                column.sortDescriptorPrototype = NSSortDescriptor(key: spec.id, ascending: false)
             }
             detailTable.addTableColumn(column)
         }

@@ -10,6 +10,8 @@ final class ProcessInspectorTests: XCTestCase {
         XCTAssertEqual(info.pid, pid)
         XCTAssertFalse(info.name.isEmpty)
         XCTAssertFalse(info.path.isEmpty)
+        XCTAssertTrue(info.path.hasPrefix("/"))
+        XCTAssertNotNil(info.arguments)
         XCTAssertEqual(info.ppid, getppid())
         XCTAssertEqual(info.uid, getuid())
         XCTAssertGreaterThan(info.threads ?? 0, 0)

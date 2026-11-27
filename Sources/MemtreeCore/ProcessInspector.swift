@@ -11,6 +11,8 @@ public struct ProcessInspection: Equatable, Sendable {
     /// 원래 실행 파일 이름. 창 부제목으로 보여 준다.
     public var subtitle: String?
     public var path = ""
+    /// argv without the environment. nil when this process cannot be read.
+    public var arguments: [String]?
     public var ppid: Int32 = 0
     public var parentName = ""
     public var pgid: Int32 = 0
@@ -49,6 +51,7 @@ public enum ProcessInspector {
         result.exists = bsdSize > 0 || !path.isEmpty
         guard result.exists else { return result }
         result.path = path
+        result.arguments = ProcessArguments.argv(pid: pid)
         result.name = processName(pid)
         if bsdSize > 0 {
             result.ppid = Int32(bsd.pbi_ppid)

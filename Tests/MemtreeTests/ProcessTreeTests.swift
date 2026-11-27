@@ -106,6 +106,15 @@ final class ProcessTreeTests: XCTestCase {
         XCTAssertEqual(groups.first?.members.first?.ppid, 9)
     }
 
+    func testProcessListKeepsPathAndArgumentsOutOfTheColumns() {
+        XCTAssertEqual(
+            ProcessListColumns.identifiers,
+            ["name", "pid", "user", "memory", "cpu", "elapsed"]
+        )
+        XCTAssertFalse(ProcessListColumns.identifiers.contains("path"))
+        XCTAssertFalse(ProcessListColumns.identifiers.contains("args"))
+    }
+
     func testProcessListStyleIsRemembered() {
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         let store = SettingsStore(defaults: defaults)
