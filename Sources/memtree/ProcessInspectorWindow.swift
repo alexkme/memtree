@@ -44,7 +44,7 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
     init(pid: Int32) {
         self.pid = pid
         self.current = ProcessInspection(pid: pid)
-        let window = NSWindow(
+        let window = DismissKeyWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 460),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
@@ -412,7 +412,7 @@ final class TextReportWindowController: NSWindowController, NSWindowDelegate {
     private static var open: [TextReportWindowController] = []
 
     static func show(title: String, text: String) {
-        let window = NSWindow(
+        let window = DismissKeyWindow(
             contentRect: NSRect(x: 0, y: 0, width: 780, height: 560),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
