@@ -117,8 +117,8 @@ final class ProcessAdapterTests: XCTestCase {
         XCTAssertNil(ProcessAdapterRegistry.builtIn.presentation(for: input))
     }
 
-    func testDisplayNameBecomesTheTreemapLabel() {
-        let node = ProcessSample(
+    func testDisplayNameStaysOffTheGroupKey() {
+        let api = ProcessSample(
             pid: 7,
             ppid: 1,
             uid: 501,
@@ -128,22 +128,59 @@ final class ProcessAdapterTests: XCTestCase {
             displayName: "mad-api-v2",
             subtitle: "node"
         )
-        let groups = ProcessGrouping.group([node])
-        XCTAssertEqual(groups.map(\.name), ["mad-api-v2"])
-        XCTAssertEqual(groups[0].members[0].name, "mad-api-v2")
-        XCTAssertEqual(groups[0].members[0].subtitle, "node")
-
+        let vite = ProcessSample(
+            pid: 8,
+            ppid: 1,
+            uid: 501,
+            name: "node",
+            path: "/opt/homebrew/bin/node",
+            footprint: 40,
+            displayName: "vite",
+            subtitle: "node"
+        )
         let python = ProcessSample(
             pid: 3,
             ppid: 1,
             uid: 501,
-            name: "Python",
-            path: "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+            name: "python3",
+            path: "/opt/homebrew/bin/python3",
             footprint: 20,
             displayName: "http.server",
+            subtitle: "python3"
+        )
+        let bundled = ProcessSample(
+            pid: 9,
+            ppid: 1,
+            uid: 501,
+            name: "Python",
+            path: "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+            footprint: 10,
+            displayName: "app.py",
             subtitle: "Python"
         )
-        XCTAssertEqual(ProcessGrouping.group([python]).map(\.name), ["http.server"])
+        let groups = ProcessGrouping.group([api, vite, python, bundled])
+
+        let node = groups.first { $0.id == "proc:node" }
+        XCTAssertEqual(node?.name, "node")
+        XCTAssertEqual(node?.members.map(\.name), ["mad-api-v2", "vite"])
+        XCTAssertEqual(node?.members.map(\.subtitle), ["node", "node"])
+        XCTAssertEqual(node?.footprint, 140)
+
+        let pythonGroup = groups.first { $0.id == "proc:python3" }
+        XCTAssertEqual(pythonGroup?.name, "python3")
+        XCTAssertEqual(pythonGroup?.members.map(\.name), ["http.server"])
+
+        let xcode = groups.first { $0.members.contains { $0.pid == 9 } }
+        XCTAssertEqual(xcode?.name, "Xcode")
+        XCTAssertEqual(xcode?.members.map(\.name), ["app.py"])
+
+        XCTAssertNil(groups.first { ["mad-api-v2", "vite", "http.server", "app.py"].contains($0.name) })
+
+        let hit = TreemapSearch.hits(matching: "mad-api-v2", groups: groups, mode: .memory).first
+        XCTAssertEqual(hit?.title, "mad-api-v2")
+        XCTAssertEqual(hit?.groupID, "proc:node")
+        XCTAssertEqual(hit?.memberPID, 7)
+        XCTAssertEqual(TreemapSearch.hits(matching: "node", groups: groups, mode: .memory).first?.title, "node")
     }
 
     func testSearchMatchesAdaptedNameAndSubtitle() {

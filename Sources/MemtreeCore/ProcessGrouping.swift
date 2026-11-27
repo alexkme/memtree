@@ -194,7 +194,7 @@ public enum ProcessGrouping {
     }
 
     static func resolve(_ sample: ProcessSample, byPID: [Int32: ProcessSample]) -> GroupKey {
-        if let named = namedKey(sample) { return named }
+        // 어댑터 표시 이름은 구성원 라벨만 바꾼다. 묶음 키는 실행 파일·앱 이름이다.
         let own = preliminary(sample)
         if own.id.hasPrefix("app:") || own.id == "system" { return own }
         let helper = sample.name.range(of: "helper", options: .caseInsensitive) != nil
@@ -232,16 +232,6 @@ public enum ProcessGrouping {
             return GroupKey(id: "system", name: "System", category: .system)
         }
         return GroupKey(id: "proc:\(name)", name: name, category: .other)
-    }
-
-    /// 어댑터가 붙인 이름은 묶음 앱 안이어도 트리맵 칸 이름이 된다.
-    static func namedKey(_ sample: ProcessSample) -> GroupKey? {
-        guard let displayName = sample.displayName, !displayName.isEmpty else { return nil }
-        return GroupKey(
-            id: "named:\(displayName)",
-            name: displayName,
-            category: category(name: displayName, path: sample.path, bundled: false)
-        )
     }
 
     static func executableName(_ path: String) -> String {
