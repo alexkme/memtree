@@ -26,8 +26,10 @@ brew tap alexkme/tap && brew trust alexkme/tap && brew install memtree
 그다음 앱을 켭니다.
 
 ```sh
-open "$(brew --prefix memtree)/Memtree.app"
+memtree start
 ```
+
+`memtree start`는 `Memtree.app`을 터미널과 분리해 백그라운드로 실행하고, 이미 실행 중이면 그렇다고 알려 줍니다. `memtree stop`은 앱을 종료합니다.
 
 Homebrew 6부터는 서드파티 tap을 신뢰한다고 알려 줘야 합니다. `brew trust alexkme/tap`이 바로 그 신뢰 선언이며, tap의 모든 formula(앞으로 추가될 것 포함)를 신뢰합니다. formula는 소스에서 빌드하므로 Xcode 26이 필요하고, 결과물에는 다운로드 격리 표시가 붙지 않습니다. `memtree` 명령은 PATH에 연결됩니다.
 
@@ -44,6 +46,8 @@ xattr -dr com.apple.quarantine /Applications/Memtree.app
 ```sh
 ln -sfn /Applications/Memtree.app/Contents/MacOS/memtree ~/.local/bin/memtree
 ```
+
+그다음 `memtree start`로 터미널에서 앱을 켤 수 있습니다.
 
 ### 업데이트
 
@@ -66,7 +70,9 @@ make install      # ~/.local/bin/memtree 로 연결
 `~/.local/bin`이 PATH에 있으면 터미널에서 `memtree`를 쓸 수 있습니다.
 
 ```sh
-memtree                 # 메뉴바 앱
+memtree start           # 메뉴바 앱을 백그라운드로 실행 (이미 실행 중이면 알림만)
+memtree stop            # 메뉴바 앱 종료
+memtree                 # 메뉴바 앱 (이 터미널에 붙어서 실행)
 memtree status
 memtree top [--mem|--cpu] [--group <name>]
 memtree tree --png out.png [--open] [--cpu]

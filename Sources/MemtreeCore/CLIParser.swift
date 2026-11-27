@@ -18,6 +18,8 @@ public enum CLICommand: Equatable, Sendable {
     case history(bucket: HistoryBucket)
     case version
     case updateCheck
+    case start
+    case stop
 }
 
 public struct CLIInvocation: Equatable, Sendable {
@@ -124,6 +126,10 @@ public enum CLIParser {
             return CLIInvocation(json: json, command: .version)
         case "update-check":
             return CLIInvocation(json: json, command: .updateCheck)
+        case "start":
+            return CLIInvocation(json: json, command: .start)
+        case "stop":
+            return CLIInvocation(json: json, command: .stop)
         case let name?:
             throw CLIParseError.unknownCommand(name)
         }
@@ -135,7 +141,9 @@ public enum CLIHelp {
     memtree — a small menu bar memory tool
 
     Usage:
-      memtree                       Run the menu bar app
+      memtree                       Run the menu bar app (attached to this terminal)
+      memtree start                 Start the menu bar app in the background (no-op if running)
+      memtree stop                  Quit the menu bar app
       memtree status                Memory, pressure, swap, CPU
       memtree top [--mem|--cpu] [--group <name>]
                                     Top app groups. --group lists that group's processes

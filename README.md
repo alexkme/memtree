@@ -26,8 +26,10 @@ brew tap alexkme/tap && brew trust alexkme/tap && brew install memtree
 Then start the app:
 
 ```sh
-open "$(brew --prefix memtree)/Memtree.app"
+memtree start
 ```
+
+`memtree start` runs `Memtree.app` in the background, detached from the terminal, and says so if it is already running. `memtree stop` quits it.
 
 Homebrew 6 and later asks you to trust third-party taps, which is what `brew trust alexkme/tap` does. It trusts every formula in the tap, now and later. The formula builds from source, so it needs Xcode 26, and the result carries no download quarantine flag. The `memtree` command is linked onto your PATH.
 
@@ -44,6 +46,8 @@ or right-click the app, choose Open, and confirm. If macOS still refuses, open S
 ```sh
 ln -sfn /Applications/Memtree.app/Contents/MacOS/memtree ~/.local/bin/memtree
 ```
+
+Then `memtree start` launches the app from a terminal.
 
 ### Updates
 
@@ -66,7 +70,9 @@ make install      # symlink to ~/.local/bin/memtree
 If `~/.local/bin` is on your PATH, you can run `memtree` from a terminal.
 
 ```sh
-memtree                 # menu bar app
+memtree start           # start the menu bar app in the background (no-op if running)
+memtree stop            # quit the menu bar app
+memtree                 # menu bar app, attached to this terminal
 memtree status
 memtree top [--mem|--cpu] [--group <name>]
 memtree tree --png out.png [--open] [--cpu]

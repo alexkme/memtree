@@ -21,7 +21,8 @@ public enum CLIRunner {
         version: String = AppVersion.current,
         build: String = AppVersion.build,
         installSource: InstallSource? = nil,
-        updateFetch: UpdateFetch? = nil
+        updateFetch: UpdateFetch? = nil,
+        appControl: AppControl? = nil
     ) -> CLIResult {
         switch invocation.command {
         case .version:
@@ -33,6 +34,10 @@ public enum CLIRunner {
                 fetch: updateFetch ?? UpdateChecker.liveFetch,
                 json: invocation.json
             )
+        case .start:
+            return (appControl ?? .live).start(json: invocation.json)
+        case .stop:
+            return (appControl ?? .live).stop(json: invocation.json)
         case .help:
             return CLIResult(stdout: CLIHelp.text + "\n", stderr: "", code: 0)
         case .status:
