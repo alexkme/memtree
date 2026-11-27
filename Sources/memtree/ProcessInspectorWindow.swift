@@ -22,9 +22,6 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
 
     private enum Field: Hashable {
         case path, user, group, cpu, hangs
-        case footprint, real, virtual, shared, privateMemory
-        case threads, ports, cpuTime, contextSwitches, faults, assertions
-        case pageIns, messagesIn, messagesOut, machCalls, unixCalls
     }
 
     private let pid: Int32
@@ -35,8 +32,7 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         labels: ["Memory", "Statistics", "Open Files and Ports"],
         trackingMode: .selectOne, target: nil, action: nil
     )
-    private let tabView = NSTabView()
-    private var filesText: NSTextView?
+    private let pages = ProcessInspectorTabs()
     private let sampleButton = NSButton(title: "Sample", target: nil, action: nil)
     private let quitButton = NSButton(title: "Quit", target: nil, action: nil)
     private var timer: DispatchSourceTimer?
@@ -115,17 +111,7 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         tabs.target = self
         tabs.action = #selector(tabChanged)
 
-        tabView.tabViewType = .noTabsNoBorder
-        tabView.translatesAutoresizingMaskIntoConstraints = false
-        tabView.addTabViewItem(item(memoryView()))
-        tabView.addTabViewItem(item(statisticsView()))
-        tabView.addTabViewItem(item(filesView()))
-
-        let box = NSBox()
-        box.boxType = .primary
-        box.titlePosition = .noTitle
-        box.contentViewMargins = NSSize(width: 8, height: 8)
-        box.contentView = tabView
+        let box = pages.box
         box.setContentHuggingPriority(.defaultLow, for: .vertical)
 
         sampleButton.target = self
@@ -157,93 +143,6 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
             box.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -20),
             box.heightAnchor.constraint(greaterThanOrEqualToConstant: 200)
         ])
-    }
-
-    private func item(_ view: NSView) -> NSTabViewItem {
-        let item = NSTabViewItem()
-        item.view = view
-        return item
-    }
-
-    private func memoryView() -> NSView {
-        wrap(grid([
-            ("Memory:", .footprint),
-            ("Real Memory Size:", .real),
-            ("Virtual Memory Size:", .virtual),
-            ("Shared Memory Size:", .shared),
-            ("Private Memory Size:", .privateMemory)
-        ]))
-    }
-
-    private func statisticsView() -> NSView {
-        let left = grid([
-            ("Threads:", .threads),
-            ("Ports:", .ports),
-            ("CPU Time:", .cpuTime),
-            ("Context Switches:", .contextSwitches),
-            ("Faults:", .faults),
-            ("Assertions:", .assertions)
-        ])
-        let right = grid([
-            ("Page Ins:", .pageIns),
-            ("Mach Messages In:", .messagesIn),
-            ("Mach Messages Out:", .messagesOut),
-            ("Mach System Calls:", .machCalls),
-            ("Unix System Calls:", .unixCalls)
-        ])
-        let pair = NSStackView(views: [left, right])
-        pair.orientation = .horizontal
-        pair.alignment = .top
-        pair.spacing = 32
-        return wrap(pair)
-    }
-
-    private func filesView() -> NSView {
-        let scroll = NSTextView.scrollableTextView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.hasHorizontalScroller = true
-        if let text = scroll.documentView as? NSTextView {
-            text.isEditable = false
-            text.isSelectable = true
-            text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-            text.isHorizontallyResizable = true
-            text.textContainer?.widthTracksTextView = false
-            text.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-            filesText = text
-        }
-        let container = NSView()
-        container.addSubview(scroll)
-        NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: container.topAnchor),
-            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-        ])
-        return container
-    }
-
-    private func grid(_ rows: [(String, Field)]) -> NSView {
-        let grid = NSGridView(numberOfColumns: 2, rows: 0)
-        grid.rowSpacing = 6
-        grid.columnSpacing = 8
-        for (title, key) in rows {
-            grid.addRow(with: [caption(title), field(key)])
-        }
-        grid.column(at: 0).xPlacement = .trailing
-        grid.translatesAutoresizingMaskIntoConstraints = false
-        return grid
-    }
-
-    private func wrap(_ view: NSView) -> NSView {
-        let container = NSView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
-            view.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            view.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -12)
-        ])
-        return container
     }
 
     private func caption(_ text: String) -> NSTextField {
@@ -334,22 +233,22 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         set(.group, next.pgid > 0 ? "\(next.groupName.isEmpty ? "PID" : next.groupName) (\(next.pgid))" : ProcessInspectorFormat.unavailable)
         if let cpu { set(.cpu, ProcessInspectorFormat.percent(cpu)) }
 
-        set(.footprint, ProcessInspectorFormat.bytes(next.footprint))
-        set(.real, ProcessInspectorFormat.bytes(next.residentSize))
-        set(.virtual, ProcessInspectorFormat.bytes(next.virtualSize))
-        set(.shared, ProcessInspectorFormat.bytes(next.sharedSize))
-        set(.privateMemory, ProcessInspectorFormat.bytes(next.privateSize))
+        pages.set(.footprint, ProcessInspectorFormat.bytes(next.footprint))
+        pages.set(.real, ProcessInspectorFormat.bytes(next.residentSize))
+        pages.set(.virtual, ProcessInspectorFormat.bytes(next.virtualSize))
+        pages.set(.shared, ProcessInspectorFormat.bytes(next.sharedSize))
+        pages.set(.privateMemory, ProcessInspectorFormat.bytes(next.privateSize))
 
-        set(.threads, ProcessInspectorFormat.count(next.threads))
-        set(.cpuTime, ProcessInspectorFormat.cpuTime(nanos: next.cpuNanos))
-        set(.contextSwitches, ProcessInspectorFormat.count(next.contextSwitches))
-        set(.faults, ProcessInspectorFormat.count(next.faults))
-        set(.assertions, ProcessInspectorFormat.count(next.assertions))
-        set(.pageIns, ProcessInspectorFormat.count(next.pageIns))
-        set(.messagesIn, ProcessInspectorFormat.count(next.machMessagesIn))
-        set(.messagesOut, ProcessInspectorFormat.count(next.machMessagesOut))
-        set(.machCalls, ProcessInspectorFormat.count(next.machSyscalls))
-        set(.unixCalls, ProcessInspectorFormat.count(next.unixSyscalls))
+        pages.set(.threads, ProcessInspectorFormat.count(next.threads))
+        pages.set(.cpuTime, ProcessInspectorFormat.cpuTime(nanos: next.cpuNanos))
+        pages.set(.contextSwitches, ProcessInspectorFormat.count(next.contextSwitches))
+        pages.set(.faults, ProcessInspectorFormat.count(next.faults))
+        pages.set(.assertions, ProcessInspectorFormat.count(next.assertions))
+        pages.set(.pageIns, ProcessInspectorFormat.count(next.pageIns))
+        pages.set(.messagesIn, ProcessInspectorFormat.count(next.machMessagesIn))
+        pages.set(.messagesOut, ProcessInspectorFormat.count(next.machMessagesOut))
+        pages.set(.machCalls, ProcessInspectorFormat.count(next.machSyscalls))
+        pages.set(.unixCalls, ProcessInspectorFormat.count(next.unixSyscalls))
     }
 
     private func markExited() {
@@ -364,16 +263,16 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
 
     private func loadFiles() {
         let pid = self.pid
-        filesText?.string = "Reading…"
+        pages.filesText.string = "Reading…"
         Task { [weak self] in
             let entries = await Task.detached(priority: .utility) {
                 ProcessInspector.openFiles(pid: pid)
             }.value
             guard let self, !self.closed else { return }
             if let entries {
-                self.filesText?.string = entries.map(OpenFileFormat.line).joined(separator: "\n")
+                self.pages.filesText.string = entries.map(OpenFileFormat.line).joined(separator: "\n")
             } else {
-                self.filesText?.string = "Open files are not available for this process."
+                self.pages.filesText.string = "Open files are not available for this process."
             }
         }
     }
@@ -382,7 +281,7 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
 
     @objc private func tabChanged() {
         let index = max(0, tabs.selectedSegment)
-        tabView.selectTabViewItem(at: index)
+        pages.tabView.selectTabViewItem(at: index)
         if index == 2 {
             loadFiles()
         } else {
@@ -496,7 +395,7 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         closed = true
         timer?.cancel()
         timer = nil
-        filesText?.string = ""
+        pages.filesText.string = ""
         let pid = self.pid
         Task { @MainActor in
             if ProcessInspectorController.open[pid] === self {
