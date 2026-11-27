@@ -37,3 +37,15 @@ public enum TreemapKeyCommand: Equatable, Sendable {
         return nil
     }
 }
+
+/// What Esc closes in the treemap: search first, then the process list.
+public enum TreemapEscapeAction: Equatable, Sendable {
+    case closeSearch
+    case closeProcessList
+
+    public static func resolve(searchOpen: Bool, processListOpen: Bool) -> TreemapEscapeAction? {
+        if searchOpen { return .closeSearch }
+        if processListOpen { return .closeProcessList }
+        return nil
+    }
+}

@@ -97,3 +97,20 @@ final class TreemapPointerCommandTests: XCTestCase {
         XCTAssertFalse(nav.canGoForward)
     }
 }
+
+final class TreemapTileClickTests: XCTestCase {
+    func testSingleClickOnlySelects() {
+        XCTAssertEqual(TreemapTileClick.resolve(clickCount: 1, isOther: false), .select)
+        XCTAssertEqual(TreemapTileClick.resolve(clickCount: 1, isOther: true), .select)
+    }
+
+    func testDoubleClickOpens() {
+        XCTAssertEqual(TreemapTileClick.resolve(clickCount: 2, isOther: false), .openGroup)
+        XCTAssertEqual(TreemapTileClick.resolve(clickCount: 2, isOther: true), .drillOther)
+    }
+
+    func testTripleClickDoesNotDrillAgain() {
+        XCTAssertNil(TreemapTileClick.resolve(clickCount: 3, isOther: true))
+        XCTAssertNil(TreemapTileClick.resolve(clickCount: 3, isOther: false))
+    }
+}

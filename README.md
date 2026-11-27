@@ -31,7 +31,7 @@ macOS 26 or later, Apple Silicon. Homebrew builds from source, so it needs Xcode
 ## What you get
 
 - **The same memory number as Activity Monitor.** Memory Used, not a raw RSS sum. Per-app memory is `phys_footprint`, with helpers rolled into their parent app. [Details](#memory-)
-- **Treemap drill-down.** The top 20 apps plus an "Other" tile. Click "Other" for the next page, click an app for its processes, and quit or force quit one after a confirmation. Switch between memory and CPU, and search with ⌘F.
+- **Treemap drill-down.** The top 20 apps plus an "Other" tile. Double-click "Other" for the next page or an app for its processes, then double-click a process for an Activity Monitor style info window. Quit or force quit after a confirmation. Switch between memory and CPU, and search with ⌘F.
 - **24 hours and 7 days of history.** One-minute and five-minute samples are kept on disk, so a spike you missed is still there. [Details](#history)
 - **A CLI that shares the same binary, with JSON.** `memtree status`, `memtree top`, `memtree tree --png`, `memtree history`, and `memtree --json <command>`.
 
@@ -138,12 +138,12 @@ Process memory is `phys_footprint`, not RSS. Helpers in the same app bundle are 
 
 ## Treemap
 
-The default layout is the top 20 plus an "Other" group. Settings can fix the tile count at 20, 40, 60, 80, or 100, or derive it from the window area (square root of the area times a factor). Clicking "Other" shows the next page and a new "Other"; Back and breadcrumbs go up. The largest tiles sit toward the top-left. Names that do not fit are truncated. A mild area curve keeps large processes from crowding out the rest; shown sizes and percents stay linear.
+The default layout is the top 20 plus an "Other" group. Settings can fix the tile count at 20, 40, 60, 80, or 100, or derive it from the window area (square root of the area times a factor). Double-clicking "Other" shows the next page and a new "Other"; Back and breadcrumbs go up. The largest tiles sit toward the top-left. Names that do not fit are truncated. A mild area curve keeps large processes from crowding out the rest; shown sizes and percents stay linear.
 
-A title-bar toggle switches between memory and CPU. CPU is the difference in accumulated time divided by elapsed time and the number of logical cores, so the first sample is left blank. Click a tile to open that group's processes (name, user, PID, memory, CPU, elapsed time, path, and arguments). From the list you can Quit (SIGTERM) or Force Quit (SIGKILL) a process, after a confirmation.
+A title-bar toggle switches between memory and CPU. CPU is the difference in accumulated time divided by elapsed time and the number of logical cores, so the first sample is left blank. A single click selects a tile; double-click it to open that group's processes (name, user, PID, memory, CPU, elapsed time, path, and arguments). From the list you can Quit (SIGTERM) or Force Quit (SIGKILL) a process, after a confirmation. Double-click a process (or choose Get Info) for its info window: path, parent process, memory, statistics, and open files and ports, with Sample and Quit. It refreshes every 2 seconds only while it is open.
 
 Search (⌘F) matches an app, a helper, a path, a PID, or arguments, and ranks the parent app ahead of its helpers. Settings (⌘,) stay inside the app and are remembered after a relaunch, including area scale, page size, and the menu bar icon.
-In the treemap window, ⌘F opens search and focuses the field; Esc closes it. The mouse back button (and a trackpad swipe back) goes up a page.
+In the treemap window, ⌘F opens search and focuses the field; Esc closes search first, then the process list. The mouse back button (and a trackpad swipe back) goes up a page.
 
 ## History
 

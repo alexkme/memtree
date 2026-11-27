@@ -99,3 +99,18 @@ public struct TreemapNavState: Equatable, Sendable {
         forwardOffsets.removeAll { $0 >= empty }
     }
 }
+
+/// A click on a treemap tile: one click selects, a double click opens.
+public enum TreemapTileClick: Equatable, Sendable {
+    case select
+    case drillOther
+    case openGroup
+
+    public static func resolve(clickCount: Int, isOther: Bool) -> TreemapTileClick? {
+        switch clickCount {
+        case ...1: return .select
+        case 2: return isOther ? .drillOther : .openGroup
+        default: return nil
+        }
+    }
+}

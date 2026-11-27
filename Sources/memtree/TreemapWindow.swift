@@ -75,11 +75,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         window.onForwardMouse = { [weak self] in self?.stepForward() ?? false }
         window.onFind = { [weak self] in self?.openSearch() }
         window.onSettings = { [weak self] in self?.showSettings() }
-        window.onCancel = { [weak self] in
-            guard let self, !self.searchPanel.isHidden else { return false }
-            self.closeSearch()
-            return true
-        }
+        window.onCancel = { [weak self] in self?.handleEscape() ?? false }
         TreemapShortcutMenu.install()
         capturedAt.dateFormat = "HH:mm:ss"
         buildContent()
@@ -529,10 +525,16 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         quitItem.target = self
         let forceItem = NSMenuItem(title: "Force Quit", action: #selector(forceQuitSelected), keyEquivalent: "")
         forceItem.target = self
+        let infoItem = NSMenuItem(title: "Get Info", action: #selector(inspectSelected), keyEquivalent: "")
+        infoItem.target = self
+        detailMenu.addItem(infoItem)
+        detailMenu.addItem(.separator())
         detailMenu.addItem(quitItem)
         detailMenu.addItem(forceItem)
         detailMenu.delegate = self
         detailTable.menu = detailMenu
+        detailTable.target = self
+        detailTable.doubleAction = #selector(inspectClickedRow)
         detailSource.onSort = { [weak self] key, ascending in
             guard let self else { return }
             let order: MemberOrder
@@ -591,11 +593,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         dialog.onForwardMouse = { [weak self] in self?.stepForward() ?? false }
         dialog.onFind = { [weak self] in self?.openSearch() }
         dialog.onSettings = { [weak self] in self?.showSettings() }
-        dialog.onCancel = { [weak self] in
-            guard let self, !self.searchPanel.isHidden else { return false }
-            self.closeSearch()
-            return true
-        }
+        dialog.onCancel = { [weak self] in self?.handleEscape() ?? false }
         detailWindow = dialog
     }
 
@@ -784,6 +782,34 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         confirmSignal(SIGTERM)
     }
 
+    @objc private func inspectClickedRow() {
+        let row = detailTable.clickedRow
+        guard detailSource.rows.indices.contains(row) else { return }
+        ProcessInspectorController.show(pid: detailSource.rows[row].pid)
+    }
+
+    @objc private func inspectSelected() {
+        guard let member = selectedMember else { return }
+        ProcessInspectorController.show(pid: member.pid)
+    }
+
+    /// Esc closes search first, then the process list.
+    private func handleEscape() -> Bool {
+        switch TreemapEscapeAction.resolve(
+            searchOpen: !searchPanel.isHidden,
+            processListOpen: detailWindow?.isVisible == true
+        ) {
+        case .closeSearch:
+            closeSearch()
+            return true
+        case .closeProcessList:
+            detailWindow?.close()
+            return true
+        case nil:
+            return false
+        }
+    }
+
     @objc private func forceQuitSelected() {
         confirmSignal(SIGKILL)
     }
@@ -935,6 +961,11 @@ final class BackMouseWindow: NSWindow {
             }
         case .swipe:
             if let command = TreemapPointerCommand.resolveSwipe(deltaX: event.deltaX), handlePointer(command) {
+                return
+            }
+        case .keyDown:
+            // Tables and the search field eat Esc before keyDown reaches the window.
+            if event.keyCode == TreemapKeyCommand.escape, handleShortcut(event) {
                 return
             }
         default:
@@ -1122,15 +1153,21 @@ final class TreemapCanvasView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         if onPointerDown?(event.locationInWindow) == true { return }
-        if pinnedID != nil {
-            pinnedID = nil
-            needsDisplay = true
+        guard let tile = tile(at: convert(event.locationInWindow, from: nil)) else {
+            if pinnedID != nil { pin(nil) }
+            return
         }
-        guard let tile = tile(at: convert(event.locationInWindow, from: nil)) else { return }
-        if tile.isOther {
+        switch TreemapTileClick.resolve(clickCount: event.clickCount, isOther: tile.isOther) {
+        case .select:
+            pin(tile.id)
+        case .drillOther:
+            pin(nil)
             onSelectOther?()
-        } else {
+        case .openGroup:
+            pin(tile.id)
             onSelectGroup?(tile.id)
+        case nil:
+            break
         }
     }
 

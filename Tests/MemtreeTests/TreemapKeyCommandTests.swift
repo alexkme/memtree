@@ -69,3 +69,18 @@ final class TreemapKeyCommandTests: XCTestCase {
         )
     }
 }
+
+final class TreemapEscapeActionTests: XCTestCase {
+    func testSearchClosesFirst() {
+        XCTAssertEqual(TreemapEscapeAction.resolve(searchOpen: true, processListOpen: true), .closeSearch)
+        XCTAssertEqual(TreemapEscapeAction.resolve(searchOpen: true, processListOpen: false), .closeSearch)
+    }
+
+    func testProcessListClosesWhenSearchIsHidden() {
+        XCTAssertEqual(TreemapEscapeAction.resolve(searchOpen: false, processListOpen: true), .closeProcessList)
+    }
+
+    func testNothingToClose() {
+        XCTAssertNil(TreemapEscapeAction.resolve(searchOpen: false, processListOpen: false))
+    }
+}
