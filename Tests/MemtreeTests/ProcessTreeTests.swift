@@ -115,14 +115,32 @@ final class ProcessTreeTests: XCTestCase {
         XCTAssertFalse(ProcessListColumns.identifiers.contains("args"))
     }
 
-    func testProcessListStyleIsRemembered() {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
-        let store = SettingsStore(defaults: defaults)
-        XCTAssertEqual(store.loadProcessListStyle(), .list)
-        store.saveProcessListStyle(.tree)
-        XCTAssertEqual(SettingsStore(defaults: defaults).loadProcessListStyle(), .tree)
-        defaults.set("nope", forKey: ProcessListStyle.storageKey)
-        XCTAssertEqual(store.loadProcessListStyle(), .list)
+    func testDefaultExpansionShowsTwoLevels() {
+        let roots = ProcessTree.build([
+            member(1, ppid: 0, name: "root"),
+            member(2, ppid: 1, name: "child"),
+            member(3, ppid: 2, name: "grandchild")
+        ], sort: MemberSort(order: .memory, ascending: false))
+
+        XCTAssertEqual(ProcessTree.initiallyExpanded(roots), [1])
+        XCTAssertEqual(ProcessTree.expandablePIDs(roots), [1, 2])
+    }
+
+    func testSearchKeepsMatchesAndTheirAncestors() {
+        let roots = ProcessTree.build([
+            member(1, ppid: 0, name: "root"),
+            member(2, ppid: 1, name: "vite"),
+            member(3, ppid: 2, name: "worker"),
+            member(4, ppid: 1, name: "other"),
+            member(5, ppid: 0, name: "unrelated")
+        ], sort: MemberSort(order: .memory, ascending: false))
+
+        let filtered = ProcessTreeFilter.keepingMatches(roots, query: "worker")
+        XCTAssertEqual(filtered.map(\.member.pid), [1])
+        XCTAssertEqual(filtered[0].children.map(\.member.pid), [2])
+        XCTAssertEqual(filtered[0].children[0].children.map(\.member.pid), [3])
+        XCTAssertTrue(ProcessTreeFilter.keepingMatches(roots, query: "   ").count == roots.count)
+        XCTAssertEqual(ProcessTree.expandablePIDs(filtered), [1, 2])
     }
 
     private func member(

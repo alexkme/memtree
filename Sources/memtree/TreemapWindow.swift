@@ -26,14 +26,9 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private let detailSource = DetailOutlineSource()
     private let detailScroll = NSScrollView()
     private let detailTable = NSOutlineView()
-    private let listStyleControl = NSSegmentedControl(
-        labels: ["List", "Tree"],
-        trackingMode: .selectOne,
-        target: nil,
-        action: nil
-    )
-    private let settingsStore = SettingsStore(defaults: .standard)
-    private var listStyle = ProcessListStyle.list
+    private let detailSearch = NSSearchField()
+    private var detailSearchRowHeight: NSLayoutConstraint?
+    private var detailQuery = ""
     private let quitButton = NSButton(title: "Quit", target: nil, action: nil)
     private let forceButton = NSButton(title: "Force Quit", target: nil, action: nil)
     private let detailMenu = NSMenu()
@@ -470,8 +465,44 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     }
 
     func controlTextDidChange(_ notification: Notification) {
+        if (notification.object as? NSSearchField) === detailSearch {
+            detailQuery = detailSearch.stringValue
+            refreshDetail()
+            return
+        }
         guard (notification.object as? NSSearchField) === searchField else { return }
         refreshSearchResults()
+    }
+
+    private func openDetailSearch() {
+        detailSearchRowHeight?.constant = 32
+        detailSearch.isHidden = false
+        detailWindow?.layoutIfNeeded()
+        detailWindow?.makeFirstResponder(detailSearch)
+    }
+
+    private func closeDetailSearch() {
+        let wasFiltering = !detailQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        detailQuery = ""
+        detailSearch.stringValue = ""
+        detailSearch.isHidden = true
+        detailSearchRowHeight?.constant = 0
+        if detailWindow?.firstResponder === detailSearch {
+            detailWindow?.makeFirstResponder(detailTable)
+        }
+        if wasFiltering {
+            refreshDetail()
+        }
+    }
+
+    private func handleDetailEscape() -> Bool {
+        let searchOpen = detailSearchRowHeight?.constant ?? 0 > 0
+        if searchOpen {
+            closeDetailSearch()
+            return true
+        }
+        detailWindow?.performClose(nil)
+        return true
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -496,12 +527,11 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     }
 
     private func installDetailWindow() {
-        listStyle = settingsStore.loadProcessListStyle()
-        listStyleControl.selectedSegment = listStyle == .tree ? 1 : 0
-        listStyleControl.target = self
-        listStyleControl.action = #selector(listStyleChanged)
-        listStyleControl.controlSize = .small
-        listStyleControl.setContentHuggingPriority(.required, for: .horizontal)
+        detailSearch.placeholderString = "Filter"
+        detailSearch.delegate = self
+        detailSearch.controlSize = .small
+        detailSearch.focusRingType = .none
+        detailSearch.translatesAutoresizingMaskIntoConstraints = false
         detailScroll.translatesAutoresizingMaskIntoConstraints = false
         detailScroll.hasVerticalScroller = true
         detailScroll.hasHorizontalScroller = true
@@ -576,21 +606,30 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         forceButton.bezelStyle = .rounded
         forceButton.isEnabled = false
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 920, height: 420))
+        let searchRow = NSView()
+        searchRow.translatesAutoresizingMaskIntoConstraints = false
+        searchRow.addSubview(detailSearch)
         quitButton.translatesAutoresizingMaskIntoConstraints = false
         forceButton.translatesAutoresizingMaskIntoConstraints = false
-        listStyleControl.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(listStyleControl)
+        root.addSubview(searchRow)
         root.addSubview(detailScroll)
         root.addSubview(quitButton)
         root.addSubview(forceButton)
+        let searchRowHeight = searchRow.heightAnchor.constraint(equalToConstant: 0)
+        detailSearchRowHeight = searchRowHeight
         NSLayoutConstraint.activate([
-            listStyleControl.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
-            listStyleControl.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            searchRow.topAnchor.constraint(equalTo: root.topAnchor),
+            searchRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            searchRow.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            searchRowHeight,
+            detailSearch.leadingAnchor.constraint(equalTo: searchRow.leadingAnchor),
+            detailSearch.trailingAnchor.constraint(equalTo: searchRow.trailingAnchor),
+            detailSearch.centerYAnchor.constraint(equalTo: searchRow.centerYAnchor),
             forceButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             forceButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
             quitButton.trailingAnchor.constraint(equalTo: forceButton.leadingAnchor, constant: -8),
             quitButton.centerYAnchor.constraint(equalTo: forceButton.centerYAnchor),
-            detailScroll.topAnchor.constraint(equalTo: listStyleControl.bottomAnchor, constant: 6),
+            detailScroll.topAnchor.constraint(equalTo: searchRow.bottomAnchor),
             detailScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             detailScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             detailScroll.bottomAnchor.constraint(equalTo: quitButton.topAnchor, constant: -8)
@@ -609,9 +648,9 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         dialog.delegate = self
         dialog.onBackMouse = { [weak self] in self?.stepBack() }
         dialog.onForwardMouse = { [weak self] in self?.stepForward() ?? false }
-        dialog.onFind = { [weak self] in self?.openSearch() }
+        dialog.onFind = { [weak self] in self?.openDetailSearch() }
         dialog.onSettings = { [weak self] in self?.showSettings() }
-        dialog.onCancel = { [weak self] in self?.handleEscape() ?? false }
+        dialog.onCancel = { [weak self] in self?.handleDetailEscape() ?? false }
         detailWindow = dialog
     }
 
@@ -757,9 +796,9 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             }
             detailSource.show(
                 GroupDetail.presented(group.members, sort: detailSort),
-                style: listStyle,
                 sort: detailSort,
-                groupID: id
+                groupID: id,
+                query: detailQuery
             )
             dialog.title = "\(group.name) · \(group.childCount) processes"
             applySortIndicator(detailSort)
@@ -825,14 +864,6 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
 
     @objc private func quitSelected() {
         confirmSignal(SIGTERM)
-    }
-
-    @objc private func listStyleChanged() {
-        let next: ProcessListStyle = listStyleControl.selectedSegment == 1 ? .tree : .list
-        guard next != listStyle else { return }
-        listStyle = next
-        settingsStore.saveProcessListStyle(next)
-        refreshDetail()
     }
 
     @objc private func inspectClickedRow() {
@@ -1288,25 +1319,34 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
     var onSort: ((String, Bool) -> Void)?
     var suppressSortCallback = false
     var suppressSelection = false
-    private(set) var style = ProcessListStyle.list
     private var groupID: String?
     private var roots: [DetailNode] = []
     private var byPID: [Int32: DetailNode] = [:]
     private var expanded = Set<Int32>()
+    private var savedExpansion: Set<Int32>?
 
-    func show(_ members: [GroupMember], style: ProcessListStyle, sort: MemberSort, groupID: String) {
-        if self.groupID != groupID {
+    func show(_ members: [GroupMember], sort: MemberSort, groupID: String, query: String) {
+        let groupChanged = self.groupID != groupID
+        if groupChanged {
             self.groupID = groupID
-            expanded.removeAll()
+            savedExpansion = nil
         }
-        self.style = style
-        switch style {
-        case .list:
-            roots = members.map {
-                DetailNode(ProcessTreeNode(member: $0, children: [], totalFootprint: $0.footprint, totalCPU: $0.cpuPercent))
+        let built = ProcessTree.build(members, sort: sort)
+        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if groupChanged {
+            expanded = ProcessTree.initiallyExpanded(built)
+        }
+        if searching {
+            if savedExpansion == nil { savedExpansion = expanded }
+            let filtered = ProcessTreeFilter.keepingMatches(built, query: query)
+            roots = filtered.map(DetailNode.init)
+            expanded = ProcessTree.expandablePIDs(filtered)
+        } else {
+            if let saved = savedExpansion {
+                expanded = saved
+                savedExpansion = nil
             }
-        case .tree:
-            roots = ProcessTree.build(members, sort: sort).map(DetailNode.init)
+            roots = built.map(DetailNode.init)
         }
         reindex()
     }
@@ -1316,6 +1356,7 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
         roots = []
         byPID = [:]
         expanded.removeAll()
+        savedExpansion = nil
     }
 
     func restoreExpansion(in outline: NSOutlineView) {
@@ -1380,7 +1421,7 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
             ])
             return created
         }()
-        let collapsed = style == .tree && !node.node.children.isEmpty && !outlineView.isItemExpanded(node)
+        let collapsed = !node.node.children.isEmpty && !outlineView.isItemExpanded(node)
         cell.textField?.stringValue = text(node, column: identifier.rawValue, includingDescendants: collapsed)
         cell.textField?.lineBreakMode = identifier.rawValue == "path" ? .byTruncatingMiddle : .byTruncatingTail
         if identifier.rawValue == "name" {

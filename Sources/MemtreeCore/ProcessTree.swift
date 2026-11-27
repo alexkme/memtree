@@ -14,18 +14,6 @@ public enum ProcessListColumns {
     public static var identifiers: [String] { specs.map(\.id) }
 }
 
-public enum ProcessListStyle: String, Equatable, Sendable {
-    case list
-    case tree
-
-    public static let storageKey = "processListStyle"
-
-    public static func resolved(_ stored: String?) -> ProcessListStyle {
-        guard let stored, let style = ProcessListStyle(rawValue: stored) else { return .list }
-        return style
-    }
-}
-
 public struct ProcessTreeUsage: Equatable, Sendable {
     public var footprint: UInt64?
     public var cpuPercent: Double?
@@ -101,6 +89,33 @@ public enum ProcessTree {
         return GroupDetail.ordered(roots, sort: sort).map { make($0, visiting: []) }
     }
 
+    /// Parents to expand so `visibleDepth` levels are on screen.
+    /// Depth 2 expands only the roots: their children show, grandchildren stay collapsed.
+    public static func initiallyExpanded(_ nodes: [ProcessTreeNode], visibleDepth: Int = 2) -> Set<Int32> {
+        var expanded = Set<Int32>()
+        func walk(_ nodes: [ProcessTreeNode], depth: Int) {
+            guard depth < visibleDepth else { return }
+            for node in nodes where !node.children.isEmpty {
+                expanded.insert(node.member.pid)
+                walk(node.children, depth: depth + 1)
+            }
+        }
+        walk(nodes, depth: 1)
+        return expanded
+    }
+
+    public static func expandablePIDs(_ nodes: [ProcessTreeNode]) -> Set<Int32> {
+        var ids = Set<Int32>()
+        func walk(_ nodes: [ProcessTreeNode]) {
+            for node in nodes where !node.children.isEmpty {
+                ids.insert(node.member.pid)
+                walk(node.children)
+            }
+        }
+        walk(nodes)
+        return ids
+    }
+
     /// 순환이 생기면 그 노드를 최상위로 올려 트리가 유한하게 남게 한다.
     private static func acyclicParents(_ members: [GroupMember]) -> [Int32: Int32] {
         let ids = Set(members.map(\.pid))
@@ -131,5 +146,39 @@ public enum ProcessTree {
             total += value
         }
         return any ? total : nil
+    }
+}
+
+/// Search keeps a matching process and every ancestor. Unrelated branches are dropped.
+public enum ProcessTreeFilter {
+    public static func keepingMatches(_ nodes: [ProcessTreeNode], query: String) -> [ProcessTreeNode] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return nodes }
+        return nodes.compactMap { keep($0, needle: needle) }
+    }
+
+    private static func keep(_ node: ProcessTreeNode, needle: String) -> ProcessTreeNode? {
+        let children = node.children.compactMap { keep($0, needle: needle) }
+        guard matches(node.member, needle: needle) || !children.isEmpty else { return nil }
+        var copy = node
+        copy.children = children
+        return copy
+    }
+
+    private static func matches(_ member: GroupMember, needle: String) -> Bool {
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        if member.name.range(of: needle, options: options) != nil { return true }
+        if String(member.pid).range(of: needle, options: options) != nil { return true }
+        if !member.path.isEmpty, member.path.range(of: needle, options: options) != nil { return true }
+        if let subtitle = member.subtitle, !subtitle.isEmpty,
+           subtitle.range(of: needle, options: options) != nil {
+            return true
+        }
+        if let arguments = member.arguments {
+            if arguments.contains(where: { $0.range(of: needle, options: options) != nil }) {
+                return true
+            }
+        }
+        return false
     }
 }
