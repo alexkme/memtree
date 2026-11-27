@@ -76,23 +76,23 @@ public enum Squarify {
         var tiles: [LaidOutTile] = []
         if rect.width >= rect.height {
             let width = sum / max(rect.height, 0.0001)
-            var y = rect.y
+            var top = rect.y + rect.height
             for item in row {
                 let height = item.value / max(width, 0.0001)
-                tiles.append(LaidOutTile(id: item.id, rect: TreemapRect(x: rect.x, y: y, width: width, height: height)))
-                y += height
+                top -= height
+                tiles.append(LaidOutTile(id: item.id, rect: TreemapRect(x: rect.x, y: top, width: width, height: height)))
             }
             rect.x += width
             rect.width = max(0, rect.width - width)
         } else {
             let height = sum / max(rect.width, 0.0001)
+            let y = rect.y + rect.height - height
             var x = rect.x
             for item in row {
                 let width = item.value / max(height, 0.0001)
-                tiles.append(LaidOutTile(id: item.id, rect: TreemapRect(x: x, y: rect.y, width: width, height: height)))
+                tiles.append(LaidOutTile(id: item.id, rect: TreemapRect(x: x, y: y, width: width, height: height)))
                 x += width
             }
-            rect.y += height
             rect.height = max(0, rect.height - height)
         }
         return tiles

@@ -204,6 +204,22 @@ final class SquarifyTests: XCTestCase {
         XCTAssertEqual(a.rect.area / b.rect.area, 3, accuracy: 0.05)
         XCTAssertTrue(tiles.allSatisfy { $0.rect.width > 0 && $0.rect.height > 0 })
     }
+
+    func testLargestTileSitsTowardTheTopLeft() {
+        let bounds = TreemapRect(x: 0, y: 0, width: 784, height: 480)
+        let tiles = Squarify.layout(
+            values: [
+                (id: "node", value: 9.8), (id: "cursor", value: 8), (id: "vm", value: 7.5),
+                (id: "other", value: 5.6), (id: "chrome", value: 4.4), (id: "notion", value: 2.1)
+            ],
+            in: bounds
+        )
+        let node = tiles.first { $0.id == "node" }!
+        let cursor = tiles.first { $0.id == "cursor" }!
+        XCTAssertEqual(node.rect.x, bounds.x, accuracy: 0.01)
+        XCTAssertEqual(node.rect.y + node.rect.height, bounds.y + bounds.height, accuracy: 0.01)
+        XCTAssertGreaterThan(node.rect.y, cursor.rect.y)
+    }
 }
 
 final class TreemapRendererTests: XCTestCase {
