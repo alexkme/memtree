@@ -2,16 +2,44 @@
 
 [English](README.md) | [한국어](README.ko.md)
 
-맥 메뉴바에 메모리 사용량을 보여주는 가벼운 도구입니다. 같은 바이너리로 CLI도 됩니다.
+**맥 메뉴바에서 메모리와 CPU를 보여 주는 아주 가벼운 도구입니다. 앱별 트리맵과 스크립트로 쓸 수 있는 CLI도 있습니다.**
 
-메뉴바에는 사용 중인 메모리가 퍼센트 기호 없이 정수로 표시됩니다. 마우스를 올리면 압력, 스왑, CPU가 나오고, 클릭하면 앱별 트리맵이 열립니다. 창을 닫으면 그 화면은 해제됩니다.
+[![Release](https://img.shields.io/github/v/release/alexkme/memtree)](https://github.com/alexkme/memtree/releases)
+![macOS 26+](https://img.shields.io/badge/macOS-26%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-## 요구 사항
+<!-- 대표 이미지: docs/images/treemap.png 를 실제 스크린샷으로 바꾼 뒤(docs/images/README.md 참고) 주석을 풀어 주세요.
+<p align="center"><img src="docs/images/treemap.png" alt="앱별 메모리 사용량을 보여 주는 memtree 트리맵" width="720"></p>
+-->
 
-- macOS 26 이상, Apple Silicon
-- 소스에서 빌드하려면 Swift 6.2 이상(Xcode 26)도 필요합니다
+메뉴바에는 사용 중인 메모리가 숫자 하나로 표시됩니다. 마우스를 올리면 압력, 스왑, CPU가 나오고, 클릭하면 모든 앱의 트리맵이 열립니다. 칸을 누르면 그 앱의 프로세스까지 내려가 볼 수 있습니다.
 
-Electron, Python, 웹뷰는 쓰지 않습니다. 수집은 `ps`나 `top`을 띄우지 않고 `host_statistics64`, `sysctl`, `libproc`, `proc_pid_rusage`만 사용합니다.
+```sh
+brew tap alexkme/tap && brew trust alexkme/tap && brew install memtree
+memtree start
+```
+
+macOS 26 이상, Apple Silicon이 필요합니다. Homebrew는 소스에서 빌드하므로 Xcode 26이 필요합니다. Xcode가 없다면 [직접 내려받기](#직접-내려받기)를 쓰세요.
+
+## 왜 가벼운가
+
+- **작게 만드는 것이 목표입니다.** 유휴 목표는 **메모리 20MB 미만, CPU 0.1% 미만**입니다. 목표일 뿐 보장은 아니며, 실제로 잰 값은 [측정](#측정)에 있습니다.
+- **네이티브, 최소 구성.** Electron, Python, 웹뷰를 쓰지 않습니다. 수집은 `host_statistics64`, `sysctl`, `libproc`, `proc_pid_rusage`만 쓰고 `ps`나 `top`은 띄우지 않습니다.
+- **돌아가는 것은 메뉴바 앱뿐입니다.** 창을 닫으면 그 화면의 메모리는 해제됩니다.
+- **네트워크는 업데이트 확인뿐입니다.** `api.github.com`에 하루 한 번 요청하며 식별 정보는 보내지 않습니다. 설정에서 끌 수 있습니다.
+
+## 무엇을 볼 수 있나
+
+- **활동 모니터와 같은 메모리 숫자.** RSS 합계가 아니라 "사용된 메모리"입니다. 앱별 메모리는 `phys_footprint`이고 헬퍼는 부모 앱으로 합칩니다. [자세히](#메모리-)
+- **트리맵 드릴다운.** 상위 20개 앱과 "기타" 칸이 나옵니다. "기타"를 누르면 다음 묶음, 앱을 누르면 그 프로세스가 열리고, 확인 후 종료나 강제 종료도 됩니다. 메모리와 CPU를 바꿔 볼 수 있고 ⌘F로 검색합니다.
+- **24시간, 7일 기록.** 1분, 5분 단위 샘플을 디스크에 보관하므로 놓친 급증도 다시 볼 수 있습니다. [자세히](#기록)
+- **같은 바이너리의 CLI, JSON 지원.** `memtree status`, `memtree top`, `memtree tree --png`, `memtree history`, `memtree --json <명령>`.
+
+```sh
+memtree status                 # 메모리, 압력, 스왑, CPU
+memtree top --mem              # 메모리 상위 앱 묶음
+memtree --json status | jq .   # 기계가 읽는 출력
+```
 
 ## 설치
 
@@ -54,11 +82,13 @@ ln -sfn /Applications/Memtree.app/Contents/MacOS/memtree ~/.local/bin/memtree
 memtree는 하루에 한 번쯤 GitHub에서 새 릴리스가 있는지 확인합니다. 있으면 메뉴에 "Update Available" 항목이 생기고 툴팁에도 표시됩니다. 내려받거나 설치하지는 않습니다. `api.github.com`에 요청 한 번을 보내며, User-Agent의 버전 말고는 식별 정보를 보내지 않습니다. 설정의 Updates에서 끌 수 있습니다. Homebrew로 설치했다면 `brew upgrade alexkme/tap/memtree`를 안내하고, 아니면 릴리스 페이지를 엽니다.
 
 ```sh
-memtree --version         # memtree 0.1.0 (1)
+memtree --version         # 설치된 버전을 출력합니다
 memtree update-check      # 종료 코드 0 최신, 1 업데이트 있음, 3 확인 실패
 ```
 
 ## 소스에서 빌드
+
+빌드에는 Swift 6.2 이상(Xcode 26)이 필요합니다.
 
 ```sh
 swift test
@@ -120,7 +150,7 @@ memtree --help
 
 ## 측정
 
-릴리스 바이너리, 창을 열기 전, `footprint`의 phys_footprint 기준입니다. 이 기계(Apple Silicon, 64GB)에서 확인했습니다.
+**v0.1.0** 릴리스 바이너리를, 창을 열기 전이자 첫 업데이트 확인 전에 `footprint`의 phys_footprint로 잰 초기 값입니다. 한 대의 기계(Apple Silicon, 64GB)에서 쟀고, v0.1.1에서는 아직 다시 재지 않았습니다. 약속이 아니라 한 시점의 기록으로 봐 주세요.
 
 | 상태 | phys_footprint | CPU |
 | --- | --- | --- |
@@ -129,7 +159,7 @@ memtree --help
 | 트리맵을 닫은 뒤 | 약 30–34MB | 곧 0%대 |
 | CLI 한 번 | 끝나고 프로세스가 없습니다 | |
 
-유휴 목표(20MB 미만, CPU 0.1% 미만)는 트리맵을 열기 전에 맞습니다. 창을 한 번 연 뒤에는 메모리가 바로 13MB로 돌아가지 않습니다. 목록 문자열과 그래픽 버퍼가 남아 있습니다.
+유휴 목표는 20MB 미만, CPU 0.1% 미만입니다. 창을 한 번 연 뒤에는 목록 문자열과 그래픽 버퍼가 남아 있어서 메모리가 바로 13MB로 돌아가지 않습니다.
 
 ## 릴리스
 

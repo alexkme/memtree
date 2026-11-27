@@ -2,16 +2,44 @@
 
 [English](README.md) | [한국어](README.ko.md)
 
-A lightweight macOS menu bar tool that shows memory usage. The same binary also works as a CLI.
+**A tiny macOS menu bar memory and CPU monitor, with a per-app treemap and a scriptable CLI.**
 
-The menu bar shows used memory as an integer, with no percent sign. Hover for pressure, swap, and CPU; click to open a per-app treemap. Closing the window releases that view.
+[![Release](https://img.shields.io/github/v/release/alexkme/memtree)](https://github.com/alexkme/memtree/releases)
+![macOS 26+](https://img.shields.io/badge/macOS-26%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-## Requirements
+<!-- HERO IMAGE: replace docs/images/treemap.png with a real screenshot (see docs/images/README.md), then uncomment.
+<p align="center"><img src="docs/images/treemap.png" alt="memtree treemap showing memory use per app" width="720"></p>
+-->
 
-- macOS 26 or later, Apple Silicon
-- Building from source also needs Swift 6.2 or later (Xcode 26)
+The menu bar shows used memory as one number. Hover for pressure, swap, and CPU. Click to open a treemap of every app, and click a tile to drill down into its processes.
 
-No Electron, Python, or webview. Collection uses only `host_statistics64`, `sysctl`, `libproc`, and `proc_pid_rusage`. It does not launch `ps` or `top`.
+```sh
+brew tap alexkme/tap && brew trust alexkme/tap && brew install memtree
+memtree start
+```
+
+macOS 26 or later, Apple Silicon. Homebrew builds from source, so it needs Xcode 26. No Xcode? Use the [direct download](#direct-download).
+
+## Why it is light
+
+- **Small by design.** The idle target is **under 20 MB of memory and under 0.1% CPU**. These are targets, not a guarantee. See [Measurements](#measurements) for what has actually been measured.
+- **Native and minimal.** No Electron, Python, or webview. Collection uses `host_statistics64`, `sysctl`, `libproc`, and `proc_pid_rusage`, and never launches `ps` or `top`.
+- **Nothing runs in the background but the menu bar app.** The window releases its memory view when you close it.
+- **Network: only the update check.** One request a day to `api.github.com`, with no identifying data. You can turn it off in Settings.
+
+## What you get
+
+- **The same memory number as Activity Monitor.** Memory Used, not a raw RSS sum. Per-app memory is `phys_footprint`, with helpers rolled into their parent app. [Details](#memory-)
+- **Treemap drill-down.** The top 20 apps plus an "Other" tile. Click "Other" for the next page, click an app for its processes, and quit or force quit one after a confirmation. Switch between memory and CPU, and search with ⌘F.
+- **24 hours and 7 days of history.** One-minute and five-minute samples are kept on disk, so a spike you missed is still there. [Details](#history)
+- **A CLI that shares the same binary, with JSON.** `memtree status`, `memtree top`, `memtree tree --png`, `memtree history`, and `memtree --json <command>`.
+
+```sh
+memtree status                 # memory, pressure, swap, CPU
+memtree top --mem              # top app groups by memory
+memtree --json status | jq .   # machine-readable output
+```
 
 ## Install
 
@@ -54,11 +82,13 @@ Then `memtree start` launches the app from a terminal.
 memtree checks GitHub for a newer release about once a day. If there is one, the menu gets an "Update Available" item and the tooltip mentions it. Nothing is downloaded or installed for you. It sends one request to `api.github.com` with no identifying data beyond the version in the User-Agent. Turn it off in Settings, Updates. For a Homebrew install it points you to `brew upgrade alexkme/tap/memtree`; otherwise it opens the release page.
 
 ```sh
-memtree --version         # memtree 0.1.0 (1)
+memtree --version         # prints the installed version
 memtree update-check      # exit 0 up to date, 1 update available, 3 check failed
 ```
 
 ## Build from source
+
+Building needs Swift 6.2 or later (Xcode 26).
 
 ```sh
 swift test
@@ -120,7 +150,7 @@ Search (⌘F) matches an app, a helper, a path, a PID, or arguments, and ranks t
 
 ## Measurements
 
-Figures are for a release binary, before opening the window, using `footprint` phys_footprint. Confirmed on this machine (Apple Silicon, 64GB).
+Early-run figures for a **v0.1.0** release binary, taken before the window was opened and before the first update check, using `footprint` phys_footprint. Measured on one machine (Apple Silicon, 64GB). They have not been re-measured on v0.1.1 yet, so treat them as a snapshot, not a promise.
 
 | State | phys_footprint | CPU |
 | --- | --- | --- |
@@ -129,7 +159,7 @@ Figures are for a release binary, before opening the window, using `footprint` p
 | After closing the treemap | about 30–34MB | Soon back to ~0% |
 | One-shot CLI | the process is gone when it finishes | |
 
-The idle goal (under 20MB, under 0.1% CPU) is met before the treemap is opened. After the window has been opened once, memory does not return to 13MB immediately. List strings and graphics buffers remain.
+The idle target is under 20MB and under 0.1% CPU. After the window has been opened once, memory does not return to 13MB immediately, because list strings and graphics buffers remain.
 
 ## Releasing
 
