@@ -154,18 +154,23 @@ final class SettingsWindowController: NSWindowController {
         coffeeNote.translatesAutoresizingMaskIntoConstraints = false
         coffeeNote.widthAnchor.constraint(equalToConstant: 420).isActive = true
 
-        let coffeeImage = Bundle.module.image(forResource: "bmc-button") ?? NSImage()
-        let coffeeWidth: CGFloat = 188
-        if coffeeImage.size.width > 0 {
+        // Never use Bundle.module here: it traps when the bundle is not at the build path.
+        let coffeeImage = ResourceLocator.main?.image(forResource: "bmc-button")
+        let coffee: NSButton
+        if let coffeeImage, coffeeImage.size.width > 0 {
+            let coffeeWidth: CGFloat = 188
             coffeeImage.size = NSSize(
                 width: coffeeWidth,
                 height: coffeeWidth * coffeeImage.size.height / coffeeImage.size.width
             )
+            coffee = NSButton(image: coffeeImage, target: self, action: #selector(openCoffee))
+            coffee.imagePosition = .imageOnly
+            coffee.imageScaling = .scaleProportionallyDown
+            coffee.isBordered = false
+        } else {
+            coffee = NSButton(title: "Buy me a coffee", target: self, action: #selector(openCoffee))
+            coffee.bezelStyle = .rounded
         }
-        let coffee = NSButton(image: coffeeImage, target: self, action: #selector(openCoffee))
-        coffee.imagePosition = .imageOnly
-        coffee.imageScaling = .scaleProportionallyDown
-        coffee.isBordered = false
         coffee.setAccessibilityLabel("Buy me a coffee")
         coffee.toolTip = "Buy me a coffee"
 
