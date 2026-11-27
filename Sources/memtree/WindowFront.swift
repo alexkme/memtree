@@ -20,7 +20,6 @@ enum WindowFront {
             window.collectionBehavior.remove(.moveToActiveSpace)
         } else {
             window.collectionBehavior.insert(.moveToActiveSpace)
-            window.collectionBehavior.insert(.fullScreenPrimary)
         }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)

@@ -609,6 +609,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         dialog.title = "Processes"
         dialog.minSize = NSSize(width: 520, height: 280)
         dialog.isReleasedWhenClosed = false
+        dialog.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         dialog.contentView = root
         dialog.delegate = self
         dialog.onBackMouse = { [weak self] in self?.stepBack() }
@@ -780,20 +781,31 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             quitButton.isEnabled = false
             forceButton.isEnabled = false
         }
-        guard let parent = window else { return }
-        if !dialog.isVisible {
-            let size = dialog.frame.size
-            let frame = parent.frame
-            dialog.setFrameOrigin(NSPoint(
-                x: frame.midX - size.width / 2,
-                y: frame.midY - size.height / 2
-            ))
-            if parent.childWindows?.contains(where: { $0 === dialog }) != true {
-                parent.addChildWindow(dialog, ordered: .above)
+        presentDetail(dialog, bringForward: bringForward)
+    }
+
+    /// The list is not a child of the treemap. Its frame is restored, and a second
+    /// open brings the same window forward.
+    private func presentDetail(_ dialog: NSWindow, bringForward: Bool) {
+        if dialog.frameAutosaveName != "MemtreeProcessList" {
+            let saved = UserDefaults.standard.object(forKey: "NSWindow Frame MemtreeProcessList") != nil
+            if !saved, let parent = window {
+                let size = dialog.frame.size
+                let frame = parent.frame
+                dialog.setFrameOrigin(NSPoint(
+                    x: frame.midX - size.width / 2,
+                    y: frame.midY - size.height / 2
+                ))
             }
-            dialog.orderFront(nil)
-        } else if bringForward {
-            dialog.orderFront(nil)
+            dialog.setFrameAutosaveName("MemtreeProcessList")
+        }
+        switch ProcessListWindowPolicy.resolve(isOpen: dialog.isVisible) {
+        case .create:
+            WindowFront.bring(dialog, moveToActiveSpace: true)
+        case .bringForward:
+            if bringForward {
+                WindowFront.bring(dialog, moveToActiveSpace: true)
+            }
         }
     }
 
@@ -948,7 +960,6 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             detailGroupID = nil
             detailSortPinned = false
             detailSource.reset()
-            window?.removeChildWindow(closing)
             return
         }
         closed = true
@@ -1049,8 +1060,24 @@ final class BackMouseWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if attachedSheet == nil, closes(event) == .commandW {
+            performClose(nil)
+            return true
+        }
         if handleShortcut(event) { return true }
         return super.performKeyEquivalent(with: event)
+    }
+
+    private func closes(_ event: NSEvent) -> PanelCloseCommand? {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        return PanelCloseCommand.resolve(
+            keyCode: event.keyCode,
+            characters: event.charactersIgnoringModifiers,
+            command: flags.contains(.command),
+            option: flags.contains(.option),
+            control: flags.contains(.control),
+            shift: flags.contains(.shift)
+        )
     }
 
     override func keyDown(with event: NSEvent) {

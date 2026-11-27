@@ -19,6 +19,18 @@ public enum TreemapMenuAction: Equatable, Sendable {
     case revealFullScreen
 }
 
+/// The process list is one window for the whole app.
+public enum ProcessListOpen: Equatable, Sendable {
+    case create
+    case bringForward
+}
+
+public enum ProcessListWindowPolicy {
+    public static func resolve(isOpen: Bool) -> ProcessListOpen {
+        isOpen ? .bringForward : .create
+    }
+}
+
 public enum TreemapMenu {
     /// A normal window that is already in front toggles closed.
     /// A fullscreen window never toggles; the click goes to its desktop instead,

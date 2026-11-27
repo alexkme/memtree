@@ -17,4 +17,9 @@ final class TreemapMenuTests: XCTestCase {
     func testFullScreenWindowIsRevealedInsteadOfClosed() {
         XCTAssertEqual(TreemapMenu.action(for: .fullScreen), .revealFullScreen)
     }
+
+    func testProcessListCreatesOneWindowThenBringsItForward() {
+        XCTAssertEqual(ProcessListWindowPolicy.resolve(isOpen: false), .create)
+        XCTAssertEqual(ProcessListWindowPolicy.resolve(isOpen: true), .bringForward)
+    }
 }
