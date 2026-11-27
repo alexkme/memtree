@@ -19,6 +19,10 @@ final class MenuBarController: NSObject {
     private var updateTimer: DispatchSourceTimer?
     private var updateInFlight = false
     private var availableUpdate: (version: String, url: URL)?
+    /// What the status item shows now. Redrawing the image makes the system recomposite the
+    /// menu bar, so an unchanged reading is left alone.
+    private var shownImageKey: String?
+    private var shownToolTip: String?
 
     override init() {
         history = HistoryStore(directory: AppPaths.supportDirectory())
@@ -152,6 +156,8 @@ final class MenuBarController: NSObject {
             statusItem?.button?.title = ""
             statusItem?.button?.image = Self.readingImage(top: "–", bottom: nil, tint: nil, symbolName: menuSymbolName())
             statusItem?.button?.toolTip = "Couldn't read memory."
+            shownImageKey = nil
+            shownToolTip = nil
             return
         }
         previousTicks = snapshot.cpuTicks
@@ -171,14 +177,19 @@ final class MenuBarController: NSObject {
         case .urgent:
             tint = .systemRed
         }
-        statusItem?.button?.contentTintColor = nil
-        statusItem?.button?.title = ""
-        statusItem?.button?.image = Self.readingImage(
-            top: lines.first ?? "–",
-            bottom: lines.count > 1 ? lines[1] : nil,
-            tint: tint,
-            symbolName: menuSymbolName()
-        )
+        let symbolName = menuSymbolName()
+        let imageKey = "\(title)|\(String(describing: tint))|\(symbolName ?? "")"
+        if imageKey != shownImageKey {
+            statusItem?.button?.contentTintColor = nil
+            statusItem?.button?.title = ""
+            statusItem?.button?.image = Self.readingImage(
+                top: lines.first ?? "–",
+                bottom: lines.count > 1 ? lines[1] : nil,
+                tint: tint,
+                symbolName: symbolName
+            )
+            shownImageKey = imageKey
+        }
         let minutes = history.samples(bucket: .oneMinute)
         let fives = history.samples(bucket: .fiveMinute)
         var tip = StatusFormat.tooltip(
@@ -189,7 +200,10 @@ final class MenuBarController: NSObject {
         if let update = availableUpdate {
             tip += "\nUpdate available: \(update.version)"
         }
-        statusItem?.button?.toolTip = tip
+        if tip != shownToolTip {
+            statusItem?.button?.toolTip = tip
+            shownToolTip = tip
+        }
     }
 
     private func menuSymbolName() -> String? {
