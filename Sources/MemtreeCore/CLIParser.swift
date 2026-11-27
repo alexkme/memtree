@@ -14,7 +14,8 @@ public enum CLICommand: Equatable, Sendable {
     case help
     case status
     case top(sort: TopSort, group: String?)
-    case tree(png: String, openAfterWrite: Bool, cpu: Bool)
+    case tree(selector: ProcessTreeSelector?, depth: Int?, minimumMemory: UInt64?, sort: ProcessTreeSort)
+    case treeImage(png: String, openAfterWrite: Bool, cpu: Bool)
     case history(bucket: HistoryBucket)
     case version
     case updateCheck
@@ -36,6 +37,14 @@ public enum CLIParseError: Error, Equatable, Sendable {
     case missingPNGPath
     case missingHistoryBucket
     case missingGroupName
+    case missingOptionValue(String)
+    case invalidTreeDepth(String)
+    case invalidTreeSort(String)
+    case invalidSize(String)
+    case invalidPID(String)
+    case treeImageExcludesFilters
+    case openRequiresPNG
+    case optionOnlyForTree(String)
     case unknownCommand(String)
 }
 
@@ -55,6 +64,15 @@ public enum CLIParser {
         var groupName: String?
         var expectPNG = false
         var expectGroup = false
+        var expectDepth = false
+        var expectMinMem = false
+        var expectSort = false
+        var depth: Int?
+        var minimumMemory: UInt64?
+        var treeSort: ProcessTreeSort?
+        var explicitTreeSort = false
+        var processToken: String?
+        var treeOnlyFlag: String?
 
         for token in tokens {
             if expectPNG {
@@ -67,6 +85,30 @@ public enum CLIParser {
                 expectGroup = false
                 continue
             }
+            if expectDepth {
+                if token.allSatisfy(isASCIIDigit), let value = Int(token), value >= 1 {
+                    depth = value
+                    expectDepth = false
+                    continue
+                }
+                throw CLIParseError.invalidTreeDepth(token)
+            }
+            if expectMinMem {
+                guard let bytes = ByteFormat.parse(token) else {
+                    throw CLIParseError.invalidSize(token)
+                }
+                minimumMemory = bytes
+                expectMinMem = false
+                continue
+            }
+            if expectSort {
+                guard let parsed = ProcessTreeSort(rawValue: token.lowercased()) else {
+                    throw CLIParseError.invalidTreeSort(token)
+                }
+                treeSort = parsed
+                expectSort = false
+                continue
+            }
             switch token {
             case "--json":
                 json = true
@@ -76,14 +118,26 @@ public enum CLIParser {
                 return CLIInvocation(json: json, command: .version)
             case "--mem":
                 sort = .memory
+                treeSort = .mem
             case "--cpu":
                 sort = .cpu
+                treeSort = .cpu
             case "--open":
                 openAfterWrite = true
             case "--png":
                 expectPNG = true
             case "--group":
                 expectGroup = true
+            case "--depth":
+                expectDepth = true
+                if treeOnlyFlag == nil { treeOnlyFlag = "--depth" }
+            case "--min-mem":
+                expectMinMem = true
+                if treeOnlyFlag == nil { treeOnlyFlag = "--min-mem" }
+            case "--sort":
+                expectSort = true
+                explicitTreeSort = true
+                if treeOnlyFlag == nil { treeOnlyFlag = "--sort" }
             case "--1m":
                 bucket = .oneMinute
             case "--5m":
@@ -94,6 +148,8 @@ public enum CLIParser {
                 }
                 if command == nil {
                     command = token
+                } else if command == "tree", processToken == nil {
+                    processToken = token
                 } else {
                     throw CLIParseError.unknownCommand(token)
                 }
@@ -105,6 +161,18 @@ public enum CLIParser {
         if expectGroup {
             throw CLIParseError.missingGroupName
         }
+        if expectDepth {
+            throw CLIParseError.missingOptionValue("--depth")
+        }
+        if expectMinMem {
+            throw CLIParseError.missingOptionValue("--min-mem")
+        }
+        if expectSort {
+            throw CLIParseError.missingOptionValue("--sort")
+        }
+        if let treeOnlyFlag, command != "tree" {
+            throw CLIParseError.optionOnlyForTree(treeOnlyFlag)
+        }
 
         switch command {
         case nil, "help":
@@ -114,10 +182,26 @@ public enum CLIParser {
         case "top":
             return CLIInvocation(json: json, command: .top(sort: sort, group: groupName))
         case "tree":
-            guard let png else { throw CLIParseError.missingPNGPath }
+            if openAfterWrite, png == nil {
+                throw CLIParseError.openRequiresPNG
+            }
+            if let png {
+                if processToken != nil || depth != nil || minimumMemory != nil || explicitTreeSort {
+                    throw CLIParseError.treeImageExcludesFilters
+                }
+                return CLIInvocation(
+                    json: json,
+                    command: .treeImage(png: png, openAfterWrite: openAfterWrite, cpu: sort == .cpu)
+                )
+            }
             return CLIInvocation(
                 json: json,
-                command: .tree(png: png, openAfterWrite: openAfterWrite, cpu: sort == .cpu)
+                command: .tree(
+                    selector: try selector(from: processToken),
+                    depth: depth,
+                    minimumMemory: minimumMemory,
+                    sort: treeSort ?? .mem
+                )
             )
         case "history":
             guard let bucket else { throw CLIParseError.missingHistoryBucket }
@@ -134,6 +218,19 @@ public enum CLIParser {
             throw CLIParseError.unknownCommand(name)
         }
     }
+
+    private static func selector(from token: String?) throws -> ProcessTreeSelector? {
+        guard let token else { return nil }
+        if token.allSatisfy(isASCIIDigit) {
+            guard let pid = Int32(token) else { throw CLIParseError.invalidPID(token) }
+            return .pid(pid)
+        }
+        return .name(token)
+    }
+
+    private static func isASCIIDigit(_ character: Character) -> Bool {
+        character.isASCII && character.isNumber
+    }
 }
 
 public enum CLIHelp {
@@ -147,12 +244,22 @@ public enum CLIHelp {
       memtree status                Memory, pressure, swap, CPU
       memtree top [--mem|--cpu] [--group <name>]
                                     Top app groups. --group lists that group's processes
+      memtree tree [pid|name] [--depth N] [--min-mem SIZE] [--sort mem|cpu|pid]
+                                    Process tree. A number is a PID. Other text matches
+                                    the display name or executable. Unreadable values are "-".
       memtree tree --png <file> [--open] [--cpu]
       memtree history --1m|--5m     Ring buffer summary
       memtree --version             Print the version and build number
       memtree update-check          Ask GitHub for the latest release (exit 1 if newer, 3 on error)
       memtree --json <command>      Print JSON
       memtree --help
+
+    Examples:
+      memtree tree
+      memtree tree 123
+      memtree tree node --depth 2
+      memtree tree --min-mem 50M --sort cpu
+      memtree --json tree
 
     Install link: ~/.local/bin/memtree
     """
@@ -167,6 +274,22 @@ extension CLIParseError: CustomStringConvertible {
             return "history requires --1m or --5m."
         case .missingGroupName:
             return "top --group requires a group name."
+        case let .missingOptionValue(flag):
+            return "\(flag) requires a value."
+        case .invalidTreeDepth:
+            return "tree --depth requires a positive whole number."
+        case .invalidTreeSort:
+            return "tree --sort requires mem, cpu, or pid."
+        case let .invalidSize(token):
+            return "Invalid size: \(token). Example: 50M."
+        case let .invalidPID(token):
+            return "Invalid PID: \(token)."
+        case .treeImageExcludesFilters:
+            return "tree --png doesn't take a process, --depth, --min-mem, or --sort."
+        case .openRequiresPNG:
+            return "tree --open requires --png <file>."
+        case let .optionOnlyForTree(flag):
+            return "\(flag) is only valid for memtree tree."
         case let .unknownCommand(name):
             return "Unknown argument: \(name)"
         }

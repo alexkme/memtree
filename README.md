@@ -33,11 +33,12 @@ macOS 26 or later, Apple Silicon. Homebrew builds from source, so it needs Xcode
 - **The same memory number as Activity Monitor.** Memory Used, not a raw RSS sum. Per-app memory is `phys_footprint`, with helpers rolled into their parent app. [Details](#memory-)
 - **Treemap drill-down.** The top 20 apps plus an "Other" tile. Double-click "Other" for the next page or an app for its processes, then double-click a process for an Activity Monitor style info window. Quit or force quit after a confirmation. Switch between memory and CPU, and search with ⌘F.
 - **24 hours and 7 days of history.** One-minute and five-minute samples are kept on disk, so a spike you missed is still there. [Details](#history)
-- **A CLI that shares the same binary, with JSON.** `memtree status`, `memtree top`, `memtree tree --png`, `memtree history`, and `memtree --json <command>`.
+- **A CLI that shares the same binary, with JSON.** `memtree status`, `memtree top`, `memtree tree`, `memtree history`, and `memtree --json <command>`.
 
 ```sh
 memtree status                 # memory, pressure, swap, CPU
 memtree top --mem              # top app groups by memory
+memtree tree node --depth 2    # matching process subtrees
 memtree --json status | jq .   # machine-readable output
 ```
 
@@ -105,6 +106,7 @@ memtree stop            # quit the menu bar app
 memtree                 # menu bar app, attached to this terminal
 memtree status
 memtree top [--mem|--cpu] [--group <name>]
+memtree tree [pid|name] [--depth N] [--min-mem SIZE] [--sort mem|cpu|pid]
 memtree tree --png out.png [--open] [--cpu]
 memtree history --1m|--5m
 memtree --json status
@@ -114,6 +116,16 @@ memtree --help
 ```
 
 `top --group <name>` lists the processes in that app group, including arguments and elapsed time.
+
+`tree` prints the process tree. A number selects that PID. Any other word matches the display name or executable and prints each matching subtree. Siblings are ordered by the total including children. `--depth 2` shows two levels, and `--min-mem 50M` hides smaller subtrees. Values that can't be read are `-`. Color is used only when stdout is a terminal. `tree --png` still writes a treemap image.
+
+```sh
+memtree tree
+memtree tree 123
+memtree tree node --depth 2
+memtree tree --min-mem 50M --sort cpu
+memtree --json tree
+```
 
 Start at login is toggled from the menu or Settings. It is registered only when you run `Memtree.app`. You may need to approve it once in System Settings.
 

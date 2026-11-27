@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct CLIResult: Equatable, Sendable {
@@ -47,8 +48,16 @@ public enum CLIRunner {
             return history(bucket: bucket, json: invocation.json, directory: directory)
         case .top(let sort, let group):
             return top(sort: sort, json: invocation.json, group: group)
-        case .tree(let png, let openAfterWrite, let cpu):
-            return tree(png: png, openAfterWrite: openAfterWrite, cpu: cpu)
+        case .tree(let selector, let depth, let minimumMemory, let sort):
+            return processTree(
+                selector: selector,
+                depth: depth,
+                minimumMemory: minimumMemory,
+                sort: sort,
+                json: invocation.json
+            )
+        case .treeImage(let png, let openAfterWrite, let cpu):
+            return treeImage(png: png, openAfterWrite: openAfterWrite, cpu: cpu)
         }
     }
 
@@ -95,7 +104,32 @@ public enum CLIRunner {
         return CLIResult(stdout: text.hasSuffix("\n") ? text : text + "\n", stderr: "", code: 0)
     }
 
-    private static func tree(png: String, openAfterWrite: Bool, cpu: Bool) -> CLIResult {
+    private static func processTree(
+        selector: ProcessTreeSelector?,
+        depth: Int?,
+        minimumMemory: UInt64?,
+        sort: ProcessTreeSort,
+        json: Bool
+    ) -> CLIResult {
+        let snapshot = ProcessSnapshotter.capture(previous: nil, waitIfNeeded: true)
+        let rendered = ProcessTreeReport.render(
+            members: snapshot.groups.flatMap(\.members),
+            selector: selector,
+            sort: sort,
+            depth: depth,
+            minimumMemory: minimumMemory,
+            json: json,
+            color: !json && isatty(STDOUT_FILENO) != 0
+        )
+        switch rendered {
+        case .text(let text):
+            return CLIResult(stdout: text.hasSuffix("\n") ? text : text + "\n", stderr: "", code: 0)
+        case .notFound(let label):
+            return CLIResult(stdout: "", stderr: "No matching process: \(label)\n", code: 1)
+        }
+    }
+
+    private static func treeImage(png: String, openAfterWrite: Bool, cpu: Bool) -> CLIResult {
         let snapshot = ProcessSnapshotter.capture(previous: nil, waitIfNeeded: true)
         let mode: TreemapMode = cpu ? .cpu : .memory
         let items = TreemapPaging.items(groups: snapshot.groups, mode: mode)

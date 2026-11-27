@@ -33,11 +33,12 @@ macOS 26 이상, Apple Silicon이 필요합니다. Homebrew는 소스에서 빌�
 - **활동 모니터와 같은 메모리 숫자.** RSS 합계가 아니라 "사용된 메모리"입니다. 앱별 메모리는 `phys_footprint`이고 헬퍼는 부모 앱으로 합칩니다. [자세히](#메모리-)
 - **트리맵 드릴다운.** 상위 20개 앱과 "기타" 칸이 나옵니다. "기타"를 더블클릭하면 다음 묶음, 앱을 더블클릭하면 그 프로세스가 열리고, 프로세스를 더블클릭하면 활동 모니터 같은 상세 창이 뜹니다. 확인 후 종료나 강제 종료도 됩니다. 메모리와 CPU를 바꿔 볼 수 있고 ⌘F로 검색합니다.
 - **24시간, 7일 기록.** 1분, 5분 단위 샘플을 디스크에 보관하므로 놓친 급증도 다시 볼 수 있습니다. [자세히](#기록)
-- **같은 바이너리의 CLI, JSON 지원.** `memtree status`, `memtree top`, `memtree tree --png`, `memtree history`, `memtree --json <명령>`.
+- **같은 바이너리의 CLI, JSON 지원.** `memtree status`, `memtree top`, `memtree tree`, `memtree history`, `memtree --json <명령>`.
 
 ```sh
 memtree status                 # 메모리, 압력, 스왑, CPU
 memtree top --mem              # 메모리 상위 앱 묶음
+memtree tree node --depth 2    # 이름이 맞는 프로세스의 하위 트리
 memtree --json status | jq .   # 기계가 읽는 출력
 ```
 
@@ -105,6 +106,7 @@ memtree stop            # 메뉴바 앱 종료
 memtree                 # 메뉴바 앱 (이 터미널에 붙어서 실행)
 memtree status
 memtree top [--mem|--cpu] [--group <name>]
+memtree tree [pid|name] [--depth N] [--min-mem SIZE] [--sort mem|cpu|pid]
 memtree tree --png out.png [--open] [--cpu]
 memtree history --1m|--5m
 memtree --json status
@@ -114,6 +116,16 @@ memtree --help
 ```
 
 `top --group <name>`은 해당 앱 묶음의 프로세스(인자, 경과 시간 포함)를 나열합니다.
+
+`tree`는 프로세스 트리를 출력합니다. 숫자 인자는 PID입니다. 그 외 인자는 표시 이름이나 실행 파일 이름과 부분 일치하는 프로세스의 하위 트리를 출력합니다. 형제는 자식을 포함한 합계로 정렬합니다. `--depth 2`는 두 단계까지 보여주고, `--min-mem 50M`은 그보다 작은 하위 트리를 숨깁니다. 읽을 수 없는 값은 `-`입니다. 색은 표준 출력이 터미널일 때만 씁니다. `tree --png`는 지금까지처럼 트리맵 이미지를 만듭니다.
+
+```sh
+memtree tree
+memtree tree 123
+memtree tree node --depth 2
+memtree tree --min-mem 50M --sort cpu
+memtree --json tree
+```
 
 로그인 시 시작은 메뉴나 설정에서 켜고 끕니다. `Memtree.app`으로 실행할 때만 등록됩니다. 시스템 설정에서 한 번 더 승인이 필요할 수 있습니다.
 

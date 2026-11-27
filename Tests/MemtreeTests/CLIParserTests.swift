@@ -15,6 +15,10 @@ final class CLIParserTests: XCTestCase {
         XCTAssertTrue(CLIHelp.text.contains("top"))
         XCTAssertTrue(CLIHelp.text.contains("tree"))
         XCTAssertTrue(CLIHelp.text.contains("history"))
+        XCTAssertTrue(CLIHelp.text.contains("memtree tree 123"))
+        XCTAssertTrue(CLIHelp.text.contains("memtree tree node --depth 2"))
+        XCTAssertTrue(CLIHelp.text.contains("--min-mem"))
+        XCTAssertTrue(CLIHelp.text.contains("50M"))
     }
 
     func testJSONFlagBeforeCommand() throws {
@@ -46,8 +50,56 @@ final class CLIParserTests: XCTestCase {
         ])
         XCTAssertEqual(
             invocation.command,
-            .tree(png: "out.png", openAfterWrite: true, cpu: true)
+            .treeImage(png: "out.png", openAfterWrite: true, cpu: true)
         )
+    }
+
+    func testProcessTreeDefaultsToEveryProcessByMemory() throws {
+        let invocation = try CLIParser.parse(["memtree", "tree"])
+        XCTAssertEqual(
+            invocation.command,
+            .tree(selector: nil, depth: nil, minimumMemory: nil, sort: .mem)
+        )
+    }
+
+    func testProcessTreeReadsPIDNameDepthSizeAndSort() throws {
+        let named = try CLIParser.parse([
+            "memtree", "--json", "tree", "node", "--depth", "2", "--min-mem", "50M", "--sort", "cpu"
+        ])
+        XCTAssertTrue(named.json)
+        XCTAssertEqual(
+            named.command,
+            .tree(selector: .name("node"), depth: 2, minimumMemory: 50 * 1024 * 1024, sort: .cpu)
+        )
+        let pid = try CLIParser.parse(["memtree", "tree", "123", "--sort", "pid"])
+        XCTAssertEqual(
+            pid.command,
+            .tree(selector: .pid(123), depth: nil, minimumMemory: nil, sort: .pid)
+        )
+    }
+
+    func testProcessTreeRejectsFiltersThatDoNotBelong() {
+        XCTAssertThrowsError(try CLIParser.parse(["memtree", "tree", "--depth"])) { error in
+            XCTAssertEqual(error as? CLIParseError, .missingOptionValue("--depth"))
+        }
+        XCTAssertThrowsError(try CLIParser.parse(["memtree", "tree", "--depth", "0"])) { error in
+            XCTAssertEqual(error as? CLIParseError, .invalidTreeDepth("0"))
+        }
+        XCTAssertThrowsError(try CLIParser.parse(["memtree", "tree", "--sort", "name"])) { error in
+            XCTAssertEqual(error as? CLIParseError, .invalidTreeSort("name"))
+        }
+        XCTAssertThrowsError(try CLIParser.parse(["memtree", "tree", "--min-mem", "50X"])) { error in
+            XCTAssertEqual(error as? CLIParseError, .invalidSize("50X"))
+        }
+        XCTAssertThrowsError(try CLIParser.parse(["memtree", "tree", "--png", "out.png", "--depth", "2"])) { error in
+            XCTAssertEqual(error as? CLIParseError, .treeImageExcludesFilters)
+        }
+        XCTAssertThrowsError(try CLIParser.parse(["memtree", "tree", "--open"])) { error in
+            XCTAssertEqual(error as? CLIParseError, .openRequiresPNG)
+        }
+        XCTAssertThrowsError(try CLIParser.parse(["memtree", "top", "--depth", "2"])) { error in
+            XCTAssertEqual(error as? CLIParseError, .optionOnlyForTree("--depth"))
+        }
     }
 
     func testTreeRequiresPNGPath() {

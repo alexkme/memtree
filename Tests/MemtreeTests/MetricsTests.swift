@@ -51,6 +51,16 @@ final class ByteFormatTests: XCTestCase {
         XCTAssertEqual(ByteFormat.string(512 * 1_048_576), "512MB")
         XCTAssertEqual(ByteFormat.string(0), "0B")
     }
+
+    func testParsesABinarySize() {
+        XCTAssertEqual(ByteFormat.parse("50M"), 50 * 1024 * 1024)
+        XCTAssertEqual(ByteFormat.parse("50mb"), 50 * 1024 * 1024)
+        XCTAssertEqual(ByteFormat.parse("2G"), 2 * 1024 * 1024 * 1024)
+        XCTAssertEqual(ByteFormat.parse("1.5K"), 1536)
+        XCTAssertEqual(ByteFormat.parse("0B"), 0)
+        XCTAssertNil(ByteFormat.parse("50X"))
+        XCTAssertNil(ByteFormat.parse("M"))
+    }
 }
 
 final class RingBufferTests: XCTestCase {
