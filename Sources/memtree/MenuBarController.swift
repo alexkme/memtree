@@ -14,6 +14,7 @@ final class MenuBarController: NSObject {
     private var settings: AppSettings
     private let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
     private var treemap: TreemapWindowController?
+    private var wakeObserver: NSObjectProtocol?
 
     override init() {
         history = HistoryStore(directory: AppPaths.supportDirectory())
@@ -39,6 +40,16 @@ final class MenuBarController: NSObject {
         }
         source.resume()
         pressureSource = source
+
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshMenu()
+            }
+        }
 
         refreshMenu()
         recordHistory()
@@ -143,6 +154,7 @@ final class MenuBarController: NSObject {
             )
         }
         menu.addItem(.separator())
+        menu.addItem(checkedItem("로그인 시 시작", action: #selector(toggleLogin), on: LoginItem.isEnabled))
         menu.addItem(item("종료", action: #selector(quit), key: "q"))
         return menu
     }
@@ -193,6 +205,15 @@ final class MenuBarController: NSObject {
         settings.refreshSeconds = sender.tag
         settingsStore.save(settings)
         scheduleUITimer()
+    }
+
+    @objc private func toggleLogin() {
+        if let message = LoginItem.toggle() {
+            let alert = NSAlert()
+            alert.messageText = "로그인 시 시작"
+            alert.informativeText = message
+            alert.runModal()
+        }
     }
 
     @objc private func quit() {
