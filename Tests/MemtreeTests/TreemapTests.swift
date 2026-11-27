@@ -223,6 +223,40 @@ final class SquarifyTests: XCTestCase {
 }
 
 final class TreemapRendererTests: XCTestCase {
+    func testWeakLogScaleNarrowsTheGapWithoutFlatteningIt() {
+        let large = 10_000.0
+        let small = 200.0
+        let linear = large / small
+        let scaled = TreemapScale.areaWeight(large) / TreemapScale.areaWeight(small)
+        XCTAssertLessThan(scaled, linear)
+        XCTAssertGreaterThan(scaled, linear * 0.4)
+    }
+
+    func testLinearExponentKeepsTheValueRatio() {
+        let large = 10_000.0
+        let small = 200.0
+        let ratio = TreemapScale.areaWeight(large, exponent: 1) / TreemapScale.areaWeight(small, exponent: 1)
+        XCTAssertEqual(ratio, large / small, accuracy: 0.001)
+        XCTAssertEqual(TreemapScale.clamped(0.1), TreemapScale.minimumExponent)
+        XCTAssertEqual(TreemapScale.clamped(1.4), TreemapScale.maximumExponent)
+    }
+
+    func testLongNameTruncatesToTheTileWidth() {
+        let width: CGFloat = 46
+        let text = TreemapRenderer.fittingText("LogiPluginService", size: 11, width: width)
+        XCTAssertEqual(text?.hasSuffix("…"), true)
+        XCTAssertLessThan(text?.count ?? 0, "LogiPluginService".count)
+        XCTAssertLessThanOrEqual(TreemapRenderer.textWidth(text ?? "", size: 11), width)
+    }
+
+    func testNameThatFitsStaysWhole() {
+        XCTAssertEqual(TreemapRenderer.fittingText("Finder", size: 12, width: 80), "Finder")
+    }
+
+    func testTinyTileOmitsTheName() {
+        XCTAssertNil(TreemapRenderer.fittingText("watchman", size: 12, width: 8))
+    }
+
     func testWritesPNG() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("memtree-test-\(UUID().uuidString).png")
         let tiles = [

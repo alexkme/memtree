@@ -29,6 +29,23 @@ public struct DrawTile: Equatable, Sendable {
     }
 }
 
+public enum TreemapScale {
+    /// 1이면 면적이 값에 정비례한다. 0.85는 아주 약한 압축이라 큰 칸은 조금 줄고 작은 칸은 조금 커진다.
+    public static let exponent = 0.85
+    public static let minimumExponent = 0.5
+    public static let maximumExponent = 1.0
+
+    public static func clamped(_ value: Double) -> Double {
+        guard value.isFinite else { return exponent }
+        return min(maximumExponent, max(minimumExponent, value))
+    }
+
+    public static func areaWeight(_ value: Double, exponent: Double = TreemapScale.exponent) -> Double {
+        guard value > 0 else { return 0 }
+        return pow(value, clamped(exponent))
+    }
+}
+
 public enum TreemapRenderer {
     public static let pngSize = CGSize(width: 800, height: 560)
 
@@ -88,10 +105,11 @@ public enum TreemapRenderer {
     public static func tiles(
         page: [TreemapItem],
         mode: TreemapMode,
-        in bounds: TreemapRect
+        in bounds: TreemapRect,
+        exponent: Double = TreemapScale.exponent
     ) -> [DrawTile] {
         let layout = Squarify.layout(
-            values: page.map { (id: $0.id, value: $0.value) },
+            values: page.map { (id: $0.id, value: TreemapScale.areaWeight($0.value, exponent: exponent)) },
             in: bounds
         )
         let byID = Dictionary(page.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -117,34 +135,86 @@ public enum TreemapRenderer {
         }
     }
 
+    static func textWidth(_ text: String, size: CGFloat) -> CGFloat {
+        let font = CTFontCreateWithName("Helvetica" as CFString, size, nil)
+        let attributes: [CFString: Any] = [kCTFontAttributeName: font]
+        let attributed = CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)!
+        return CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(attributed), nil, nil, nil))
+    }
+
+    /// 칸 안에 다 들어가면 그대로, 넘치면 말줄임. 한 글자도 못 넣으면 nil.
+    static func fittingText(_ text: String, size: CGFloat, width: CGFloat) -> String? {
+        guard width > 0, !text.isEmpty else { return nil }
+        if textWidth(text, size: size) <= width { return text }
+        let ellipsis = "…"
+        guard width > textWidth(ellipsis, size: size) + 4 else { return nil }
+        let chars = Array(text)
+        var low = 1
+        var high = chars.count - 1
+        var best: String?
+        while low <= high {
+            let mid = (low + high) / 2
+            let candidate = String(chars.prefix(mid)) + ellipsis
+            if textWidth(candidate, size: size) <= width {
+                best = candidate
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        guard let best, best.count > 1 else { return nil }
+        return best
+    }
+
     private static func drawLabels(_ tile: DrawTile, in rect: CGRect, context: CGContext) {
-        guard rect.width > 36, rect.height > 16 else { return }
+        let padX: CGFloat = 5
+        let padY: CGFloat = 4
+        let availableWidth = rect.width - padX * 2
+        let textHeight = rect.height - padY * 2
+        guard availableWidth >= 16, textHeight >= 11 else { return }
+        let nameSize: CGFloat = availableWidth >= 120 ? 12 : 11
+        let valueSize = nameSize - 1
+        guard let name = fittingText(tile.name, size: nameSize, width: availableWidth) else { return }
         let textColor: CGColor = tile.category == .other || tile.category == .system
             ? CGColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1)
             : CGColor(gray: 1, alpha: 1)
+        let nameLine = line(name, size: nameSize, color: textColor)
+        var nameAscent: CGFloat = 0
+        var nameDescent: CGFloat = 0
+        CTLineGetTypographicBounds(nameLine, &nameAscent, &nameDescent, nil)
+        let nameBlock = nameAscent + nameDescent
+        let showValue = textWidth(tile.valueText, size: valueSize) <= availableWidth
+        var valueAscent: CGFloat = 0
+        var valueDescent: CGFloat = 0
+        let valueLine = showValue ? line(tile.valueText, size: valueSize, color: textColor) : nil
+        if let valueLine {
+            CTLineGetTypographicBounds(valueLine, &valueAscent, &valueDescent, nil)
+        }
+        let valueBlock = valueLine == nil ? 0 : valueAscent + valueDescent + 1
+        guard nameBlock <= textHeight else { return }
+        let includeValue = valueLine != nil && nameBlock + valueBlock <= textHeight
         context.saveGState()
-        context.clip(to: rect.insetBy(dx: 4, dy: 3))
-        let nameLine = line(tile.name, size: 12, color: textColor, width: rect.width - 10)
+        context.clip(to: rect.insetBy(dx: 1, dy: 1))
         context.textMatrix = .identity
-        context.textPosition = CGPoint(x: rect.minX + 6, y: rect.maxY - 16)
+        var baseline = rect.maxY - padY - nameAscent
+        context.textPosition = CGPoint(x: rect.minX + padX, y: baseline)
         CTLineDraw(nameLine, context)
-        if rect.height > 34, rect.width > 64 {
-            let valueLine = line(tile.valueText, size: 11, color: textColor, width: rect.width - 10)
-            context.textPosition = CGPoint(x: rect.minX + 6, y: rect.maxY - 32)
+        if includeValue, let valueLine {
+            baseline -= nameDescent + 1 + valueAscent
+            context.textPosition = CGPoint(x: rect.minX + padX, y: baseline)
             CTLineDraw(valueLine, context)
         }
         context.restoreGState()
     }
 
-    private static func line(_ text: String, size: CGFloat, color: CGColor, width: CGFloat) -> CTLine {
+    private static func line(_ text: String, size: CGFloat, color: CGColor) -> CTLine {
         let font = CTFontCreateWithName("Helvetica" as CFString, size, nil)
         let attributes: [CFString: Any] = [
             kCTFontAttributeName: font,
             kCTForegroundColorAttributeName: color
         ]
-        let attributed = CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)
-        let full = CTLineCreateWithAttributedString(attributed!)
-        return CTLineCreateTruncatedLine(full, Double(width), .end, nil) ?? full
+        let attributed = CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)!
+        return CTLineCreateWithAttributedString(attributed)
     }
 }
 
