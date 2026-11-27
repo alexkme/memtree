@@ -1421,9 +1421,18 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
             ])
             return created
         }()
-        let collapsed = !node.node.children.isEmpty && !outlineView.isItemExpanded(node)
-        cell.textField?.stringValue = text(node, column: identifier.rawValue, includingDescendants: collapsed)
-        cell.textField?.lineBreakMode = identifier.rawValue == "path" ? .byTruncatingMiddle : .byTruncatingTail
+        let expanded = node.node.children.isEmpty || outlineView.isItemExpanded(node)
+        if let field = cell.textField {
+            switch identifier.rawValue {
+            case "memory":
+                show(ProcessTreeMeterFormat.memory(node.node, expanded: expanded), in: field)
+            case "cpu":
+                show(ProcessTreeMeterFormat.cpu(node.node, expanded: expanded), in: field)
+            default:
+                field.stringValue = text(node, column: identifier.rawValue)
+            }
+            field.lineBreakMode = .byTruncatingTail
+        }
         if identifier.rawValue == "name" {
             cell.toolTip = node.member.subtitle
         }
@@ -1485,23 +1494,36 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
         return notification.userInfo?.values.compactMap { $0 as? DetailNode }.first
     }
 
-    private func text(_ node: DetailNode, column: String, includingDescendants: Bool) -> String {
-        let usage = node.node.usage(includingDescendants: includingDescendants)
+    private func show(_ meter: ProcessTreeMeter, in field: NSTextField) {
+        guard let aggregate = meter.aggregate else {
+            field.stringValue = meter.primary
+            return
+        }
+        let text = NSMutableAttributedString(
+            string: meter.primary + "  ",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+                .foregroundColor: NSColor.labelColor
+            ]
+        )
+        text.append(NSAttributedString(
+            string: aggregate,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                .foregroundColor: NSColor.secondaryLabelColor
+            ]
+        ))
+        field.attributedStringValue = text
+    }
+
+    private func text(_ node: DetailNode, column: String) -> String {
         switch column {
         case "pid":
             return String(node.member.pid)
         case "user":
             return AccountName.display(uid: node.member.uid)
-        case "memory":
-            return usage.footprint.map(ByteFormat.string) ?? "Unreadable"
-        case "cpu":
-            return usage.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "—"
         case "elapsed":
             return ElapsedFormat.string(since: node.member.startedAt)
-        case "path":
-            return node.member.path
-        case "args":
-            return ProcessArguments.display(node.member.arguments)
         default:
             return node.member.name
         }

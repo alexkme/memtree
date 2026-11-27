@@ -64,6 +64,52 @@ final class ProcessTreeTests: XCTestCase {
         XCTAssertEqual(roots[0].usage(includingDescendants: true), ProcessTreeUsage(footprint: nil, cpuPercent: nil))
     }
 
+    func testSiblingsSortByAggregateMemoryRegardlessOfExpansion() {
+        let roots = ProcessTree.build([
+            member(1, ppid: 0, name: "root", footprint: 1),
+            member(2, ppid: 1, name: "own-big", footprint: 100 * 1_048_576),
+            member(3, ppid: 1, name: "total-big", footprint: 10 * 1_048_576),
+            member(4, ppid: 3, name: "leaf", footprint: 500 * 1_048_576)
+        ], sort: MemberSort(order: .memory, ascending: false))
+
+        XCTAssertEqual(roots[0].children.map(\.member.name), ["total-big", "own-big"])
+        let parent = roots[0].children[0]
+        XCTAssertEqual(
+            ProcessTreeMeterFormat.memory(parent, expanded: false),
+            ProcessTreeMeter(primary: "510MB", aggregate: nil)
+        )
+        XCTAssertEqual(
+            ProcessTreeMeterFormat.memory(parent, expanded: true),
+            ProcessTreeMeter(primary: "10MB", aggregate: "(510MB)")
+        )
+        XCTAssertEqual(
+            ProcessTreeMeterFormat.memory(parent.children[0], expanded: true),
+            ProcessTreeMeter(primary: "500MB", aggregate: nil)
+        )
+    }
+
+    func testSiblingsSortByAggregateCPUAndPathStaysOnTheProcess() {
+        let byCPU = ProcessTree.build([
+            member(1, ppid: 0, cpu: 0),
+            member(2, ppid: 1, name: "own-cpu", cpu: 5),
+            member(3, ppid: 1, name: "total-cpu", cpu: 0.1),
+            member(4, ppid: 3, cpu: 9)
+        ], sort: MemberSort(order: .cpu, ascending: false))
+        XCTAssertEqual(byCPU[0].children.map(\.member.name), ["total-cpu", "own-cpu"])
+        XCTAssertEqual(
+            ProcessTreeMeterFormat.cpu(byCPU[0].children[0], expanded: true).aggregate,
+            "(9.1%)"
+        )
+
+        let byPath = ProcessTree.build([
+            member(1, ppid: 0, name: "b", footprint: 1),
+            member(2, ppid: 1, name: "z-small", footprint: 5),
+            member(3, ppid: 1, name: "a-big", footprint: 1),
+            member(4, ppid: 3, name: "child", footprint: 100)
+        ], sort: MemberSort(order: .path, ascending: true))
+        XCTAssertEqual(byPath[0].children.map(\.member.name), ["a-big", "z-small"])
+    }
+
     func testSortAppliesAmongSiblingsOnly() {
         let roots = ProcessTree.build([
             member(1, ppid: 0, name: "small-root", footprint: 5),

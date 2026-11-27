@@ -77,7 +77,7 @@ public enum ProcessTree {
                 children = []
             } else {
                 let next = visiting.union([member.pid])
-                children = GroupDetail.ordered(kids[member.pid] ?? [], sort: sort).map { make($0, visiting: next) }
+                children = (kids[member.pid] ?? []).map { make($0, visiting: next) }
             }
             return ProcessTreeNode(
                 member: member,
@@ -86,7 +86,52 @@ public enum ProcessTree {
                 totalCPU: sum(member.cpuPercent, children.map(\.totalCPU))
             )
         }
-        return GroupDetail.ordered(roots, sort: sort).map { make($0, visiting: []) }
+        return sortSiblings(roots.map { make($0, visiting: []) }, sort: sort)
+    }
+
+    /// Memory and CPU compare the aggregate of each sibling, whether or not it is expanded.
+    /// Path and elapsed stay on the process itself. Name and PID break ties.
+    private static func sortSiblings(_ nodes: [ProcessTreeNode], sort: MemberSort) -> [ProcessTreeNode] {
+        let ordered = nodes.sorted { lhs, rhs in
+            if let compared = comesBefore(lhs, rhs, sort: sort) { return compared }
+            if lhs.member.name != rhs.member.name { return lhs.member.name < rhs.member.name }
+            return lhs.member.pid < rhs.member.pid
+        }
+        return ordered.map { node in
+            var copy = node
+            copy.children = sortSiblings(node.children, sort: sort)
+            return copy
+        }
+    }
+
+    private static func comesBefore(_ lhs: ProcessTreeNode, _ rhs: ProcessTreeNode, sort: MemberSort) -> Bool? {
+        switch sort.order {
+        case .memory:
+            let left = lhs.totalFootprint ?? 0
+            let right = rhs.totalFootprint ?? 0
+            if left == right { return nil }
+            return sort.ascending ? left < right : left > right
+        case .cpu:
+            let left = lhs.totalCPU ?? -1
+            let right = rhs.totalCPU ?? -1
+            if left == right { return nil }
+            return sort.ascending ? left < right : left > right
+        case .path:
+            let order = lhs.member.path.localizedStandardCompare(rhs.member.path)
+            if order == .orderedSame { return nil }
+            return sort.ascending ? order == .orderedAscending : order == .orderedDescending
+        case .elapsed:
+            switch (lhs.member.startedAt, rhs.member.startedAt) {
+            case let (left?, right?) where left != right:
+                return sort.ascending ? left > right : left < right
+            case (nil, .some):
+                return false
+            case (.some, nil):
+                return true
+            default:
+                return nil
+            }
+        }
     }
 
     /// Parents to expand so `visibleDepth` levels are on screen.
@@ -146,6 +191,44 @@ public enum ProcessTree {
             total += value
         }
         return any ? total : nil
+    }
+}
+
+/// How a memory or CPU cell reads. An expanded parent keeps its own value and
+/// adds the aggregate in parentheses. A collapsed parent shows only the aggregate.
+public struct ProcessTreeMeter: Equatable, Sendable {
+    public var primary: String
+    public var aggregate: String?
+
+    public init(primary: String, aggregate: String?) {
+        self.primary = primary
+        self.aggregate = aggregate
+    }
+}
+
+public enum ProcessTreeMeterFormat {
+    public static func memory(_ node: ProcessTreeNode, expanded: Bool) -> ProcessTreeMeter {
+        reading(
+            own: node.member.footprint.map(ByteFormat.string) ?? "Unreadable",
+            total: node.totalFootprint.map(ByteFormat.string) ?? "Unreadable",
+            hasChildren: !node.children.isEmpty,
+            expanded: expanded
+        )
+    }
+
+    public static func cpu(_ node: ProcessTreeNode, expanded: Bool) -> ProcessTreeMeter {
+        reading(
+            own: node.member.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "—",
+            total: node.totalCPU.map { String(format: "%.1f%%", $0) } ?? "—",
+            hasChildren: !node.children.isEmpty,
+            expanded: expanded
+        )
+    }
+
+    static func reading(own: String, total: String, hasChildren: Bool, expanded: Bool) -> ProcessTreeMeter {
+        guard hasChildren else { return ProcessTreeMeter(primary: own, aggregate: nil) }
+        if expanded { return ProcessTreeMeter(primary: own, aggregate: "(\(total))") }
+        return ProcessTreeMeter(primary: total, aggregate: nil)
     }
 }
 

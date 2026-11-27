@@ -97,7 +97,7 @@ final class ProcessTreeFormatTests: XCTestCase {
             member(3, ppid: 1, name: "total-big", footprint: 10),
             member(4, ppid: 3, name: "leaf", footprint: 500)
         ])
-        XCTAssertEqual(roots[0].children.map(\.member.pid), [2, 3])
+        XCTAssertEqual(roots[0].children.map(\.member.name), ["total-big", "own-big"])
 
         let viewed = ProcessTreeFormat.arrange(roots, sort: .mem, depth: nil, minimumMemory: nil)
         XCTAssertEqual(viewed[0].children.map(\.member.name), ["total-big", "own-big"])
