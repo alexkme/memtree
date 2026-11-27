@@ -71,8 +71,14 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         self.init(window: window)
         window.delegate = self
         window.onBackMouse = { [weak self] in self?.stepBack() }
-        window.onFind = { [weak self] in self?.toggleSearch() }
+        window.onFind = { [weak self] in self?.openSearch() }
         window.onSettings = { [weak self] in self?.showSettings() }
+        window.onCancel = { [weak self] in
+            guard let self, !self.searchPanel.isHidden else { return false }
+            self.closeSearch()
+            return true
+        }
+        TreemapShortcutMenu.install()
         capturedAt.dateFormat = "HH:mm:ss"
         buildContent()
     }
@@ -582,8 +588,13 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         dialog.contentView = root
         dialog.delegate = self
         dialog.onBackMouse = { [weak self] in self?.stepBack() }
-        dialog.onFind = { [weak self] in self?.toggleSearch() }
+        dialog.onFind = { [weak self] in self?.openSearch() }
         dialog.onSettings = { [weak self] in self?.showSettings() }
+        dialog.onCancel = { [weak self] in
+            guard let self, !self.searchPanel.isHidden else { return false }
+            self.closeSearch()
+            return true
+        }
         detailWindow = dialog
     }
 
@@ -868,10 +879,36 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
 }
 
 
+enum TreemapShortcutMenu {
+    @MainActor
+    static func install() {
+        let app = NSApplication.shared
+        let main = app.mainMenu ?? NSMenu()
+        let findSelector = #selector(BackMouseWindow.performMemtreeFind(_:))
+        if main.items.contains(where: { item in
+            item.submenu?.items.contains { $0.action == findSelector } == true
+        }) {
+            if app.mainMenu == nil {
+                app.mainMenu = main
+            }
+            return
+        }
+        // Accessory apps have no visible menu bar; this hidden Edit menu lets
+        // AppKit dispatch Cmd+F through the responder chain to the key window.
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(NSMenuItem(title: "Find", action: findSelector, keyEquivalent: "f"))
+        let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        editItem.submenu = editMenu
+        main.addItem(editItem)
+        app.mainMenu = main
+    }
+}
+
 final class BackMouseWindow: NSWindow {
     var onBackMouse: (() -> Void)?
     var onFind: (() -> Void)?
     var onSettings: (() -> Void)?
+    var onCancel: (() -> Bool)?
 
     override func otherMouseDown(with event: NSEvent) {
         if event.buttonNumber == 3 {
@@ -882,18 +919,42 @@ final class BackMouseWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if handleShortcut(event) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if handleShortcut(event) { return }
+        super.keyDown(with: event)
+    }
+
+    @objc func performMemtreeFind(_ sender: Any?) {
+        onFind?()
+    }
+
+    private func handleShortcut(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let command = flags.contains(.command) && !flags.contains(.option) && !flags.contains(.control) && !flags.contains(.shift)
-        let key = event.charactersIgnoringModifiers?.lowercased()
-        if command, key == "f", let onFind {
+        switch TreemapKeyCommand.resolve(
+            keyCode: event.keyCode,
+            characters: event.charactersIgnoringModifiers,
+            command: flags.contains(.command),
+            option: flags.contains(.option),
+            control: flags.contains(.control),
+            shift: flags.contains(.shift)
+        ) {
+        case .find:
+            guard let onFind else { return false }
             onFind()
             return true
-        }
-        if command, key == ",", let onSettings {
+        case .settings:
+            guard let onSettings else { return false }
             onSettings()
             return true
+        case .cancel:
+            return onCancel?() ?? false
+        case nil:
+            return false
         }
-        return super.performKeyEquivalent(with: event)
     }
 }
 
