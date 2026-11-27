@@ -271,9 +271,20 @@ final class MenuBarController: NSObject {
     }
 
     @objc func openTreemap() {
-        if let treemap, treemap.window?.isVisible == true {
-            treemap.show()
-            return
+        if let treemap, let window = treemap.window {
+            switch TreemapMenu.action(for: TreemapWindowProbe.visibility(of: window)) {
+            case .open:
+                break
+            case .close:
+                window.performClose(nil)
+                return
+            case .moveToActiveSpace:
+                treemap.show(moveToActiveSpace: true)
+                return
+            case .revealFullScreen:
+                treemap.show(moveToActiveSpace: false)
+                return
+            }
         }
         let controller = TreemapWindowController()
         controller.onClose = { [weak self] in

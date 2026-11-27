@@ -76,6 +76,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         window.isReleasedWhenClosed = true
         window.minSize = NSSize(width: 520, height: 360)
         window.setContentSize(NSSize(width: 960, height: 560))
+        window.collectionBehavior = [.fullScreenPrimary, .managed]
         window.center()
         self.init(window: window)
         window.delegate = self
@@ -89,8 +90,8 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         buildContent()
     }
 
-    func show() {
-        WindowFront.bring(window)
+    func show(moveToActiveSpace: Bool = false) {
+        WindowFront.bring(window, moveToActiveSpace: moveToActiveSpace)
         reload(waitIfNeeded: baseline == nil)
         scheduleRefresh()
     }
@@ -930,6 +931,16 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private func drill() {
         nav.drill()
         redraw()
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        window?.collectionBehavior.remove(.moveToActiveSpace)
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        window?.collectionBehavior.insert(.fullScreenPrimary)
     }
 
     func windowWillClose(_ notification: Notification) {
