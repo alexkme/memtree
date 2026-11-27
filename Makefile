@@ -14,9 +14,10 @@ sign: release
 
 app: sign
 	rm -rf Memtree.app
-	mkdir -p Memtree.app/Contents/MacOS
+	mkdir -p Memtree.app/Contents/MacOS Memtree.app/Contents/Resources
 	cp .build/release/memtree Memtree.app/Contents/MacOS/memtree
 	cp Support/Info.plist Memtree.app/Contents/Info.plist
+	cp Support/AppIcon.icns Memtree.app/Contents/Resources/AppIcon.icns
 	codesign -s - --force --identifier app.memtree Memtree.app
 
 install: app
