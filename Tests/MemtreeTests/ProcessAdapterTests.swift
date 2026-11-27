@@ -38,9 +38,46 @@ final class ProcessAdapterTests: XCTestCase {
         XCTAssertEqual(presentation?.subtitle, "node")
     }
 
-    func testNodeUsesARewrittenCommandLine() {
-        let command = "node /work/app/main.js"
-        XCTAssertEqual(NodeProcessAdapter().presentation(for: node(argv: [command]))?.displayName, command)
+    func testNodeCommandTitleUsesTheScriptRule() {
+        let command = "node /work/mad-api-v2/apps/api/main.js"
+        XCTAssertEqual(NodeProcessAdapter().presentation(for: node(argv: [command]))?.displayName, "mad-api-v2")
+        XCTAssertEqual(NodeProcessAdapter().presentation(for: node(argv: [command]))?.subtitle, "node")
+
+        let flagged = "node --max-old-space-size=2048 /work/mad-api-v2/apps/api/main.js"
+        XCTAssertEqual(NodeProcessAdapter().presentation(for: node(argv: [flagged]))?.displayName, "mad-api-v2")
+
+        let absolute = "/usr/local/bin/node /work/services/RunnerService.js"
+        XCTAssertEqual(NodeProcessAdapter().presentation(for: node(argv: [absolute]))?.displayName, "RunnerService")
+    }
+
+    func testPythonCommandTitleUsesTheScriptRule() {
+        let script = ProcessAdapterInput(
+            executablePath: "/opt/python3.13",
+            argv: ["python3.13 /work/tools/app.py"],
+            ppid: 1,
+            parentPath: nil,
+            parentName: nil
+        )
+        XCTAssertEqual(PythonProcessAdapter().presentation(for: script)?.displayName, "app.py")
+
+        let module = ProcessAdapterInput(
+            executablePath: "/usr/bin/python3",
+            argv: ["python3 -u -m http.server"],
+            ppid: 1,
+            parentPath: nil,
+            parentName: nil
+        )
+        XCTAssertEqual(PythonProcessAdapter().presentation(for: module)?.displayName, "http.server")
+
+        let title = "celery worker"
+        let kept = ProcessAdapterInput(
+            executablePath: "/usr/bin/python3",
+            argv: [title],
+            ppid: 1,
+            parentPath: nil,
+            parentName: nil
+        )
+        XCTAssertEqual(PythonProcessAdapter().presentation(for: kept)?.displayName, title)
     }
 
     func testNodeWithoutAScriptKeepsTheOriginalName() {

@@ -51,7 +51,7 @@ public enum ProcessTreeFormat {
     }
 
     public static func text(_ nodes: [ProcessTreeNode], color: Bool) -> String {
-        var lines: [String] = []
+        var rows: [TreeColumns] = []
         func walk(_ nodes: [ProcessTreeNode], ancestorsLast: [Bool]) {
             for (index, node) in nodes.enumerated() {
                 let isLast = index == nodes.count - 1
@@ -60,13 +60,13 @@ public enum ProcessTreeFormat {
                     prefix += ancestorLast ? "   " : "│  "
                 }
                 prefix += isLast ? "└─ " : "├─ "
-                lines.append(line(prefix: prefix, node: node, color: color))
+                rows.append(columns(prefix: prefix, node: node))
                 walk(node.children, ancestorsLast: ancestorsLast + [isLast])
             }
         }
         walk(nodes, ancestorsLast: [])
-        if lines.isEmpty { return "No processes to show." }
-        return lines.joined(separator: "\n")
+        if rows.isEmpty { return "No processes to show." }
+        return aligned(rows, color: color)
     }
 
     public static func json(_ nodes: [ProcessTreeNode], sort: ProcessTreeSort) -> String {
@@ -79,12 +79,49 @@ public enum ProcessTreeFormat {
         return text
     }
 
-    private static func line(prefix: String, node: ProcessTreeNode, color: Bool) -> String {
-        let mark = color ? "\u{001B}[2m\(prefix)\u{001B}[0m" : prefix
-        let own = node.member.footprint.map(ByteFormat.string) ?? "-"
-        let total = node.totalFootprint.map(ByteFormat.string) ?? "-"
-        let cpu = node.member.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "-"
-        return "\(mark)\(node.member.pid)  \(own)  \(total)  \(cpu)  \(node.member.name)"
+    private struct TreeColumns {
+        var pid: String
+        var own: String
+        var total: String
+        var cpu: String
+        var prefix: String
+        var name: String
+    }
+
+    private static func columns(prefix: String, node: ProcessTreeNode) -> TreeColumns {
+        TreeColumns(
+            pid: String(node.member.pid),
+            own: node.member.footprint.map(ByteFormat.string) ?? "-",
+            total: node.totalFootprint.map(ByteFormat.string) ?? "-",
+            cpu: node.member.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "-",
+            prefix: prefix,
+            name: node.member.name
+        )
+    }
+
+    private static func aligned(_ rows: [TreeColumns], color: Bool) -> String {
+        let header = TreeColumns(pid: "PID", own: "SELF", total: "TOTAL", cpu: "CPU", prefix: "", name: "NAME")
+        let all = [header] + rows
+        func width(_ value: (TreeColumns) -> String) -> Int {
+            all.map { value($0).count }.max() ?? 0
+        }
+        let pidWidth = width(\.pid)
+        let ownWidth = width(\.own)
+        let totalWidth = width(\.total)
+        let cpuWidth = width(\.cpu)
+        func pad(_ value: String, _ width: Int) -> String {
+            String(repeating: " ", count: max(0, width - value.count)) + value
+        }
+        return all.enumerated().map { index, row in
+            let metrics = "\(pad(row.pid, pidWidth))  \(pad(row.own, ownWidth))  \(pad(row.total, totalWidth))  \(pad(row.cpu, cpuWidth))  "
+            let mark: String
+            if color, index > 0, !row.prefix.isEmpty {
+                mark = "\u{001B}[2m\(row.prefix)\u{001B}[0m"
+            } else {
+                mark = row.prefix
+            }
+            return metrics + mark + row.name
+        }.joined(separator: "\n")
     }
 
     private static func row(_ node: ProcessTreeNode) -> [String: Any] {

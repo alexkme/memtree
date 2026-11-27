@@ -14,11 +14,12 @@ final class ProcessTreeFormatTests: XCTestCase {
         ]
 
         XCTAssertEqual(ProcessTreeFormat.text(nodes, color: false), """
-        ├─ 1  -  -  -  alpha
-        │  ├─ 2  -  -  -  beta
-        │  │  └─ 4  -  -  -  delta
-        │  └─ 3  -  -  -  gamma
-        └─ 5  -  -  -  epsilon
+        PID  SELF  TOTAL  CPU  NAME
+          1     -      -    -  ├─ alpha
+          2     -      -    -  │  ├─ beta
+          4     -      -    -  │  │  └─ delta
+          3     -      -    -  │  └─ gamma
+          5     -      -    -  └─ epsilon
         """)
     }
 
@@ -32,10 +33,11 @@ final class ProcessTreeFormatTests: XCTestCase {
         ]
 
         XCTAssertEqual(ProcessTreeFormat.text(nodes, color: false), """
-        ├─ 1  1MB  3MB  1.5%  alpha
-        │  └─ 2  2MB  2MB  -  beta
-        ├─ 4  0B  0B  0.0%  idle
-        └─ 3  -  -  -  gamma
+        PID  SELF  TOTAL   CPU  NAME
+          1   1MB    3MB  1.5%  ├─ alpha
+          2   2MB    2MB     -  │  └─ beta
+          4    0B     0B  0.0%  ├─ idle
+          3     -      -     -  └─ gamma
         """)
     }
 
@@ -44,7 +46,10 @@ final class ProcessTreeFormatTests: XCTestCase {
         let plain = ProcessTreeFormat.text(nodes, color: false)
         let colored = ProcessTreeFormat.text(nodes, color: true)
 
-        XCTAssertEqual(plain, "└─ 7  1KB  1KB  0.0%  solo")
+        XCTAssertEqual(plain, """
+        PID  SELF  TOTAL   CPU  NAME
+          7   1KB    1KB  0.0%  └─ solo
+        """)
         XCTAssertEqual(stripANSI(colored), plain)
         XCTAssertTrue(colored.contains("\u{001B}[2m└─ "))
         XCTAssertFalse(plain.contains("\u{001B}"))
@@ -237,6 +242,8 @@ final class ProcessTreeFormatTests: XCTestCase {
             return XCTFail("expected JSON text, got \(rendered)")
         }
         XCTAssertFalse(text.contains("\u{001B}"))
+        XCTAssertFalse(text.contains("PID"))
+        XCTAssertFalse(text.contains("SELF"))
         let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
         XCTAssertEqual(object?["sort"] as? String, "mem")
         let processes = object?["processes"] as? [[String: Any]]

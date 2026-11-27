@@ -78,6 +78,11 @@ public struct NodeProcessAdapter: ProcessAdapter {
     public func presentation(for input: ProcessAdapterInput) -> ProcessPresentation? {
         guard mightMatch(executablePath: input.executablePath) else { return nil }
         if let title = ProcessCommandTitle.rewritten(argv0: input.argv.first ?? "", executablePath: input.executablePath) {
+            if let argv = ProcessCommandTitle.commandArguments(title: title, executablePath: input.executablePath),
+               let script = firstScript(argv) {
+                let name = scriptLabel(script)
+                if !name.isEmpty { return present(name, executablePath: input.executablePath) }
+            }
             return present(title, executablePath: input.executablePath)
         }
         guard let script = firstScript(input.argv) else { return nil }
@@ -174,6 +179,13 @@ public struct PythonProcessAdapter: ProcessAdapter {
     public func presentation(for input: ProcessAdapterInput) -> ProcessPresentation? {
         guard mightMatch(executablePath: input.executablePath) else { return nil }
         if let title = ProcessCommandTitle.rewritten(argv0: input.argv.first ?? "", executablePath: input.executablePath) {
+            if let argv = ProcessCommandTitle.commandArguments(title: title, executablePath: input.executablePath),
+               let target = pythonTarget(argv), !target.isEmpty {
+                return ProcessPresentation(
+                    displayName: target,
+                    subtitle: ProcessCommandTitle.subtitle(executablePath: input.executablePath, displayName: target)
+                )
+            }
             return ProcessPresentation(
                 displayName: title,
                 subtitle: ProcessCommandTitle.subtitle(executablePath: input.executablePath, displayName: title)
@@ -221,6 +233,44 @@ enum ExecutableBasename {
 }
 
 enum ProcessCommandTitle {
+    /// `node /path/main.js`처럼 실행 파일로 시작하는 제목은 argv로 다시 나눈다.
+    /// 실행 파일로 시작하지 않으면 nil이고, 호출한 쪽이 제목을 그대로 쓴다.
+    static func commandArguments(title: String, executablePath: String) -> [String]? {
+        let tokens = split(title)
+        guard let first = tokens.first, tokens.count >= 2 else { return nil }
+        let base = ExecutableBasename.of(executablePath)
+        let matchesPath = first == executablePath
+        let matchesBase = first.caseInsensitiveCompare(base) == .orderedSame
+        guard matchesPath || matchesBase else { return nil }
+        return tokens
+    }
+
+    static func split(_ line: String) -> [String] {
+        var tokens: [String] = []
+        var current = ""
+        var quote: Character?
+        for character in line {
+            if let active = quote, character == active {
+                quote = nil
+                continue
+            }
+            if quote == nil, character == "\"" || character == "'" {
+                quote = character
+                continue
+            }
+            if quote == nil, character.isWhitespace {
+                if !current.isEmpty {
+                    tokens.append(current)
+                    current = ""
+                }
+                continue
+            }
+            current.append(character)
+        }
+        if !current.isEmpty { tokens.append(current) }
+        return tokens
+    }
+
     /// argv[0]가 실행 파일이 아니면 process.title이 써 넣은 제목이다.
     static func rewritten(argv0: String, executablePath: String) -> String? {
         guard !argv0.isEmpty else { return nil }
