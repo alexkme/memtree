@@ -117,7 +117,7 @@ memtree --help
 
 `top --group <name>` lists the processes in that app group, including arguments and elapsed time.
 
-`tree` prints the process tree. A number selects that PID. Any other word matches the display name or executable and prints each matching subtree. Siblings are ordered by the total including children. `--depth 2` shows two levels, and `--min-mem 50M` hides smaller subtrees. Values that can't be read are `-`. Color is used only when stdout is a terminal. `tree --png` still writes a treemap image.
+`tree` prints the process tree under a `PID`, `SELF`, `TOTAL`, `CPU`, `NAME` header, with the columns aligned. `--json` leaves the header out. A number selects that PID. Any other word matches the display name or executable and prints each matching subtree. Siblings are ordered by the total including children. `--depth 2` shows two levels, and `--min-mem 50M` hides smaller subtrees. Values that can't be read are `-`. Color is used only when stdout is a terminal. `tree --png` still writes a treemap image.
 
 ```sh
 memtree tree
@@ -134,7 +134,7 @@ Start at login is toggled from the menu or Settings. It is registered only when 
 - The default display is the memory integer only, with no percent sign. Right-click or Settings can stack CPU under it, change the refresh interval, and show or hide a menu bar icon.
 - Pressure uses the default color when normal, orange for warn, and red for critical.
 - Right-click (or option-click): Update Available (when there is one), Open Treemap, Refresh Now, Show Memory / Memory + CPU, refresh interval (5/8/10 seconds), Settings, Check for Updates, Start at Login, Quit.
-- Left-click: treemap. If it is already open, brings it to the front.
+- Left-click: treemap. If that window is already in front on this desktop, the click closes it. Otherwise it moves to this desktop and comes forward. A fullscreen treemap stays fullscreen: the click switches to its desktop, including one on another display.
 
 ## Memory %
 
@@ -152,10 +152,10 @@ Process memory is `phys_footprint`, not RSS. Helpers in the same app bundle are 
 
 The default layout is the top 20 plus an "Other" group. Settings can fix the tile count at 20, 40, 60, 80, or 100, or derive it from the window area (square root of the area times a factor). Double-clicking "Other" shows the next page and a new "Other"; Back and breadcrumbs go up. The largest tiles sit toward the top-left. Names that do not fit are truncated. A mild area curve keeps large processes from crowding out the rest; shown sizes and percents stay linear.
 
-A title-bar toggle switches between memory and CPU. CPU is the difference in accumulated time divided by elapsed time and the number of logical cores, so the first sample is left blank. A single click selects a tile; double-click it to open that group's processes (name, user, PID, memory, CPU, elapsed time, path, and arguments). From the list you can Quit (SIGTERM) or Force Quit (SIGKILL) a process, after a confirmation. Double-click a process (or choose Get Info) for its info window: path, parent process, memory, statistics, and open files and ports, with Sample and Quit. It refreshes every 2 seconds only while it is open.
+A title-bar toggle switches between memory and CPU. CPU is the difference in accumulated time divided by elapsed time and the number of logical cores, so the first sample is left blank. A tile that groups more than one process shows the count beside its name when the tile is wide enough, and in the hover summary. A single click selects a tile; double-click it to open that group's processes as a tree (name, PID, user, memory, CPU, and elapsed time). The tree starts two levels open. Memory and CPU order each level by the total including children. A collapsed parent shows that total; an expanded parent shows its own value with the total in smaller gray type. There is no list view. From the tree you can Quit (SIGTERM) or Force Quit (SIGKILL) a process, after a confirmation. Double-click a process (or choose Get Info) for its info window: full path, arguments, parent process, memory, statistics, and open files and ports, with Sample and Quit. It refreshes every 2 seconds only while it is open.
 
-Search (⌘F) matches an app, a helper, a path, a PID, or arguments, and ranks the parent app ahead of its helpers. Settings (⌘,) stay inside the app and are remembered after a relaunch, including area scale, page size, and the menu bar icon.
-In the treemap window, ⌘F opens search and focuses the field; Esc closes search first, then the process list. The mouse back button (and a trackpad swipe back) goes up a page.
+Search (⌘F) in the treemap matches an app, a helper, a path, a PID, or arguments, and ranks the parent app ahead of its helpers. ⌘F in the process window filters the tree to matches and their ancestors, all expanded. Settings (⌘,) stay inside the app and are remembered after a relaunch, including area scale, page size, and the menu bar icon.
+Esc closes the open search or filter first, then the process window. The mouse back button (and a trackpad swipe back) goes up a page.
 
 ## History
 
