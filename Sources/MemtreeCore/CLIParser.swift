@@ -21,6 +21,7 @@ public enum CLICommand: Equatable, Sendable {
     case updateCheck
     case start
     case stop
+    case open(AppLink)
 }
 
 public struct CLIInvocation: Equatable, Sendable {
@@ -45,6 +46,8 @@ public enum CLIParseError: Error, Equatable, Sendable {
     case treeImageExcludesFilters
     case openRequiresPNG
     case optionOnlyForTree(String)
+    case missingOpenTarget
+    case invalidOpenTarget(String)
     case unknownCommand(String)
 }
 
@@ -73,6 +76,8 @@ public enum CLIParser {
         var explicitTreeSort = false
         var processToken: String?
         var treeOnlyFlag: String?
+        var openTarget: String?
+        var openArgument: String?
 
         for token in tokens {
             if expectPNG {
@@ -150,6 +155,10 @@ public enum CLIParser {
                     command = token
                 } else if command == "tree", processToken == nil {
                     processToken = token
+                } else if command == "open", openTarget == nil {
+                    openTarget = token
+                } else if command == "open", openArgument == nil {
+                    openArgument = token
                 } else {
                     throw CLIParseError.unknownCommand(token)
                 }
@@ -214,8 +223,34 @@ public enum CLIParser {
             return CLIInvocation(json: json, command: .start)
         case "stop":
             return CLIInvocation(json: json, command: .stop)
+        case "open":
+            return CLIInvocation(json: json, command: .open(try openLink(target: openTarget, argument: openArgument)))
         case let name?:
             throw CLIParseError.unknownCommand(name)
+        }
+    }
+
+    private static func openLink(target: String?, argument: String?) throws -> AppLink {
+        switch target {
+        case "treemap":
+            switch argument?.lowercased() {
+            case nil, "mem":
+                return .treemap(cpu: false)
+            case "cpu":
+                return .treemap(cpu: true)
+            case let other?:
+                throw CLIParseError.invalidOpenTarget(other)
+            }
+        case "tree":
+            guard let argument else { return .processList(pid: nil) }
+            guard argument.allSatisfy(isASCIIDigit), let pid = Int32(argument), pid > 0 else {
+                throw CLIParseError.invalidPID(argument)
+            }
+            return .processList(pid: pid)
+        case nil:
+            throw CLIParseError.missingOpenTarget
+        case let other?:
+            throw CLIParseError.invalidOpenTarget(other)
         }
     }
 
@@ -249,6 +284,9 @@ public enum CLIHelp {
                                     the display name or executable. Unreadable values are "-".
       memtree tree --png <file> [--open] [--cpu]
       memtree history --1m|--5m     Ring buffer summary
+      memtree open treemap [mem|cpu]
+                                    Open the treemap. mem is the default. Starts the app if it is not running.
+      memtree open tree [PID]       Open the process list. A PID is expanded and selected.
       memtree --version             Print the version and build number
       memtree update-check          Ask GitHub for the latest release (exit 1 if newer, 3 on error)
       memtree --json <command>      Print JSON
@@ -290,6 +328,10 @@ extension CLIParseError: CustomStringConvertible {
             return "tree --open requires --png <file>."
         case let .optionOnlyForTree(flag):
             return "\(flag) is only valid for memtree tree."
+        case .missingOpenTarget:
+            return "open requires treemap or tree."
+        case let .invalidOpenTarget(name):
+            return "open doesn't understand \(name). Use treemap [mem|cpu] or tree [PID]."
         case let .unknownCommand(name):
             return "Unknown argument: \(name)"
         }

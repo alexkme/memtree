@@ -291,6 +291,35 @@ final class MenuBarController: NSObject {
                 return
             }
         }
+        makeTreemap().show()
+    }
+
+    func open(_ url: URL) {
+        switch AppLink.parse(url) {
+        case .treemap(let cpu):
+            showTreemap(cpu: cpu)
+        case .processList(let pid):
+            showProcessList(pid: pid)
+        }
+    }
+
+    /// Shows the treemap in the requested mode. Unlike a menu bar click, this does not close it.
+    private func showTreemap(cpu: Bool) {
+        ensureTreemap().present(mode: cpu ? .cpu : .memory)
+    }
+
+    private func showProcessList(pid: Int32?) {
+        ensureTreemap().openLinkedProcessList(pid: pid) { [weak self] in
+            self?.showTreemap(cpu: false)
+        }
+    }
+
+    private func ensureTreemap() -> TreemapWindowController {
+        if let treemap { return treemap }
+        return makeTreemap()
+    }
+
+    private func makeTreemap() -> TreemapWindowController {
         let controller = TreemapWindowController()
         controller.onClose = { [weak self] in
             self?.treemap = nil
@@ -303,7 +332,7 @@ final class MenuBarController: NSObject {
         }
         controller.applyLayout(settings, resetPage: false)
         treemap = controller
-        controller.show()
+        return controller
     }
 
     @objc private func openSettings() {

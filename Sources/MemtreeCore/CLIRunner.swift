@@ -23,7 +23,8 @@ public enum CLIRunner {
         build: String = AppVersion.build,
         installSource: InstallSource? = nil,
         updateFetch: UpdateFetch? = nil,
-        appControl: AppControl? = nil
+        appControl: AppControl? = nil,
+        appLinkOpener: AppLinkOpener? = nil
     ) -> CLIResult {
         switch invocation.command {
         case .version:
@@ -39,6 +40,8 @@ public enum CLIRunner {
             return (appControl ?? .live).start(json: invocation.json)
         case .stop:
             return (appControl ?? .live).stop(json: invocation.json)
+        case .open(let link):
+            return openLink(link, json: invocation.json, opener: appLinkOpener ?? .live)
         case .help:
             return CLIResult(stdout: CLIHelp.text + "\n", stderr: "", code: 0)
         case .status:
@@ -59,6 +62,22 @@ public enum CLIRunner {
         case .treeImage(let png, let openAfterWrite, let cpu):
             return treeImage(png: png, openAfterWrite: openAfterWrite, cpu: cpu)
         }
+    }
+
+    private static func openLink(_ link: AppLink, json: Bool, opener: AppLinkOpener) -> CLIResult {
+        guard opener.open(link.url) else {
+            return CLIResult(
+                stdout: "",
+                stderr: "Couldn't open \(link.url.absoluteString). Install Memtree.app and launch it once so the memtree:// links are registered.\n",
+                code: 1
+            )
+        }
+        if json {
+            let object = ["url": link.url.absoluteString]
+            let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+            return CLIResult(stdout: (String(data: data, encoding: .utf8) ?? "{}") + "\n", stderr: "", code: 0)
+        }
+        return CLIResult(stdout: "Opened \(link.url.absoluteString)\n", stderr: "", code: 0)
     }
 
     private static func versionResult(version: String, build: String, json: Bool) -> CLIResult {

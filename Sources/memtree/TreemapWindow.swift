@@ -40,6 +40,9 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private var detailWindow: NSWindow?
     private var hoverScreenPoint: NSPoint?
     private var detailGroupID: String?
+    private var pinnedPID: Int32?
+    private var afterLoad: (() -> Void)?
+    private static let allProcessesGroupID = "memtree.all-processes"
     private var groups: [ProcessGroup] = []
     private var baseline: ProcessCPUBaseline?
     private var mode: TreemapMode = .memory
@@ -90,6 +93,49 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     func show(moveToActiveSpace: Bool = false) {
         WindowFront.bring(window, moveToActiveSpace: moveToActiveSpace)
         reload(waitIfNeeded: baseline == nil)
+        scheduleRefresh()
+    }
+
+    /// Brings the treemap forward in a chosen mode. A menu bar click still toggles; this does not.
+    func present(mode next: TreemapMode) {
+        let changed = mode != next
+        if changed {
+            mode = next
+            modeControl.selectedSegment = next == .cpu ? 1 : 0
+            nav.reset()
+        }
+        let fullscreen = window?.styleMask.contains(.fullScreen) == true
+        show(moveToActiveSpace: !fullscreen)
+        if changed, baseline != nil {
+            redraw()
+        }
+    }
+
+    /// Opens the process list. A PID that is not in the snapshot calls `missing` and leaves the list alone.
+    func openLinkedProcessList(pid: Int32?, missing: @escaping () -> Void) {
+        let deliver = { [weak self] in
+            guard let self else { return }
+            if let pid {
+                guard let group = self.groups.first(where: { $0.members.contains { $0.pid == pid } }) else {
+                    missing()
+                    return
+                }
+                self.detailGroupID = group.id
+                self.pinnedPID = pid
+            } else {
+                self.detailGroupID = Self.allProcessesGroupID
+                self.pinnedPID = nil
+            }
+            self.refreshDetail(bringForward: true)
+        }
+        if !groups.isEmpty {
+            deliver()
+        } else {
+            afterLoad = deliver
+            if !loading {
+                reload(waitIfNeeded: true)
+            }
+        }
         scheduleRefresh()
     }
 
@@ -711,10 +757,20 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
 
     private func apply(_ snapshot: ProcessSnapshot) {
         loading = false
-        guard !closed, window?.isVisible == true else { return }
+        guard !closed else { return }
+        let pending = afterLoad
+        afterLoad = nil
+        let visible = window?.isVisible == true
+        let listVisible = detailWindow?.isVisible == true
+        guard visible || listVisible || pending != nil else { return }
         groups = snapshot.groups
         baseline = snapshot.baseline
-        redraw()
+        if visible {
+            redraw()
+        } else if listVisible {
+            refreshDetail()
+        }
+        pending?()
     }
 
     private func redraw() {
@@ -819,8 +875,16 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private func refreshDetail(bringForward: Bool = false) {
         guard let dialog = detailWindow else { return }
         guard let id = detailGroupID else { return }
-        let keep = selectedMember?.pid
-        if let group = groups.first(where: { $0.id == id }) {
+        let keep = pinnedPID ?? selectedMember?.pid
+        pinnedPID = nil
+        if id == Self.allProcessesGroupID {
+            if !detailSortPinned {
+                detailSort = MemberSort.matching(mode == .cpu ? .cpu : .memory)
+            }
+            detailSource.show(allMembers(), sort: detailSort, groupID: id, query: detailQuery)
+            dialog.title = "Processes"
+            applySortIndicator(detailSort)
+        } else if let group = groups.first(where: { $0.id == id }) {
             if !detailSortPinned {
                 detailSort = MemberSort.matching(mode == .cpu ? .cpu : .memory)
             }
@@ -846,6 +910,17 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             forceButton.isEnabled = false
         }
         presentDetail(dialog, bringForward: bringForward)
+    }
+
+    private func allMembers() -> [GroupMember] {
+        var seen = Set<Int32>()
+        var members: [GroupMember] = []
+        for group in groups {
+            for member in group.members where seen.insert(member.pid).inserted {
+                members.append(member)
+            }
+        }
+        return GroupDetail.presented(members, sort: detailSort)
     }
 
     /// The list is not a child of the treemap. Its frame is restored, and a second
