@@ -27,6 +27,7 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
     private let pid: Int32
     private var current: ProcessInspection
     private var fields: [Field: NSTextField] = [:]
+    private var copyButtons: [Field: NSButton] = [:]
     private let parentButton = NSButton(title: "", target: nil, action: nil)
     private let tabs = NSSegmentedControl(
         labels: ["Memory", "Statistics", "Open Files and Ports"],
@@ -98,9 +99,9 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         let header = NSGridView(numberOfColumns: 4, rows: 0)
         header.rowSpacing = 6
         header.columnSpacing = 8
-        header.addRow(with: [caption("Executable Path:"), field(.path), NSGridCell.emptyContentView, NSGridCell.emptyContentView])
+        header.addRow(with: [caption("Executable Path:"), valueRow(.path, action: #selector(copyExecutablePath)), NSGridCell.emptyContentView, NSGridCell.emptyContentView])
         header.mergeCells(inHorizontalRange: NSRange(location: 1, length: 3), verticalRange: NSRange(location: 0, length: 1))
-        header.addRow(with: [caption("Arguments:"), field(.arguments), NSGridCell.emptyContentView, NSGridCell.emptyContentView])
+        header.addRow(with: [caption("Arguments:"), valueRow(.arguments, action: #selector(copyArgumentsText)), NSGridCell.emptyContentView, NSGridCell.emptyContentView])
         header.mergeCells(inHorizontalRange: NSRange(location: 1, length: 3), verticalRange: NSRange(location: 1, length: 1))
         header.addRow(with: [caption("Parent Process:"), parentButton, caption("User:"), field(.user)])
         header.addRow(with: [caption("Process Group:"), field(.group), caption("Recent Hangs:"), field(.hangs)])
@@ -157,6 +158,35 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         label.textColor = .secondaryLabelColor
         label.alignment = .right
         return label
+    }
+
+    /// The full value sits in a selectable field. The button copies that whole value,
+    /// and a drag selection still copies with ⌘C.
+    private func valueRow(_ key: Field, action: Selector) -> NSStackView {
+        let label = field(key)
+        let button = copyButton(action)
+        copyButtons[key] = button
+        let stack = NSStackView(views: [label, button])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 4
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return stack
+    }
+
+    private func copyButton(_ action: Selector) -> NSButton {
+        let image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy")
+            ?? NSImage(size: NSSize(width: 12, height: 12))
+        let button = NSButton(image: image, target: self, action: action)
+        button.bezelStyle = .inline
+        button.imagePosition = .imageOnly
+        button.controlSize = .small
+        button.toolTip = "Copy"
+        button.refusesFirstResponder = true
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return button
     }
 
     private func field(_ key: Field) -> NSTextField {
@@ -221,11 +251,14 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
 
         window?.title = "\(next.name) (\(pid))"
         window?.subtitle = next.subtitle ?? ""
-        set(.path, next.path.isEmpty ? ProcessInspectorFormat.unavailable : next.path)
+        let path = next.path.isEmpty ? ProcessInspectorFormat.unavailable : next.path
+        set(.path, path)
         fields[.path]?.toolTip = next.path
+        copyButtons[.path]?.isEnabled = !next.path.isEmpty
         let arguments = ProcessArguments.display(next.arguments)
         set(.arguments, arguments)
         fields[.arguments]?.toolTip = arguments
+        copyButtons[.arguments]?.isEnabled = arguments != "Unknown" && arguments != ProcessInspectorFormat.unavailable
         if next.ppid > 0 {
             let name = next.parentName.isEmpty ? "PID" : next.parentName
             parentButton.attributedTitle = NSAttributedString(string: "\(name) (\(next.ppid))", attributes: [
@@ -297,6 +330,23 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         } else {
             refresh()
         }
+    }
+
+    @objc private func copyExecutablePath() {
+        copyWholeValue(current.path)
+    }
+
+    @objc private func copyArgumentsText() {
+        let text = ProcessArguments.display(current.arguments)
+        guard text != "Unknown", text != ProcessInspectorFormat.unavailable else { return }
+        copyWholeValue(text)
+    }
+
+    private func copyWholeValue(_ text: String) {
+        guard !text.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
     }
 
     @objc private func openParent() {
