@@ -16,6 +16,84 @@ final class TreemapCornerTests: XCTestCase {
         XCTAssertEqual(TreemapCorners.bottomRadius(windowRadius: 10, margin: 12), 0)
         XCTAssertEqual(TreemapCorners.bottomRadius(windowRadius: 16, margin: -3), 16)
     }
+
+    func testWindowEdgesAreFlushAndSharedEdgesKeepTheGap() {
+        let canvas = CGSize(width: 200, height: 100)
+        let bottomLeft = TreemapTileEdges.insets(
+            tile: TreemapRect(x: 0, y: 0, width: 80, height: 40),
+            canvasWidth: canvas.width,
+            canvasHeight: canvas.height
+        )
+        XCTAssertEqual(bottomLeft, TreemapTileEdges.Insets(left: 0, top: 1, right: 1, bottom: 0))
+
+        let bottomRight = TreemapTileEdges.insets(
+            tile: TreemapRect(x: 120, y: 0, width: 80, height: 40),
+            canvasWidth: canvas.width,
+            canvasHeight: canvas.height
+        )
+        XCTAssertEqual(bottomRight, TreemapTileEdges.Insets(left: 1, top: 1, right: 0, bottom: 0))
+
+        let interior = TreemapTileEdges.insets(
+            tile: TreemapRect(x: 40, y: 20, width: 50, height: 30),
+            canvasWidth: canvas.width,
+            canvasHeight: canvas.height
+        )
+        XCTAssertEqual(interior, TreemapTileEdges.Insets(left: 1, top: 1, right: 1, bottom: 1))
+
+        let topEdge = TreemapTileEdges.insets(
+            tile: TreemapRect(x: 0, y: 60, width: 200, height: 40),
+            canvasWidth: canvas.width,
+            canvasHeight: canvas.height
+        )
+        XCTAssertEqual(topEdge.top, 1)
+        XCTAssertEqual(topEdge.left, 0)
+        XCTAssertEqual(topEdge.right, 0)
+        XCTAssertEqual(topEdge.bottom, 1)
+
+        let paint = TreemapTileEdges.paintRect(
+            tile: CGRect(x: 0, y: 0, width: 80, height: 40),
+            canvas: canvas
+        )
+        XCTAssertEqual(paint, CGRect(x: 0, y: 0, width: 79, height: 39))
+    }
+
+    func testHighlightFollowsTheBottomCornerInsideHalfTheStroke() {
+        let canvas = CGSize(width: 200, height: 100)
+        let corner = TreemapHighlight.shape(
+            tile: CGRect(x: 0, y: 0, width: 80, height: 50),
+            canvas: canvas,
+            cornerRadius: 16
+        )
+        XCTAssertEqual(corner?.rect, CGRect(x: 1.5, y: 1.5, width: 77, height: 47))
+        XCTAssertEqual(corner?.bottomLeft, 14.5)
+        XCTAssertEqual(corner?.bottomRight, 0)
+
+        let interior = TreemapHighlight.shape(
+            tile: CGRect(x: 20, y: 20, width: 40, height: 30),
+            canvas: canvas,
+            cornerRadius: 16
+        )
+        XCTAssertEqual(interior?.bottomLeft, 0)
+        XCTAssertEqual(interior?.bottomRight, 0)
+
+        let path = TreemapRenderer.cornerPath(
+            corner!.rect,
+            bottomLeft: corner!.bottomLeft,
+            bottomRight: corner!.bottomRight
+        )
+        XCTAssertFalse(path.contains(CGPoint(x: 1.6, y: 1.6)))
+        XCTAssertTrue(path.contains(CGPoint(x: 30, y: 20)))
+    }
+
+    func testMeasuredWindowCornerMatchesMacOS26AndFallsBackAboveZero() {
+        XCTAssertGreaterThan(CornerCurve.fallbackRadius, 0)
+        XCTAssertEqual(CornerCurve.fallbackRadius, 16)
+        // 50% alpha contour of a titled window on macOS 26.5, in nominal points.
+        let sample = [15, 10, 8, 6, 5, 4, 3, 3, 2, 2, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        XCTAssertEqual(CornerCurve.radius(crossings: sample) ?? -1, 16, accuracy: 0.5)
+        XCTAssertEqual(CornerCurve.alphaByteIndex(bitmapInfo: 8194, bytesPerPixel: 4), 3)
+        XCTAssertNil(CornerCurve.radius(crossings: Array(repeating: 0, count: 16)))
+    }
 }
 
 final class TreemapMotionTests: XCTestCase {

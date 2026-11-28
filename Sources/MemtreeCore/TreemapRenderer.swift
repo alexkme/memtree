@@ -170,6 +170,134 @@ public enum TreemapLabels {
     }
 }
 
+public enum TreemapTileEdges {
+    public static let gap: CGFloat = 1
+    /// An edge this close to the canvas counts as meeting the window.
+    public static let touch: CGFloat = 0.75
+
+    public struct Insets: Equatable, Sendable {
+        public var left: CGFloat
+        public var top: CGFloat
+        public var right: CGFloat
+        public var bottom: CGFloat
+
+        public init(left: CGFloat, top: CGFloat, right: CGFloat, bottom: CGFloat) {
+            self.left = left
+            self.top = top
+            self.right = right
+            self.bottom = bottom
+        }
+    }
+
+    /// Left, right, and bottom edges that meet the window are flush. The top keeps the gap,
+    /// and so does every edge shared with another tile.
+    public static func insets(tile: TreemapRect, canvasWidth: CGFloat, canvasHeight: CGFloat) -> Insets {
+        Insets(
+            left: CGFloat(tile.x) <= touch ? 0 : gap,
+            top: gap,
+            right: CGFloat(tile.x + tile.width) >= canvasWidth - touch ? 0 : gap,
+            bottom: CGFloat(tile.y) <= touch ? 0 : gap
+        )
+    }
+
+    public static func paintRect(tile: CGRect, canvas: CGSize) -> CGRect {
+        let edge = insets(
+            tile: TreemapRect(x: tile.minX, y: tile.minY, width: tile.width, height: tile.height),
+            canvasWidth: canvas.width,
+            canvasHeight: canvas.height
+        )
+        return CGRect(
+            x: tile.minX + edge.left,
+            y: tile.minY + edge.bottom,
+            width: max(0, tile.width - edge.left - edge.right),
+            height: max(0, tile.height - edge.bottom - edge.top)
+        )
+    }
+}
+
+public enum TreemapHighlight {
+    public static let lineWidth: CGFloat = 3
+
+    public struct Shape: Equatable, Sendable {
+        public var rect: CGRect
+        public var bottomLeft: CGFloat
+        public var bottomRight: CGFloat
+
+        public init(rect: CGRect, bottomLeft: CGFloat, bottomRight: CGFloat) {
+            self.rect = rect
+            self.bottomLeft = bottomLeft
+            self.bottomRight = bottomRight
+        }
+    }
+
+    /// The path is inset by half the stroke, so a centered stroke stays inside the tile.
+    /// A tile in a bottom window corner uses that corner's curve, tightened by the same inset.
+    public static func shape(tile: CGRect, canvas: CGSize, cornerRadius: CGFloat) -> Shape? {
+        let inset = lineWidth / 2
+        let rect = tile.insetBy(dx: inset, dy: inset)
+        guard rect.width > 1, rect.height > 1 else { return nil }
+        let onLeft = tile.minX <= TreemapTileEdges.touch
+        let onRight = tile.maxX >= canvas.width - TreemapTileEdges.touch
+        let onBottom = tile.minY <= TreemapTileEdges.touch
+        let radius = max(0, cornerRadius - inset)
+        return Shape(
+            rect: rect,
+            bottomLeft: onLeft && onBottom ? radius : 0,
+            bottomRight: onRight && onBottom ? radius : 0
+        )
+    }
+}
+
+/// Fits a circular corner to the window's own alpha contour, instead of a private radius key.
+public enum CornerCurve {
+    /// Titled windows on macOS 26 measure 16pt when a live sample is not available.
+    public static let fallbackRadius: Double = 16
+
+    /// `crossings[x]` is how far inward the corner stays clear before alpha passes one half.
+    /// A square corner (no clearance) returns nil so the caller can use `fallbackRadius`.
+    public static func radius(crossings: [Int]) -> Double? {
+        guard crossings.count >= 8, let first = crossings.first, first >= 4 else { return nil }
+        var bestRadius = 0.0
+        var bestError = Double.greatestFiniteMagnitude
+        var candidate = 8.0
+        while candidate <= 40 {
+            let count = min(crossings.count, Int(candidate) + 2)
+            var error = 0.0
+            for x in 0..<count {
+                error += abs(Double(crossings[x]) - clearance(x: x, radius: candidate))
+            }
+            error /= Double(count)
+            if error < bestError {
+                bestError = error
+                bestRadius = candidate
+            }
+            candidate += 0.5
+        }
+        guard bestError < 1.5 else { return nil }
+        return bestRadius
+    }
+
+    static func clearance(x: Int, radius: Double) -> Double {
+        let dx = radius - Double(x)
+        guard dx > 0 else { return 0 }
+        let inside = radius * radius - dx * dx
+        guard inside > 0 else { return radius }
+        return radius - inside.squareRoot()
+    }
+
+    /// Byte index of alpha in a 32-bit pixel. Little-endian premultiplied-first (macOS window captures) is the last byte.
+    public static func alphaByteIndex(bitmapInfo: UInt32, bytesPerPixel: Int) -> Int {
+        let alpha = bitmapInfo & 0x1F
+        let order = bitmapInfo & 0x7000
+        let little = order == 0x2000 || order == 0
+        let alphaIsFirst = alpha == 2 || alpha == 4 || alpha == 7
+        let firstInMemory = little ? max(0, bytesPerPixel - 1) : 0
+        let lastInMemory = little ? 0 : max(0, bytesPerPixel - 1)
+        return alphaIsFirst ? firstInMemory : lastInMemory
+    }
+
+}
+
 public enum TreemapCorners {
     /// The treemap's bottom corners share a center with the window: the radius shrinks by the inset.
     public static func bottomRadius(windowRadius: Double, margin: Double) -> Double {
@@ -237,15 +365,20 @@ public enum TreemapRenderer {
             context.setAlpha(tileAlpha)
             let rgb = color(for: tile.category)
             context.setFillColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
-            context.fill(rect.insetBy(dx: 1, dy: 1))
+            let paint = TreemapTileEdges.paintRect(tile: rect, canvas: canvas)
+            guard paint.width > 0.5, paint.height > 0.5 else {
+                context.restoreGState()
+                continue
+            }
+            context.fill(paint)
             if labels {
                 if frame.usesPreparedLabel {
                     if let plan = frame.label {
                         context.setAlpha(tileAlpha * CGFloat(min(1, max(0, plan.opacity))))
-                        draw(plan, for: tile, in: rect, context: context)
+                        draw(plan, for: tile, in: rect, clip: paint, context: context)
                     }
                 } else {
-                    drawLabels(tile, in: rect, context: context)
+                    drawLabels(tile, in: rect, clip: paint, context: context)
                 }
             }
             context.restoreGState()
@@ -257,22 +390,36 @@ public enum TreemapRenderer {
 
     /// Square top, rounded bottom, so the arc matches the window's bottom corners.
     static func bottomRoundedPath(_ rect: CGRect, radius: CGFloat) -> CGPath {
+        cornerPath(rect, bottomLeft: radius, bottomRight: radius)
+    }
+
+    /// Selection and hover use this outside the canvas clip. One or both bottom corners can follow the window.
+    public static func cornerPath(_ rect: CGRect, bottomLeft: CGFloat, bottomRight: CGFloat) -> CGPath {
         let limit = min(rect.width, rect.height) / 2
-        let curve = min(max(0, radius), limit)
+        let left = min(max(0, bottomLeft), limit)
+        let right = min(max(0, bottomRight), limit)
         let path = CGMutablePath()
         path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + curve))
-        path.addArc(
-            tangent1End: CGPoint(x: rect.minX, y: rect.minY),
-            tangent2End: CGPoint(x: rect.minX + curve, y: rect.minY),
-            radius: curve
-        )
-        path.addLine(to: CGPoint(x: rect.maxX - curve, y: rect.minY))
-        path.addArc(
-            tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
-            tangent2End: CGPoint(x: rect.maxX, y: rect.minY + curve),
-            radius: curve
-        )
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + left))
+        if left > 0.5 {
+            path.addArc(
+                tangent1End: CGPoint(x: rect.minX, y: rect.minY),
+                tangent2End: CGPoint(x: rect.minX + left, y: rect.minY),
+                radius: left
+            )
+        } else {
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        }
+        path.addLine(to: CGPoint(x: rect.maxX - right, y: rect.minY))
+        if right > 0.5 {
+            path.addArc(
+                tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
+                tangent2End: CGPoint(x: rect.maxX, y: rect.minY + right),
+                radius: right
+            )
+        } else {
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        }
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
         path.closeSubpath()
         return path
@@ -398,7 +545,7 @@ public enum TreemapRenderer {
         return best
     }
 
-    private static func drawLabels(_ tile: DrawTile, in rect: CGRect, context: CGContext) {
+    private static func drawLabels(_ tile: DrawTile, in rect: CGRect, clip: CGRect, context: CGContext) {
         guard let plan = TreemapLabels.plan(
             name: tile.name,
             processCount: tile.processCount,
@@ -408,10 +555,10 @@ public enum TreemapRenderer {
             toValue: tile.valueText,
             progress: 1
         ) else { return }
-        draw(plan, for: tile, in: rect, context: context)
+        draw(plan, for: tile, in: rect, clip: clip, context: context)
     }
 
-    private static func draw(_ plan: TreemapLabelPlan, for tile: DrawTile, in rect: CGRect, context: CGContext) {
+    private static func draw(_ plan: TreemapLabelPlan, for tile: DrawTile, in rect: CGRect, clip: CGRect, context: CGContext) {
         let textColor: CGColor = tile.category == .other || tile.category == .system
             ? CGColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1)
             : CGColor(gray: 1, alpha: 1)
@@ -426,7 +573,7 @@ public enum TreemapRenderer {
             CTLineGetTypographicBounds(valueLine, &valueAscent, nil, nil)
         }
         context.saveGState()
-        context.clip(to: rect.insetBy(dx: 1, dy: 1))
+        context.clip(to: clip)
         context.textMatrix = .identity
         var baseline = rect.maxY - TreemapLabels.padY - nameAscent
         context.textPosition = CGPoint(x: rect.minX + TreemapLabels.padX, y: baseline)

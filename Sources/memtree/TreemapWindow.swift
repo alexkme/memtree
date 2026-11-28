@@ -1437,6 +1437,8 @@ final class TreemapCanvasView: NSView {
     private var pinnedID: String?
     private var motion: Motion?
     private var motionProgress: Double = 0
+    private var measuredWindowRadius: CGFloat?
+    private var attemptedCornerSample = false
     // The display link is created and invalidated on the main thread. deinit is nonisolated.
     nonisolated(unsafe) private var motionLink: CADisplayLink?
     private let motionTarget = MotionLinkTarget()
@@ -1531,11 +1533,26 @@ final class TreemapCanvasView: NSView {
     }
 
     private func bottomCornerRadius() -> CGFloat {
-        guard let window else { return 0 }
-        let radius = WindowCornerRadius.value(of: window)
+        let radius = windowRadius()
+        guard window != nil else {
+            return CGFloat(TreemapCorners.bottomRadius(windowRadius: Double(radius), margin: 0))
+        }
         let frame = convert(bounds, to: nil)
         let margin = min(frame.minX, frame.minY)
         return CGFloat(TreemapCorners.bottomRadius(windowRadius: Double(radius), margin: Double(margin)))
+    }
+
+    /// Samples the window curve once. A failed sample keeps the macOS 26 fallback, which is not zero.
+    private func windowRadius() -> CGFloat {
+        if let measuredWindowRadius { return measuredWindowRadius }
+        if !attemptedCornerSample, let window, window.isVisible, window.windowNumber > 0 {
+            attemptedCornerSample = true
+            if let sampled = WindowCornerRadius.sample(of: window) {
+                measuredWindowRadius = sampled
+                return sampled
+            }
+        }
+        return CGFloat(CornerCurve.fallbackRadius)
     }
 
     private func displayedTiles() -> [DrawTile] {
@@ -1630,16 +1647,28 @@ final class TreemapCanvasView: NSView {
 
     private func mark(_ id: String?, in context: CGContext) {
         guard let id, let tile = tiles.first(where: { $0.id == id }) else { return }
-        let rect = CGRect(
-            x: tile.rect.x, y: tile.rect.y, width: tile.rect.width, height: tile.rect.height
-        ).insetBy(dx: 2, dy: 2)
-        guard rect.width > 1, rect.height > 1 else { return }
+        let tileRect = CGRect(x: tile.rect.x, y: tile.rect.y, width: tile.rect.width, height: tile.rect.height)
+        guard let shape = TreemapHighlight.shape(
+            tile: tileRect,
+            canvas: bounds.size,
+            cornerRadius: bottomCornerRadius()
+        ) else { return }
+        // Drawn after the tile clip is restored, so the stroke is not cut by the canvas path.
+        let path = TreemapRenderer.cornerPath(
+            shape.rect,
+            bottomLeft: shape.bottomLeft,
+            bottomRight: shape.bottomRight
+        )
         let accent = NSColor.controlAccentColor
+        context.saveGState()
         context.setFillColor(accent.withAlphaComponent(0.28).cgColor)
-        context.fill(rect)
+        context.addPath(path)
+        context.fillPath()
         context.setStrokeColor(accent.cgColor)
-        context.setLineWidth(3)
-        context.stroke(rect)
+        context.setLineWidth(TreemapHighlight.lineWidth)
+        context.addPath(path)
+        context.strokePath()
+        context.restoreGState()
     }
 
     override func updateTrackingAreas() {
@@ -1977,13 +2006,61 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
     }
 }
 
+@MainActor
 enum WindowCornerRadius {
-    static func value(of window: NSWindow) -> CGFloat {
-        for key in ["_cornerRadius", "cornerRadius"] {
-            guard let number = window.value(forKey: key) as? NSNumber else { continue }
-            if number.doubleValue > 0 { return CGFloat(number.doubleValue) }
+    /// The window's own pixels. This does not read the private corner-radius key.
+    static func sample(of window: NSWindow) -> CGFloat? {
+        guard let image = WindowImage.capture(window) else { return nil }
+        let scale = Double(image.width) / Double(window.frame.width)
+        guard scale.isFinite, scale > 0 else { return nil }
+        guard let radius = CornerCurve.radius(crossings: WindowImage.cornerCrossings(image)) else { return nil }
+        let points = radius / scale
+        guard points > 0.5 else { return nil }
+        return CGFloat(points)
+    }
+}
+
+@MainActor
+private enum WindowImage {
+    private typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+
+    static func capture(_ window: NSWindow) -> CGImage? {
+        guard let symbol = dlsym(
+            dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY),
+            "CGWindowListCreateImage"
+        ) else { return nil }
+        let capture = unsafeBitCast(symbol, to: Capture.self)
+        // IncludingWindow, and BoundsIgnoreFraming | NominalResolution, so the sample is in points.
+        let image = capture(.null, 1 << 3, CGWindowID(window.windowNumber), (1 << 0) | (1 << 4))
+        return image?.takeRetainedValue()
+    }
+
+    /// How many pixels inward each column stays clear, starting at the bottom-left corner.
+    static func cornerCrossings(_ image: CGImage) -> [Int] {
+        guard let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return [] }
+        let width = image.width
+        let height = image.height
+        guard width > 8, height > 8 else { return [] }
+        let bytesPerPixel = max(1, image.bitsPerPixel / 8)
+        let alphaIndex = CornerCurve.alphaByteIndex(bitmapInfo: image.bitmapInfo.rawValue, bytesPerPixel: bytesPerPixel)
+        let length = CFDataGetLength(data)
+        let limit = min(36, width, height)
+        var crossings: [Int] = []
+        crossings.reserveCapacity(limit)
+        for x in 0..<limit {
+            var crossing = 0
+            for y in 0..<limit {
+                let offset = (height - 1 - y) * image.bytesPerRow + x * bytesPerPixel + alphaIndex
+                guard offset >= 0, offset < length else { break }
+                if Double(bytes[offset]) / 255 > 0.5 {
+                    crossing = y
+                    break
+                }
+                crossing = y + 1
+            }
+            crossings.append(crossing)
         }
-        return 0
+        return crossings
     }
 }
 
