@@ -22,6 +22,7 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
 
     private enum Field: Hashable {
         case path, arguments, user, group, cpu, hangs
+        case workingDirectory, launchd, tty, ports
     }
 
     private let pid: Int32
@@ -29,6 +30,8 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
     private var fields: [Field: NSTextField] = [:]
     private var copyButtons: [Field: NSButton] = [:]
     private let parentButton = NSButton(title: "", target: nil, action: nil)
+    private let parentChain = NSStackView()
+    private let responsibleButton = NSButton(title: "", target: nil, action: nil)
     private let tabs = NSSegmentedControl(
         labels: ["Memory", "Statistics", "Open Files and Ports"],
         trackingMode: .selectOne, target: nil, action: nil
@@ -46,13 +49,13 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         self.pid = pid
         self.current = ProcessInspection(pid: pid)
         let window = DismissKeyWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 460),
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: true
         )
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 500, height: 400)
+        window.minSize = NSSize(width: 500, height: 520)
         window.title = "PID \(pid)"
         super.init(window: window)
         window.delegate = self
@@ -95,6 +98,11 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         parentButton.action = #selector(openParent)
         parentButton.alignment = .left
         parentButton.setContentHuggingPriority(.required, for: .horizontal)
+        styleLink(responsibleButton, action: #selector(openResponsible))
+        parentChain.orientation = .horizontal
+        parentChain.alignment = .centerY
+        parentChain.spacing = 4
+        parentChain.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let header = NSGridView(numberOfColumns: 4, rows: 0)
         header.rowSpacing = 6
@@ -106,6 +114,17 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         header.addRow(with: [caption("Parent Process:"), parentButton, caption("User:"), field(.user)])
         header.addRow(with: [caption("Process Group:"), field(.group), caption("Recent Hangs:"), field(.hangs)])
         header.addRow(with: [caption("% CPU:"), field(.cpu), NSGridCell.emptyContentView, NSGridCell.emptyContentView])
+        header.addRow(with: [NSGridCell.emptyContentView, originHeading(), NSGridCell.emptyContentView, NSGridCell.emptyContentView])
+        header.mergeCells(inHorizontalRange: NSRange(location: 1, length: 3), verticalRange: NSRange(location: 5, length: 1))
+        header.addRow(with: [caption("Working Directory:"), valueRow(.workingDirectory, action: #selector(copyWorkingDirectory)), NSGridCell.emptyContentView, NSGridCell.emptyContentView])
+        header.mergeCells(inHorizontalRange: NSRange(location: 1, length: 3), verticalRange: NSRange(location: 6, length: 1))
+        header.addRow(with: [caption("Parents:"), parentChain, NSGridCell.emptyContentView, NSGridCell.emptyContentView])
+        header.mergeCells(inHorizontalRange: NSRange(location: 1, length: 3), verticalRange: NSRange(location: 7, length: 1))
+        header.addRow(with: [caption("Responsible App:"), responsibleButton, NSGridCell.emptyContentView, NSGridCell.emptyContentView])
+        header.mergeCells(inHorizontalRange: NSRange(location: 1, length: 3), verticalRange: NSRange(location: 8, length: 1))
+        header.addRow(with: [caption("Launchd:"), field(.launchd), caption("TTY:"), field(.tty)])
+        header.addRow(with: [caption("Listening Ports:"), field(.ports), NSGridCell.emptyContentView, NSGridCell.emptyContentView])
+        header.mergeCells(inHorizontalRange: NSRange(location: 1, length: 3), verticalRange: NSRange(location: 10, length: 1))
         header.column(at: 0).xPlacement = .trailing
         header.column(at: 2).xPlacement = .trailing
         header.column(at: 2).leadingPadding = 16
@@ -113,6 +132,10 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         fields[.path]?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         fields[.arguments]?.lineBreakMode = .byTruncatingMiddle
         fields[.arguments]?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        fields[.workingDirectory]?.lineBreakMode = .byTruncatingMiddle
+        fields[.workingDirectory]?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        fields[.ports]?.lineBreakMode = .byTruncatingTail
+        fields[.ports]?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         tabs.selectedSegment = 0
         tabs.target = self
@@ -150,6 +173,23 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
             box.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -20),
             box.heightAnchor.constraint(greaterThanOrEqualToConstant: 200)
         ])
+    }
+
+    private func originHeading() -> NSTextField {
+        let label = NSTextField(labelWithString: "Origin")
+        label.font = .systemFont(ofSize: 12, weight: .semibold)
+        label.alignment = .left
+        return label
+    }
+
+    private func styleLink(_ button: NSButton, action: Selector) {
+        button.isBordered = false
+        button.focusRingType = .none
+        button.refusesFirstResponder = true
+        button.target = self
+        button.action = action
+        button.alignment = .left
+        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
     }
 
     private func caption(_ text: String) -> NSTextField {
@@ -214,6 +254,9 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         Task { [weak self] in
             let inspection = await Task.detached(priority: .utility) {
                 var result = ProcessInspector.inspect(pid: pid, includeRegions: regions)
+                if result.exists {
+                    result.origin = ProcessOriginReader.read(pid: pid, files: ProcessInspector.openFiles(pid: pid))
+                }
                 if assertions, result.exists {
                     result.assertions = PowerAssertions.count(pid: pid)
                 }
@@ -275,6 +318,9 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         }
         set(.group, next.pgid > 0 ? "\(next.groupName.isEmpty ? "PID" : next.groupName) (\(next.pgid))" : ProcessInspectorFormat.unavailable)
         if let cpu { set(.cpu, ProcessInspectorFormat.percent(cpu)) }
+        if let origin = next.origin {
+            showOrigin(origin)
+        }
 
         pages.set(.footprint, ProcessInspectorFormat.bytes(next.footprint))
         pages.set(.real, ProcessInspectorFormat.bytes(next.residentSize))
@@ -292,6 +338,68 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         pages.set(.messagesOut, ProcessInspectorFormat.count(next.machMessagesOut))
         pages.set(.machCalls, ProcessInspectorFormat.count(next.machSyscalls))
         pages.set(.unixCalls, ProcessInspectorFormat.count(next.unixSyscalls))
+    }
+
+    private func showOrigin(_ origin: ProcessOrigin) {
+        set(.workingDirectory, origin.workingDirectory.display)
+        fields[.workingDirectory]?.toolTip = origin.workingDirectory.copyText
+        copyButtons[.workingDirectory]?.isEnabled = origin.workingDirectory.copyText != nil
+        set(.launchd, origin.launchd.display)
+        set(.tty, origin.tty.display)
+        set(.ports, origin.listeningPorts.display)
+        fields[.ports]?.toolTip = origin.listeningPorts.copyText
+        showParentChain(origin)
+        if let pid = origin.responsiblePID, case .value(let name) = origin.responsibleName {
+            responsibleButton.tag = Int(pid)
+            responsibleButton.attributedTitle = linkTitle("\(name) (\(pid))")
+            responsibleButton.isEnabled = true
+        } else {
+            responsibleButton.tag = 0
+            responsibleButton.attributedTitle = NSAttributedString(string: origin.responsibleName.display)
+            responsibleButton.isEnabled = false
+        }
+    }
+
+    private func showParentChain(_ origin: ProcessOrigin) {
+        parentChain.arrangedSubviews.forEach { view in
+            parentChain.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        if origin.parents.isEmpty {
+            let text = origin.parentsUnreadable ? OriginText.unavailable.display : OriginText.none.display
+            parentChain.addArrangedSubview(plain(text))
+            return
+        }
+        for (index, ancestor) in origin.parents.enumerated() {
+            if index > 0 { parentChain.addArrangedSubview(plain("›")) }
+            let button = NSButton(title: "", target: self, action: #selector(openAncestor(_:)))
+            button.tag = Int(ancestor.pid)
+            button.isBordered = false
+            button.focusRingType = .none
+            button.refusesFirstResponder = true
+            button.attributedTitle = linkTitle("\(ancestor.name) (\(ancestor.pid))")
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            parentChain.addArrangedSubview(button)
+        }
+        if origin.parentsUnreadable {
+            parentChain.addArrangedSubview(plain("›"))
+            parentChain.addArrangedSubview(plain(OriginText.unavailable.display))
+        }
+    }
+
+    private func linkTitle(_ text: String) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [
+            .foregroundColor: NSColor.linkColor,
+            .font: NSFont.systemFont(ofSize: 12)
+        ])
+    }
+
+    private func plain(_ text: String) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .secondaryLabelColor
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        return label
     }
 
     private func markExited() {
@@ -349,9 +457,26 @@ final class ProcessInspectorController: NSWindowController, NSWindowDelegate {
         pasteboard.setString(text, forType: .string)
     }
 
+    @objc private func copyWorkingDirectory() {
+        guard let text = current.origin?.workingDirectory.copyText else { return }
+        copyWholeValue(text)
+    }
+
     @objc private func openParent() {
         guard current.ppid > 0 else { return }
         ProcessInspectorController.show(pid: current.ppid)
+    }
+
+    @objc private func openResponsible() {
+        let pid = Int32(responsibleButton.tag)
+        guard pid > 0 else { return }
+        ProcessInspectorController.show(pid: pid)
+    }
+
+    @objc private func openAncestor(_ sender: NSButton) {
+        let pid = Int32(sender.tag)
+        guard pid > 0 else { return }
+        ProcessInspectorController.show(pid: pid)
     }
 
     @objc private func quitProcess() {

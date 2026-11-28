@@ -33,6 +33,9 @@ public struct ProcessInspection: Equatable, Sendable {
     public var machSyscalls: Int?
     public var unixSyscalls: Int?
     public var assertions: Int?
+    /// Working directory, parents, responsible app, launchd, tty, and listening ports.
+    /// Nil until an origin read has been attached. Not a process-list column.
+    public var origin: ProcessOrigin?
 
     public init(pid: Int32) {
         self.pid = pid

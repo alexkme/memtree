@@ -1,6 +1,7 @@
 import Foundation
 
-/// Columns shown in the process list. Path and arguments stay in the info window.
+/// Columns shown in the process list. Path, arguments, and the working directory
+/// stay in the info window.
 public enum ProcessListColumns {
     public static let specs: [(id: String, title: String)] = [
         ("name", "Name"),

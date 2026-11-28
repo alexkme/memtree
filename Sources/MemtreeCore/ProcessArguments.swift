@@ -67,6 +67,41 @@ public enum ProcessArguments {
         return arguments
     }
 
+    /// KEY=VALUE pairs that follow argv in the same KERN_PROCARGS2 block.
+    /// nil when this process cannot be read.
+    public static func environment(pid: Int32) -> [String: String]? {
+        guard let bytes = load(pid: pid) else { return nil }
+        return environment(parsing: bytes)
+    }
+
+    static func environment(parsing bytes: some Sequence<UInt8>) -> [String: String] {
+        let data = Array(bytes)
+        guard data.count >= MemoryLayout<Int32>.size else { return [:] }
+        let argc = Int(data[0]) | (Int(data[1]) << 8) | (Int(data[2]) << 16) | (Int(data[3]) << 24)
+        guard argc >= 0, argc <= 4096 else { return [:] }
+        var index = MemoryLayout<Int32>.size
+        while index < data.count, data[index] != 0 { index += 1 }
+        while index < data.count, data[index] == 0 { index += 1 }
+        for _ in 0..<argc {
+            guard index < data.count else { return [:] }
+            while index < data.count, data[index] != 0 { index += 1 }
+            index += 1
+        }
+        var environment: [String: String] = [:]
+        while index < data.count {
+            let start = index
+            while index < data.count, data[index] != 0 { index += 1 }
+            if index == start { break }
+            let entry = String(decoding: data[start..<index], as: UTF8.self)
+            index += 1
+            guard let split = entry.firstIndex(of: "=") else { continue }
+            let key = String(entry[..<split])
+            guard !key.isEmpty else { continue }
+            environment[key] = String(entry[entry.index(after: split)...])
+        }
+        return environment
+    }
+
     /// The full command line: argv when it can be read, otherwise the executable path.
     public static func commandLine(path: String, arguments: [String]?) -> String {
         if let arguments {
