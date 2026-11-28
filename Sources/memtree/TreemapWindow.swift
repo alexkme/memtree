@@ -220,12 +220,11 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         leadingAccessory.isHidden = true
         navigationAccessory = leadingAccessory
 
-        burstButton.image = NSImage(systemSymbolName: "flame", accessibilityDescription: "Burst")
         burstButton.imagePosition = .imageOnly
-        burstButton.bezelStyle = .texturedRounded
         burstButton.setButtonType(.pushOnPushOff)
-        burstButton.controlSize = .small
-        burstButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        burstButton.isBordered = false
+        burstButton.wantsLayer = true
+        burstButton.layer?.cornerRadius = 6
         burstButton.target = self
         burstButton.action = #selector(toggleBurst)
         burstButton.translatesAutoresizingMaskIntoConstraints = false
@@ -801,11 +800,18 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
 
     private func updateBurstButton() {
         burstButton.state = burstEnabled ? .on : .off
+        let symbol = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        burstButton.symbolConfiguration = symbol
         burstButton.image = NSImage(
             systemSymbolName: burstEnabled ? "flame.fill" : "flame",
-            accessibilityDescription: burstEnabled ? "Burst on" : "Burst"
+            accessibilityDescription: burstEnabled ? "Burst on" : "Burst off"
         )
         burstButton.contentTintColor = burstEnabled ? .systemOrange : .secondaryLabelColor
+        burstButton.layer?.backgroundColor = burstEnabled
+            ? NSColor.systemOrange.withAlphaComponent(0.32).cgColor
+            : NSColor.clear.cgColor
+        burstButton.setAccessibilityLabel(burstEnabled ? "Burst on" : "Burst off")
+        burstButton.setAccessibilityValue(burstEnabled ? "On" : "Off")
         burstButton.toolTip = burstEnabled
             ? "Burst is on. Refreshing every second. Click to stop."
             : "Burst. Refresh every second while this window is on screen."
