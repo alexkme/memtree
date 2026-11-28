@@ -44,3 +44,6 @@ Memtree.app/
 
 # Local planning notes
 plans/
+
+# Windows (CMake / Ninja). `build/` above already matches this directory.
+windows/build/

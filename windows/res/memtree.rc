@@ -1,0 +1,40 @@
+#include <winver.h>
+#include "version.h"
+
+#define MEMTREE_STR_HELPER(x) #x
+#define MEMTREE_STR(x) MEMTREE_STR_HELPER(x)
+#define MEMTREE_FILE_VERSION_STR \
+    MEMTREE_STR(MEMTREE_VERSION_MAJOR) "." \
+    MEMTREE_STR(MEMTREE_VERSION_MINOR) "." \
+    MEMTREE_STR(MEMTREE_VERSION_PATCH) ".0"
+
+1 24 "memtree.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION MEMTREE_VERSION_MAJOR,MEMTREE_VERSION_MINOR,MEMTREE_VERSION_PATCH,MEMTREE_VERSION_BUILD
+PRODUCTVERSION MEMTREE_VERSION_MAJOR,MEMTREE_VERSION_MINOR,MEMTREE_VERSION_PATCH,MEMTREE_VERSION_BUILD
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0x0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "memtree"
+            VALUE "FileDescription", "memtree"
+            VALUE "FileVersion", MEMTREE_FILE_VERSION_STR
+            VALUE "InternalName", "memtree.exe"
+            VALUE "OriginalFilename", "memtree.exe"
+            VALUE "ProductName", "memtree"
+            VALUE "ProductVersion", MEMTREE_FILE_VERSION_STR
+            VALUE "LegalCopyright", "Copyright (c) 2026 memtree contributors"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
