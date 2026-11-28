@@ -10,6 +10,8 @@ public struct AppSettings: Equatable, Sendable {
     public var dynamicPageCount: Bool
     public var pageCoefficient: Double
     public var checkForUpdates: Bool
+    /// Drill, back, and refresh. Reduce Motion turns the move off without changing this.
+    public var animateTreemap: Bool
 
     public static let `default` = AppSettings(
         showCPU: false,
@@ -20,7 +22,8 @@ public struct AppSettings: Equatable, Sendable {
         pageSize: TreemapPaging.pageSize,
         dynamicPageCount: false,
         pageCoefficient: TreemapCount.coefficient,
-        checkForUpdates: true
+        checkForUpdates: true,
+        animateTreemap: true
     )
 
     public init(
@@ -32,7 +35,8 @@ public struct AppSettings: Equatable, Sendable {
         pageSize: Int = TreemapPaging.pageSize,
         dynamicPageCount: Bool = false,
         pageCoefficient: Double = TreemapCount.coefficient,
-        checkForUpdates: Bool = true
+        checkForUpdates: Bool = true,
+        animateTreemap: Bool = true
     ) {
         self.showCPU = showCPU
         self.refreshSeconds = refreshSeconds
@@ -43,6 +47,7 @@ public struct AppSettings: Equatable, Sendable {
         self.dynamicPageCount = dynamicPageCount
         self.pageCoefficient = pageCoefficient
         self.checkForUpdates = checkForUpdates
+        self.animateTreemap = animateTreemap
     }
 
     public static func normalized(
@@ -54,7 +59,8 @@ public struct AppSettings: Equatable, Sendable {
         pageSize: Int = TreemapPaging.pageSize,
         dynamicPageCount: Bool = false,
         pageCoefficient: Double = TreemapCount.coefficient,
-        checkForUpdates: Bool = true
+        checkForUpdates: Bool = true,
+        animateTreemap: Bool = true
     ) -> AppSettings {
         let seconds = [5, 8, 10].contains(refreshSeconds) ? refreshSeconds : 8
         return AppSettings(
@@ -66,7 +72,8 @@ public struct AppSettings: Equatable, Sendable {
             pageSize: TreemapPaging.normalizedPageSize(pageSize),
             dynamicPageCount: dynamicPageCount,
             pageCoefficient: TreemapCount.clampedCoefficient(pageCoefficient),
-            checkForUpdates: checkForUpdates
+            checkForUpdates: checkForUpdates,
+            animateTreemap: animateTreemap
         )
     }
 }
@@ -82,6 +89,7 @@ public final class SettingsStore: @unchecked Sendable {
     private let dynamicPageKey = "dynamicPageCount"
     private let coefficientKey = "pageCoefficient"
     private let updatesKey = "checkForUpdates"
+    private let animateKey = "animateTreemap"
     private let hotKeyCodeKey = "treemapHotKeyCode"
     private let hotKeyModifiersKey = "treemapHotKeyModifiers"
 
@@ -99,6 +107,7 @@ public final class SettingsStore: @unchecked Sendable {
         let dynamic = defaults.object(forKey: dynamicPageKey) as? Bool ?? false
         let coefficient = defaults.object(forKey: coefficientKey) as? Double ?? TreemapCount.coefficient
         let updates = defaults.object(forKey: updatesKey) as? Bool ?? true
+        let animate = defaults.object(forKey: animateKey) as? Bool ?? true
         return AppSettings.normalized(
             showCPU: showCPU,
             refreshSeconds: refresh,
@@ -108,7 +117,8 @@ public final class SettingsStore: @unchecked Sendable {
             pageSize: pageSize,
             dynamicPageCount: dynamic,
             pageCoefficient: coefficient,
-            checkForUpdates: updates
+            checkForUpdates: updates,
+            animateTreemap: animate
         )
     }
 
@@ -122,7 +132,8 @@ public final class SettingsStore: @unchecked Sendable {
             pageSize: settings.pageSize,
             dynamicPageCount: settings.dynamicPageCount,
             pageCoefficient: settings.pageCoefficient,
-            checkForUpdates: settings.checkForUpdates
+            checkForUpdates: settings.checkForUpdates,
+            animateTreemap: settings.animateTreemap
         )
         defaults.set(normalized.showCPU, forKey: showCPUKey)
         defaults.set(normalized.refreshSeconds, forKey: refreshKey)
@@ -133,6 +144,7 @@ public final class SettingsStore: @unchecked Sendable {
         defaults.set(normalized.dynamicPageCount, forKey: dynamicPageKey)
         defaults.set(normalized.pageCoefficient, forKey: coefficientKey)
         defaults.set(normalized.checkForUpdates, forKey: updatesKey)
+        defaults.set(normalized.animateTreemap, forKey: animateKey)
     }
 
     /// Nil when the user has not chosen a shortcut, or has cleared it.

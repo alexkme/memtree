@@ -30,6 +30,7 @@ final class SettingsWindowController: NSWindowController {
     private let iconToggle = NSButton(checkboxWithTitle: "Show", target: nil, action: nil)
     private let dynamicToggle = NSButton(checkboxWithTitle: "Fit to window", target: nil, action: nil)
     private let updateToggle = NSButton(checkboxWithTitle: "Once a day", target: nil, action: nil)
+    private let animationToggle = NSButton(checkboxWithTitle: "On", target: nil, action: nil)
     private var iconButtons: [NSButton] = []
     private let scaleSlider = NSSlider(
         value: TreemapScale.exponent,
@@ -75,6 +76,7 @@ final class SettingsWindowController: NSWindowController {
         iconToggle.state = settings.showMenuIcon ? .on : .off
         dynamicToggle.state = settings.dynamicPageCount ? .on : .off
         updateToggle.state = settings.checkForUpdates ? .on : .off
+        animationToggle.state = settings.animateTreemap ? .on : .off
         scaleSlider.doubleValue = TreemapScale.clamped(settings.areaExponent)
         coefficientSlider.doubleValue = TreemapCount.clampedCoefficient(settings.pageCoefficient)
         shortcutRecorder.setCombo(hotKey)
@@ -132,6 +134,8 @@ final class SettingsWindowController: NSWindowController {
         dynamicToggle.action = #selector(dynamicChanged)
         updateToggle.target = self
         updateToggle.action = #selector(updateToggleChanged)
+        animationToggle.target = self
+        animationToggle.action = #selector(animationToggleChanged)
         configure(scaleSlider, action: #selector(scaleChanged))
         configure(coefficientSlider, action: #selector(coefficientChanged))
         for label in [scaleValue, coefficientValue] {
@@ -198,6 +202,8 @@ final class SettingsWindowController: NSWindowController {
             indented(note("Shown sizes and percents stay the same. Lower values shrink large tiles and grow small ones.")),
             row("Shortcut", shortcutLine()),
             indented(note("Opens the treemap, like a menu bar click. No shortcut until you set one. Delete or Clear turns it off.")),
+            row("Animation", animationToggle),
+            indented(note("A quarter-second move when drilling, going back, or refreshing. Off when Reduce Motion is on. Switching Memory and CPU does not move.")),
             separator(),
             heading("Updates"),
             row("Check", updateToggle),
@@ -407,6 +413,11 @@ final class SettingsWindowController: NSWindowController {
 
     @objc private func updateToggleChanged() {
         settings.checkForUpdates = updateToggle.state == .on
+        emit()
+    }
+
+    @objc private func animationToggleChanged() {
+        settings.animateTreemap = animationToggle.state == .on
         emit()
     }
 

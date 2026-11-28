@@ -68,18 +68,41 @@ public enum TreemapRenderer {
         _ tiles: [DrawTile],
         in context: CGContext,
         canvas: CGSize,
-        dark: Bool
+        dark: Bool,
+        labels: Bool = true
+    ) {
+        draw(
+            tiles.map { TreemapFrame(tile: $0, opacity: 1) },
+            in: context,
+            canvas: canvas,
+            dark: dark,
+            labels: labels
+        )
+    }
+
+    public static func draw(
+        _ frames: [TreemapFrame],
+        in context: CGContext,
+        canvas: CGSize,
+        dark: Bool,
+        labels: Bool
     ) {
         let background: (CGFloat, CGFloat, CGFloat) = dark ? (0.11, 0.11, 0.12) : (0.96, 0.96, 0.95)
         context.setFillColor(red: background.0, green: background.1, blue: background.2, alpha: 1)
         context.fill(CGRect(origin: .zero, size: canvas))
-        for tile in tiles {
+        for frame in frames where frame.opacity > 0.001 {
+            let tile = frame.tile
             let rect = CGRect(x: tile.rect.x, y: tile.rect.y, width: tile.rect.width, height: tile.rect.height)
             guard rect.width > 1, rect.height > 1 else { continue }
+            context.saveGState()
+            context.setAlpha(CGFloat(min(1, max(0, frame.opacity))))
             let rgb = color(for: tile.category)
             context.setFillColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
             context.fill(rect.insetBy(dx: 1, dy: 1))
-            drawLabels(tile, in: rect, context: context)
+            if labels {
+                drawLabels(tile, in: rect, context: context)
+            }
+            context.restoreGState()
         }
     }
 

@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import MemtreeCore
+import QuartzCore
 
 @MainActor
 final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSearchFieldDelegate, NSMenuDelegate {
@@ -55,7 +56,9 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private var syncingPage = false
     var onCanvasArea: ((Double) -> Void)?
     private var areaExponent = TreemapScale.exponent
+    private var animateTreemap = true
     private var loading = false
+    private var animateNextRefresh = true
     private var closed = false
     private var refreshTimer: DispatchSourceTimer?
     private var navigationAccessory: NSTitlebarAccessoryViewController?
@@ -381,7 +384,20 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         Double(canvas.bounds.width * canvas.bounds.height)
     }
 
+    func setAnimateTreemap(_ enabled: Bool) {
+        animateTreemap = enabled
+    }
+
+    private var motionAllowed: Bool {
+        TreemapMotion.plays(
+            enabled: animateTreemap,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            kind: .refresh
+        )
+    }
+
     func applyLayout(_ settings: AppSettings, resetPage: Bool) {
+        animateTreemap = settings.animateTreemap
         areaExponent = TreemapScale.clamped(settings.areaExponent)
         dynamicPageCount = settings.dynamicPageCount
         pageCoefficient = TreemapCount.clampedCoefficient(settings.pageCoefficient)
@@ -766,14 +782,17 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         groups = snapshot.groups
         baseline = snapshot.baseline
         if visible {
-            redraw()
+            let kind: TreemapMotion.Kind? = animateNextRefresh && motionAllowed ? .refresh : nil
+            animateNextRefresh = true
+            redraw(motion: kind)
         } else if listVisible {
+            animateNextRefresh = true
             refreshDetail()
         }
         pending?()
     }
 
-    private func redraw() {
+    private func redraw(motion: TreemapMotion.Kind? = nil, anchor: TreemapRect? = nil) {
         let items = TreemapPaging.items(groups: groups, mode: mode)
         let page = TreemapPaging.page(items: items, offset: offset, pageSize: pageSize)
         if page.isEmpty, offset > 0 {
@@ -782,7 +801,14 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             return
         }
         let total = items.reduce(0) { $0 + $1.value }
-        canvas.update(page: page, mode: mode, total: total, exponent: areaExponent)
+        canvas.update(
+            page: page,
+            mode: mode,
+            total: total,
+            exponent: areaExponent,
+            motion: motion,
+            anchor: anchor
+        )
         refreshDetail()
         backButton.isEnabled = offset > 0
         rebuildCrumbs()
@@ -1098,33 +1124,38 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     @discardableResult
     private func stepForward() -> Bool {
         if detailWindow?.isVisible == true { return false }
+        let anchor = canvas.otherTileRect()
         guard nav.goForward() else { return false }
-        redraw()
+        redraw(motion: motionAllowed ? .drill : nil, anchor: anchor)
         return true
     }
 
     @objc private func goBack() {
         guard nav.goBack() else { return }
-        redraw()
+        redraw(motion: motionAllowed ? .back : nil)
     }
 
     @objc private func crumbTapped(_ sender: NSButton) {
+        let forward = sender.tag > offset
+        let anchor = forward ? canvas.otherTileRect() : nil
         nav.jump(to: sender.tag)
-        redraw()
+        redraw(motion: motionAllowed ? (forward ? .drill : .back) : nil, anchor: anchor)
     }
 
     @objc private func modeChanged() {
         mode = modeControl.selectedSegment == 1 ? .cpu : .memory
         nav.reset()
         if mode == .cpu, baseline == nil {
+            animateNextRefresh = false
             reload(waitIfNeeded: true)
         }
         redraw()
     }
 
     private func drill() {
+        let anchor = canvas.otherTileRect()
         nav.drill()
-        redraw()
+        redraw(motion: motionAllowed ? .drill : nil, anchor: anchor)
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) {
@@ -1145,6 +1176,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             return
         }
         closed = true
+        canvas.stopMotion()
         refreshTimer?.cancel()
         refreshTimer = nil
         hoverTip.hide()
@@ -1313,48 +1345,135 @@ final class TreemapCanvasView: NSView {
     private var lastCanvasSize: CGSize = .zero
     private var page: [TreemapItem] = []
     private var tiles: [DrawTile] = []
+    private var painted: [DrawTile] = []
     private var mode: TreemapMode = .memory
     private var exponent = TreemapScale.exponent
     private var hoveredID: String?
     private var pinnedID: String?
+    private var motion: Motion?
+    private var motionProgress: Double = 0
+    // The display link is created and invalidated on the main thread. deinit is nonisolated.
+    nonisolated(unsafe) private var motionLink: CADisplayLink?
+    private let motionTarget = MotionLinkTarget()
+
+    private struct Motion {
+        var from: [DrawTile]
+        var to: [DrawTile]
+        var kind: TreemapMotion.Kind
+        var anchor: TreemapRect?
+        var started: CFTimeInterval
+    }
 
     override var isFlipped: Bool { false }
 
-    func update(page: [TreemapItem], mode: TreemapMode, total: Double, exponent: Double = TreemapScale.exponent) {
+    deinit {
+        motionLink?.invalidate()
+    }
+
+    func otherTileRect() -> TreemapRect? {
+        displayedTiles().first { $0.isOther }?.rect
+    }
+
+    func stopMotion() {
+        motion = nil
+        motionProgress = 0
+        motionLink?.invalidate()
+        motionLink = nil
+    }
+
+    func update(
+        page: [TreemapItem],
+        mode: TreemapMode,
+        total: Double,
+        exponent: Double = TreemapScale.exponent,
+        motion kind: TreemapMotion.Kind? = nil,
+        anchor: TreemapRect? = nil
+    ) {
         self.page = page
         self.mode = mode
         self.exponent = TreemapScale.clamped(exponent)
         _ = total
-        relayout()
+        let next = layoutTiles()
+        let from = displayedTiles()
+        if let kind, TreemapMotion.needsMotion(from: from, to: next) {
+            let resolved: TreemapRect?
+            switch kind {
+            case .drill:
+                resolved = anchor
+            case .back:
+                resolved = next.first { $0.isOther }?.rect ?? anchor
+            case .refresh:
+                resolved = nil
+            }
+            motion = Motion(from: from, to: next, kind: kind, anchor: resolved, started: 0)
+            motionProgress = 0
+            startLink()
+        } else {
+            stopMotion()
+            tiles = next
+            painted = next
+        }
         needsDisplay = true
     }
 
     override func layout() {
         super.layout()
-        relayout()
+        let next = layoutTiles()
+        if var motion {
+            motion.to = next
+            if motion.kind == .back {
+                motion.anchor = next.first { $0.isOther }?.rect ?? motion.anchor
+            }
+            self.motion = motion
+        } else {
+            tiles = next
+            painted = next
+        }
         needsDisplay = true
         guard bounds.size != lastCanvasSize else { return }
         lastCanvasSize = bounds.size
         onCanvasResize?()
     }
 
-    private func relayout() {
-        guard bounds.width > 1, bounds.height > 1 else {
-            tiles = []
-            return
-        }
-        tiles = TreemapRenderer.tiles(
+    private func layoutTiles() -> [DrawTile] {
+        guard bounds.width > 1, bounds.height > 1 else { return [] }
+        return TreemapRenderer.tiles(
             page: page,
             mode: mode,
             in: TreemapRect(x: 0, y: 0, width: Double(bounds.width), height: Double(bounds.height)),
             exponent: exponent
         )
-        if let hoveredID, !tiles.contains(where: { $0.id == hoveredID }) {
-            self.hoveredID = nil
+    }
+
+    private func displayedTiles() -> [DrawTile] {
+        painted.isEmpty ? tiles : painted
+    }
+
+    private func startLink() {
+        guard motionLink == nil else { return }
+        motionTarget.view = self
+        let link = displayLink(target: motionTarget, selector: #selector(MotionLinkTarget.step(_:)))
+        link.add(to: .main, forMode: .common)
+        motionLink = link
+    }
+
+    fileprivate func stepAnimation(timestamp: CFTimeInterval) {
+        guard var motion else {
+            stopMotion()
+            return
         }
-        if let pinnedID, !tiles.contains(where: { $0.id == pinnedID }) {
-            self.pinnedID = nil
+        if motion.started == 0 {
+            motion.started = timestamp
+            self.motion = motion
         }
+        let progress = min(1, (timestamp - motion.started) / TreemapMotion.duration)
+        motionProgress = progress
+        if TreemapMotion.isFinished(progress) {
+            tiles = motion.to
+            painted = motion.to
+            stopMotion()
+        }
+        needsDisplay = true
     }
 
     func pin(_ id: String?) {
@@ -1364,7 +1483,7 @@ final class TreemapCanvasView: NSView {
 
     func hoveredTile() -> DrawTile? {
         guard let hoveredID else { return nil }
-        return tiles.first { $0.id == hoveredID }
+        return displayedTiles().first { $0.id == hoveredID }
     }
 
     func clearHover() {
@@ -1376,9 +1495,33 @@ final class TreemapCanvasView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        if tiles.isEmpty { relayout() }
+        if tiles.isEmpty, motion == nil { 
+            let laid = layoutTiles()
+            tiles = laid
+            painted = laid
+        }
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        TreemapRenderer.draw(tiles, in: context, canvas: bounds.size, dark: dark)
+        if let motion {
+            let progress = motion.started == 0 ? 0 : motionProgress
+            let frames = TreemapMotion.frames(
+                from: motion.from,
+                to: motion.to,
+                progress: progress,
+                kind: motion.kind,
+                anchor: motion.anchor
+            )
+            TreemapRenderer.draw(
+                frames,
+                in: context,
+                canvas: bounds.size,
+                dark: dark,
+                labels: TreemapMotion.showsLabels(progress: progress)
+            )
+            painted = frames.filter { $0.opacity > 0.05 }.map(\.tile)
+        } else {
+            TreemapRenderer.draw(tiles, in: context, canvas: bounds.size, dark: dark)
+            painted = tiles
+        }
         mark(pinnedID, in: context)
         if hoveredID != pinnedID {
             mark(hoveredID, in: context)
@@ -1444,7 +1587,7 @@ final class TreemapCanvasView: NSView {
     }
 
     private func tile(at point: CGPoint) -> DrawTile? {
-        tiles.first { tile in
+        displayedTiles().first { tile in
             CGRect(x: tile.rect.x, y: tile.rect.y, width: tile.rect.width, height: tile.rect.height).contains(point)
         }
     }
@@ -1730,6 +1873,18 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
             return meter.aggregate.map { "\(meter.primary)  \($0)" } ?? meter.primary
         default:
             return text(node, column: column)
+        }
+    }
+}
+
+private final class MotionLinkTarget: NSObject {
+    weak var view: TreemapCanvasView?
+
+    @objc func step(_ link: CADisplayLink) {
+        let timestamp = link.timestamp
+        let view = view
+        MainActor.assumeIsolated {
+            view?.stepAnimation(timestamp: timestamp)
         }
     }
 }

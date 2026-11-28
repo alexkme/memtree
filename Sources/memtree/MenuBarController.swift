@@ -367,6 +367,7 @@ final class MenuBarController: NSObject {
             scheduleUITimer()
         }
         refreshMenu()
+        treemap?.setAnimateTreemap(next.animateTreemap)
         if layoutChanged {
             treemap?.applyLayout(next, resetPage: resetPage)
         }
