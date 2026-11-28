@@ -32,7 +32,9 @@ The executable is `windows\build\memtree.exe`. The build uses the static CRT, Un
 
 Launch `memtree.exe` with no arguments to run the tray app. A second launch opens the treemap in the instance that is already running.
 
-Left-click the tray icon to toggle the treemap. Right-click for the menu: Open Treemap, Memory % or CPU %, Start at login, About, and Quit. The treemap closes on Esc or when it loses focus. Double-click a tile to open that app's processes. Click **Other** for the next page of 20. Backspace, the mouse back button, or the breadcrumb (`All apps > Other (21-40) > Chrome`) goes up. `M` and `C` switch the metric. Ctrl+F filters by name or PID.
+Windows 11 hides new tray icons. If the icon does not appear, turn it on under Settings, Personalization, Taskbar, Other system tray icons, memtree.
+
+Left-click the tray icon to toggle the treemap. Right-click for Open Treemap, Refresh Now, Display: Memory % or CPU %, Settings, Start at login, About, and Quit. The treemap is a borderless popup anchored to the tray icon. It closes on Esc or when it loses focus. Double-click an app tile for its process list. Double-click **Other** for the next page of 20. Backspace, the mouse back button, or the breadcrumb goes up, with a short zoom. `M` and `C` switch the metric. Ctrl+F filters by name or PID. Double-click a process row for its details. Quit asks, then closes the process's windows (or terminates it). Force Quit terminates it immediately.
 
 ```bat
 memtree --version
@@ -40,32 +42,52 @@ memtree status
 memtree --json status
 memtree top [--mem|--cpu]
 memtree open treemap [mem|cpu]
+memtree start
+memtree install-autostart
+memtree uninstall-autostart
 memtree --help
 ```
 
-Settings (display mode and window size) are stored in `HKCU\Software\memtree`. Start at login writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\memtree`. History samples are stored in `%LOCALAPPDATA%\memtree\history.bin`.
+The executable stays `asInvoker`, so `status` and `top` run in the current console without a UAC prompt. From a normal terminal many system processes are unreadable and count as 0. `top` prints that count only when it is greater than zero.
 
-While the treemap is hidden the app samples system memory and CPU every 2 seconds. While it is visible, process tiles refresh every second. The Direct2D render target is released when the window closes.
+To read those processes, install a logon task from an elevated terminal:
+
+```bat
+memtree install-autostart
+```
+
+The task is named `memtree`, runs as the current user at logon with highest privileges, and does not show a UAC prompt at login. `memtree start` runs that task when it exists, so the tray starts elevated without a prompt. Otherwise `start` launches this copy normally. **Start at login** in the tray menu toggles the same task. Any old `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\memtree` value is removed. Creating or deleting the task requires an elevated terminal. If it is not elevated, the command prints the failure and exits 1.
+
+Settings (display mode, window size, and the update-check placeholder) are stored in `HKCU\Software\memtree`. History samples are stored in `%LOCALAPPDATA%\memtree\history.bin`.
+
+While the treemap, process list, inspector, and settings are all closed, the app samples system memory and CPU every 2 seconds and releases the Direct2D devices and process caches. Opening any of those windows refreshes processes every second.
 
 ## What works
 
 - Tray icon with the memory or CPU percent, redrawn for the current small-icon DPI, and restored after Explorer restarts
 - Tooltip: `Memory 12.3 / 31.6 GB (39%)  CPU 4%  Commit 18.0 / 36.0 GB`
-- Squarified treemap of the top 20 executable groups plus Other, with drill-down to one tile per PID
+- Squarified treemap of the top 20 groups plus Other, colored like the macOS categories, with hover, tooltips, and a 200 ms drill animation
+- Process list (Name, PID, User, Memory, CPU, Elapsed) with header sorting, Quit, and Force Quit
+- Inspector for one process: general details and a memory tab
+- Settings for the display mode, the logon task, and an update-check placeholder
 - Private working set (`PrivateWorkingSetSize`, then `PrivateUsage`, then working set) and CPU from `GetProcessTimes` divided by the logical processor count
+- `SeDebugPrivilege` when the process is allowed to enable it, so an elevated tray can read nearly every process
 - Groups merged by executable name, labeled with the version-info FileDescription when it is available
 - In-memory history: 1,440 one-minute samples and 2,016 five-minute averages, saved every 10 minutes and on exit
-- Single-instance mutex `Local\memtree-single-instance`
-- CLI status, top 20, JSON status, version, and `open treemap`
+- Single-instance mutex `Local\memtree-single-instance`, visible across medium and high integrity
+- CLI status, top 20, JSON status, version, `open treemap`, `start`, and the autostart task commands
 
 ## Gaps compared with macOS
 
-- No process tree, inspector, quit or force-quit, arguments, or open-files view
-- No `tree`, `history`, `start`/`stop`, `update-check`, or `top --group` commands
+- The process list is flat. It does not indent child processes or show an aggregate such as `727 MB (6.4 GB)`
+- The inspector has General and Memory only. There is no Statistics tab, open-files list, or Sample button. Command lines for 32-bit processes are empty
+- Settings is the display mode, the logon task, and an update-check placeholder. There is no tile editor, area curve, shortcut, or animation toggle
+- No `tree`, `history`, `stop`, or `top --group` commands. `update-check` is a saved checkbox and does not contact the network
 - No history chart. Samples are recorded, but nothing draws them
-- No memory pressure or swap. Commit charge is shown instead of Activity Monitor's app/wired/compressed split
-- No global hotkey, treemap animation, area curve, dynamic page size, or per-column process list
-- Grouping is by executable name (`chrome.exe`), not by app bundle, helper, or virtual machine
+- No memory pressure or swap. Commit charge is shown instead of Activity Monitor's app, wired, and compressed split
+- No global hotkey or dynamic page size
+- Grouping is by executable name, with a category for browsers, developer tools, VMs, and system processes. It is not an app-bundle or helper-process grouping
 - Search matches the display name and PID only
-- The first CPU sample is blank until a second snapshot arrives
-- Per-process memory is the private working set, not `phys_footprint`
+- Per-process memory is the private working set, not `phys_footprint`. The treemap total is that sum, so it can sit below the system "used" figure, which includes cache
+- Without the elevated logon task, protected and other-user processes stay unreadable. Even elevated, a few PPL processes can still fail
+- The first tray CPU sample is primed at startup. A brand-new `top` still needs its own second sample, which the command takes before it prints
