@@ -198,6 +198,36 @@ final class ProcessOriginTests: XCTestCase {
         XCTAssertEqual(ProcessOriginLogic.listeningPorts(from: nil), .unavailable)
     }
 
+    func testParentLookupFallsBackToSysctl() {
+        XCTAssertEqual(
+            ProcessParentLookup.resolve(libproc: nil, sysctl: ProcessParentInfo(name: "launchd", ppid: 0))?.name,
+            "launchd"
+        )
+        XCTAssertEqual(
+            ProcessParentLookup.resolve(
+                libproc: ProcessParentInfo(name: "node", ppid: 1),
+                sysctl: ProcessParentInfo(name: "other", ppid: 2)
+            )?.name,
+            "node"
+        )
+        XCTAssertNil(ProcessParentLookup.resolve(libproc: nil, sysctl: nil))
+    }
+
+    func testCLIWithoutABundleIsADash() {
+        XCTAssertEqual(ResponsibleAppText.display(readFailed: false, bundle: nil, subjectIsApp: false), .none)
+        XCTAssertEqual(ResponsibleAppText.display(readFailed: true, bundle: nil, subjectIsApp: false), .none)
+        XCTAssertEqual(OriginText.none.display, "—")
+        XCTAssertEqual(ResponsibleAppText.display(readFailed: true, bundle: nil, subjectIsApp: true), .unavailable)
+        XCTAssertEqual(ResponsibleAppText.display(readFailed: false, bundle: "Cursor", subjectIsApp: false), .value("Cursor"))
+    }
+
+    func testCurrentProcessReachesLaunchd() {
+        let origin = ProcessOriginReader.read(pid: getpid(), files: [])
+        XCTAssertFalse(origin.parentsUnreadable, "parents \(origin.parents)")
+        XCTAssertEqual(origin.parents.last?.pid, 1)
+        XCTAssertNotEqual(origin.responsibleName, .unavailable)
+    }
+
     func testCurrentProcessOriginDoesNotFailTheRead() {
         let origin = ProcessOriginReader.read(pid: getpid(), files: [])
         switch origin.workingDirectory {

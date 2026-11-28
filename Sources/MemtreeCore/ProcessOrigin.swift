@@ -73,6 +73,33 @@ public struct ProcessOrigin: Equatable, Sendable {
     }
 }
 
+public struct ProcessParentInfo: Equatable, Sendable {
+    public var name: String
+    public var ppid: Int32
+
+    public init(name: String, ppid: Int32) {
+        self.name = name
+        self.ppid = ppid
+    }
+}
+
+public enum ProcessParentLookup {
+    /// libproc first. `sysctl` `KERN_PROC_PID` only when libproc cannot read the process.
+    public static func resolve(libproc: ProcessParentInfo?, sysctl: ProcessParentInfo?) -> ProcessParentInfo? {
+        libproc ?? sysctl
+    }
+}
+
+public enum ResponsibleAppText {
+    /// A bundle name is shown. No app bundle is an em dash, including a CLI whose
+    /// responsibility cannot be read. Unavailable is only for an app we could not read.
+    public static func display(readFailed: Bool, bundle: String?, subjectIsApp: Bool) -> OriginText {
+        if let bundle, !bundle.isEmpty { return .value(bundle) }
+        if readFailed && subjectIsApp { return .unavailable }
+        return .none
+    }
+}
+
 public enum ProcessOriginLogic {
     public static let launchdPID: Int32 = 1
     public static let serviceNameKey = "XPC_SERVICE_NAME"
@@ -183,13 +210,24 @@ public enum ProcessOriginReader {
         let label = parentIsLaunchd
             ? ProcessOriginLogic.labelRead(environment: ProcessArguments.environment(pid: pid))
             : ProcessOriginLogic.LabelRead.none
-        let responsible = responsibleApp(pid: pid)
+        let subjectPath = executablePath(pid)
+        let subjectIsApp = ProcessOriginLogic.bundleName(subjectPath, extension: "app") != nil
+        let responsible = responsiblePID(for: pid)
+        let bundle = responsible.flatMap { appBundleName(pid: $0) }
+        let responsibleName = ResponsibleAppText.display(
+            readFailed: responsible == nil,
+            bundle: bundle,
+            subjectIsApp: subjectIsApp
+        )
         return ProcessOrigin(
             workingDirectory: workingDirectory(pid: pid),
             parents: walked.chain,
             parentsUnreadable: !bsdOK || walked.unreadable,
-            responsiblePID: responsible?.pid,
-            responsibleName: responsible?.name ?? .unavailable,
+            responsiblePID: {
+                if case .value = responsibleName { return responsible }
+                return nil
+            }(),
+            responsibleName: responsibleName,
             launchd: ProcessOriginLogic.launchdField(parentIsLaunchd: parentIsLaunchd, label: label),
             tty: bsdOK ? controlTTY(bsd) : .unavailable,
             listeningPorts: ProcessOriginLogic.listeningPorts(from: files)
@@ -210,13 +248,50 @@ public enum ProcessOriginReader {
     }
 
     private static func lookup(_ pid: Int32) -> (name: String, ppid: Int32)? {
+        guard let info = ProcessParentLookup.resolve(libproc: libprocIdentity(pid), sysctl: sysctlIdentity(pid)) else {
+            return nil
+        }
+        return (info.name, info.ppid)
+    }
+
+    /// Full BSD info, then the short info. `PROC_PIDTBSDINFO` fails for launchd.
+    private static func libprocIdentity(_ pid: Int32) -> ProcessParentInfo? {
         var bsd = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, size) > 0 else { return nil }
-        var name = ProcessInspector.processName(pid)
-        if name.isEmpty { name = text(bsd.pbi_comm) }
-        if name.isEmpty { name = text(bsd.pbi_name) }
-        return (name, Int32(bsd.pbi_ppid))
+        if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, size) > 0 {
+            return ProcessParentInfo(
+                name: preferredName(pid: pid, comm: text(bsd.pbi_comm), alt: text(bsd.pbi_name)),
+                ppid: Int32(bsd.pbi_ppid)
+            )
+        }
+        var shortInfo = proc_bsdshortinfo()
+        let shortSize = Int32(MemoryLayout<proc_bsdshortinfo>.stride)
+        if proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &shortInfo, shortSize) > 0 {
+            return ProcessParentInfo(
+                name: preferredName(pid: pid, comm: text(shortInfo.pbsi_comm), alt: ""),
+                ppid: Int32(shortInfo.pbsi_ppid)
+            )
+        }
+        return nil
+    }
+
+    private static func sysctlIdentity(_ pid: Int32) -> ProcessParentInfo? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        guard info.kp_proc.p_pid == pid else { return nil }
+        return ProcessParentInfo(
+            name: preferredName(pid: pid, comm: text(info.kp_proc.p_comm), alt: ""),
+            ppid: info.kp_eproc.e_ppid
+        )
+    }
+
+    private static func preferredName(pid: Int32, comm: String, alt: String) -> String {
+        let fromProc = ProcessInspector.processName(pid)
+        if !fromProc.isEmpty { return fromProc }
+        if !comm.isEmpty { return comm }
+        return alt
     }
 
     private static func workingDirectory(pid: Int32) -> OriginText {
@@ -234,25 +309,32 @@ public enum ProcessOriginReader {
         return ProcessOriginLogic.tty(hasControlTerminal: true, deviceName: name)
     }
 
-    private static func responsibleApp(pid: Int32) -> (pid: Int32, name: OriginText)? {
-        var responsible: Int32 = 0
-        guard responsibilityGetPID(pid, &responsible) == 0, responsible > 0 else { return nil }
-        let name = applicationName(pid: responsible)
-        return (responsible, name.isEmpty ? .unavailable : .value(name))
+    /// Current macOS returns the responsible pid. Older systems return 0 and write the pointer.
+    private static func responsiblePID(for pid: Int32) -> Int32? {
+        var out: Int32 = 0
+        let result = responsibilityGetPID(pid, &out)
+        if result > 0 { return result }
+        if result == 0, out > 0 { return out }
+        return nil
     }
 
-    private static func applicationName(pid: Int32) -> String {
-        if let app = NSRunningApplication(processIdentifier: pid),
-           let localized = app.localizedName, !localized.isEmpty {
-            return localized
-        }
-        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+    private static func executablePath(_ pid: Int32) -> String {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        if length > 0 {
-            let path = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-            if let app = ProcessOriginLogic.bundleName(path, extension: "app") { return app }
+        guard length > 0 else { return "" }
+        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    /// The `.app` bundle name only. A CLI executable is not a responsible app.
+    private static func appBundleName(pid: Int32) -> String? {
+        if let app = NSRunningApplication(processIdentifier: pid),
+           app.bundleURL?.pathExtension == "app",
+           let name = app.bundleURL?.deletingPathExtension().lastPathComponent,
+           !name.isEmpty {
+            return name
         }
-        return ProcessInspector.processName(pid)
+        let path = executablePath(pid)
+        return ProcessOriginLogic.bundleName(path, extension: "app")
     }
 
     private static func text<T>(_ value: T) -> String {
