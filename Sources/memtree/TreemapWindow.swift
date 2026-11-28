@@ -13,6 +13,8 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private let modeControl = NSSegmentedControl(labels: ["Memory", "CPU"], trackingMode: .selectOne, target: nil, action: nil)
     private let searchButton = NSButton()
     private let settingsButton = NSButton()
+    private let burstButton = NSButton()
+    private var burstEnabled = false
     var onShowSettings: (() -> Void)?
     private let searchPanel = NSView()
     private let searchBox = SearchChrome()
@@ -192,6 +194,12 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         installTitlebar()
         installSearch()
         rebuildCrumbs()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(occlusionChanged(_:)),
+            name: NSWindow.didChangeOcclusionStateNotification,
+            object: window
+        )
     }
 
     private func installTitlebar() {
@@ -219,17 +227,32 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         leadingAccessory.isHidden = true
         navigationAccessory = leadingAccessory
 
-        let clusterWidth = ceil(max(modeControl.intrinsicContentSize.width, modeControl.fittingSize.width) + 12)
+        burstButton.image = NSImage(systemSymbolName: "flame", accessibilityDescription: "Burst")
+        burstButton.imagePosition = .imageOnly
+        burstButton.bezelStyle = .texturedRounded
+        burstButton.setButtonType(.pushOnPushOff)
+        burstButton.controlSize = .small
+        burstButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        burstButton.target = self
+        burstButton.action = #selector(toggleBurst)
+        burstButton.translatesAutoresizingMaskIntoConstraints = false
+        updateBurstButton()
+        let burstWidth: CGFloat = 28
+        let clusterWidth = ceil(max(modeControl.intrinsicContentSize.width, modeControl.fittingSize.width) + burstWidth + 16)
         let trailing = NSView(frame: NSRect(x: 0, y: 0, width: clusterWidth, height: 22))
         trailing.translatesAutoresizingMaskIntoConstraints = false
         let trailingGap = NSView()
         trailingGap.translatesAutoresizingMaskIntoConstraints = false
+        trailing.addSubview(burstButton)
         trailing.addSubview(modeControl)
         trailing.addSubview(trailingGap)
         NSLayoutConstraint.activate([
             trailing.heightAnchor.constraint(equalToConstant: 22),
             trailing.widthAnchor.constraint(equalToConstant: clusterWidth),
-            modeControl.leadingAnchor.constraint(equalTo: trailing.leadingAnchor),
+            burstButton.leadingAnchor.constraint(equalTo: trailing.leadingAnchor),
+            burstButton.centerYAnchor.constraint(equalTo: trailing.centerYAnchor),
+            burstButton.widthAnchor.constraint(equalToConstant: burstWidth),
+            modeControl.leadingAnchor.constraint(equalTo: burstButton.trailingAnchor, constant: 4),
             modeControl.centerYAnchor.constraint(equalTo: trailing.centerYAnchor),
             trailingGap.leadingAnchor.constraint(equalTo: modeControl.trailingAnchor),
             trailingGap.trailingAnchor.constraint(equalTo: trailing.trailingAnchor),
@@ -746,15 +769,53 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         columnStore.save(ProcessListColumnLayout(order: order, widths: widths))
     }
 
+    private var windowIsOnScreen: Bool {
+        guard let window, window.isVisible, !window.isMiniaturized else { return false }
+        return window.occlusionState.contains(.visible)
+    }
+
     private func scheduleRefresh() {
         refreshTimer?.cancel()
+        refreshTimer = nil
+        guard !closed else { return }
+        let sampling = BurstRefresh.isSampling(enabled: burstEnabled, windowVisible: windowIsOnScreen)
+        if burstEnabled && !sampling { return }
+        let seconds = sampling ? Int(BurstRefresh.interval) : 4
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + .seconds(4), repeating: .seconds(4), leeway: .milliseconds(500))
+        timer.schedule(deadline: .now() + .seconds(seconds), repeating: .seconds(seconds), leeway: .milliseconds(200))
         timer.setEventHandler { [weak self] in
             self?.reload(waitIfNeeded: false)
         }
         timer.resume()
         refreshTimer = timer
+    }
+
+    @objc private func toggleBurst() {
+        burstEnabled.toggle()
+        updateBurstButton()
+        scheduleRefresh()
+        if BurstRefresh.isSampling(enabled: burstEnabled, windowVisible: windowIsOnScreen) {
+            reload(waitIfNeeded: false)
+        }
+    }
+
+    private func updateBurstButton() {
+        burstButton.state = burstEnabled ? .on : .off
+        burstButton.image = NSImage(
+            systemSymbolName: burstEnabled ? "flame.fill" : "flame",
+            accessibilityDescription: burstEnabled ? "Burst on" : "Burst"
+        )
+        burstButton.contentTintColor = burstEnabled ? .systemOrange : .secondaryLabelColor
+        burstButton.toolTip = burstEnabled
+            ? "Burst is on. Refreshing every second. Click to stop."
+            : "Burst. Refresh every second while this window is on screen."
+    }
+
+    @objc private func occlusionChanged(_ notification: Notification) {
+        guard burstEnabled, (notification.object as? NSWindow) === window else { return }
+        let resume = windowIsOnScreen && refreshTimer == nil
+        scheduleRefresh()
+        if resume { reload(waitIfNeeded: false) }
     }
 
     private func reload(waitIfNeeded: Bool) {
@@ -1158,6 +1219,17 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         redraw(motion: motionAllowed ? .drill : nil, anchor: anchor)
     }
 
+    func windowDidMiniaturize(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window, burstEnabled else { return }
+        scheduleRefresh()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window, burstEnabled else { return }
+        scheduleRefresh()
+        if windowIsOnScreen { reload(waitIfNeeded: false) }
+    }
+
     func windowDidEnterFullScreen(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         window?.collectionBehavior.remove(.moveToActiveSpace)
@@ -1176,6 +1248,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             return
         }
         closed = true
+        burstEnabled = false
         canvas.stopMotion()
         refreshTimer?.cancel()
         refreshTimer = nil
