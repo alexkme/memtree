@@ -173,7 +173,7 @@ memtree://tree
 memtree://tree/123
 ```
 
-`memtree open treemap [mem|cpu]` and `memtree open tree [PID]` open those links, and start the app if it is not running. `mem` is the memory treemap. A path memtree does not understand, or a PID that is not running, opens the memory treemap and says nothing.
+`memtree open treemap [mem|cpu]` and `memtree open tree [PID]` open those links, and start the app if it is not running. `mem` is the memory treemap. A path memtree does not understand opens the memory treemap and says nothing. `memtree://tree/PID` opens the full process list, expands that process's ancestors, and selects it. A PID that is not running still opens the full list.
 
 ## History
 

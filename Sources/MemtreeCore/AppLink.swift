@@ -42,6 +42,25 @@ public enum AppLink: Equatable, Sendable {
     }
 }
 
+/// `memtree://tree/<PID>` keeps the full process list. A known PID is selected.
+/// An unknown PID still opens the full list, with nothing selected.
+public struct ProcessListLinkTarget: Equatable, Sendable {
+    public var selectPID: Int32?
+
+    public init(selectPID: Int32?) {
+        self.selectPID = selectPID
+    }
+}
+
+public enum ProcessListLink {
+    public static func target(pid: Int32?, knownPIDs: Set<Int32>) -> ProcessListLinkTarget {
+        guard let pid, knownPIDs.contains(pid) else {
+            return ProcessListLinkTarget(selectPID: nil)
+        }
+        return ProcessListLinkTarget(selectPID: pid)
+    }
+}
+
 public struct AppLinkOpener: Sendable {
     public var open: @Sendable (URL) -> Bool
 

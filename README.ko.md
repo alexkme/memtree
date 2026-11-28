@@ -173,7 +173,7 @@ memtree://tree
 memtree://tree/123
 ```
 
-`memtree open treemap [mem|cpu]`와 `memtree open tree [PID]`는 이 링크를 엽니다. 앱이 꺼져 있으면 실행합니다. `mem`은 메모리 기준 트리맵입니다. 알 수 없는 경로나 실행 중이 아닌 PID는 아무 말도 없이 메모리 트리맵을 엽니다.
+`memtree open treemap [mem|cpu]`와 `memtree open tree [PID]`는 이 링크를 엽니다. 앱이 꺼져 있으면 실행합니다. `mem`은 메모리 기준 트리맵입니다. 알 수 없는 경로는 아무 말도 없이 메모리 트리맵을 엽니다. `memtree://tree/PID`는 전체 프로세스 목록을 열고, 그 프로세스의 조상을 펼친 뒤 선택합니다. 실행 중이 아닌 PID도 전체 목록을 엽니다.
 
 ## 기록
 

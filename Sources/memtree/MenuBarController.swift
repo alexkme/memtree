@@ -309,9 +309,7 @@ final class MenuBarController: NSObject {
     }
 
     private func showProcessList(pid: Int32?) {
-        ensureTreemap().openLinkedProcessList(pid: pid) { [weak self] in
-            self?.showTreemap(cpu: false)
-        }
+        ensureTreemap().openLinkedProcessList(pid: pid)
     }
 
     private func ensureTreemap() -> TreemapWindowController {

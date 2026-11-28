@@ -114,21 +114,15 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         }
     }
 
-    /// Opens the process list. A PID that is not in the snapshot calls `missing` and leaves the list alone.
-    func openLinkedProcessList(pid: Int32?, missing: @escaping () -> Void) {
+    /// Opens the full process list. A known PID is expanded through its ancestors and selected.
+    /// An unknown PID still opens the full list.
+    func openLinkedProcessList(pid: Int32?) {
         let deliver = { [weak self] in
             guard let self else { return }
-            if let pid {
-                guard let group = self.groups.first(where: { $0.members.contains { $0.pid == pid } }) else {
-                    missing()
-                    return
-                }
-                self.detailGroupID = group.id
-                self.pinnedPID = pid
-            } else {
-                self.detailGroupID = Self.allProcessesGroupID
-                self.pinnedPID = nil
-            }
+            let known = Set(self.groups.flatMap { $0.members.map(\.pid) })
+            let target = ProcessListLink.target(pid: pid, knownPIDs: known)
+            self.detailGroupID = Self.allProcessesGroupID
+            self.pinnedPID = target.selectPID
             self.refreshDetail(bringForward: true)
         }
         if !groups.isEmpty {

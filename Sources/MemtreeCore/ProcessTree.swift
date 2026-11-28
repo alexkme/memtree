@@ -150,6 +150,21 @@ public enum ProcessTree {
         return expanded
     }
 
+    /// Ancestors from the root down to the parent of `pid`. Nil when `pid` is not in the tree.
+    /// An empty array means the process is a root, so nothing needs expanding.
+    public static func ancestorPIDs(of pid: Int32, in nodes: [ProcessTreeNode]) -> [Int32]? {
+        func walk(_ nodes: [ProcessTreeNode], chain: [Int32]) -> [Int32]? {
+            for node in nodes {
+                if node.member.pid == pid { return chain }
+                if let found = walk(node.children, chain: chain + [node.member.pid]) {
+                    return found
+                }
+            }
+            return nil
+        }
+        return walk(nodes, chain: [])
+    }
+
     public static func expandablePIDs(_ nodes: [ProcessTreeNode]) -> Set<Int32> {
         var ids = Set<Int32>()
         func walk(_ nodes: [ProcessTreeNode]) {

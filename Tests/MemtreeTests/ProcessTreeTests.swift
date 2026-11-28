@@ -189,6 +189,24 @@ final class ProcessTreeTests: XCTestCase {
         XCTAssertEqual(ProcessTree.expandablePIDs(filtered), [1, 2])
     }
 
+    func testAncestorPIDsExpandTheChainToAProcess() {
+        let roots = ProcessTree.build([
+            member(1, ppid: 0, name: "launchd"),
+            member(2, ppid: 1, name: "node"),
+            member(3, ppid: 2, name: "worker")
+        ], sort: MemberSort(order: .memory, ascending: false))
+        XCTAssertEqual(ProcessTree.ancestorPIDs(of: 3, in: roots), [1, 2])
+        XCTAssertEqual(ProcessTree.ancestorPIDs(of: 1, in: roots), [])
+        XCTAssertNil(ProcessTree.ancestorPIDs(of: 9, in: roots))
+    }
+
+    func testTreeLinkKeepsTheFullListAndSelectsAKnownPID() {
+        let known: Set<Int32> = [1, 2, 3]
+        XCTAssertEqual(ProcessListLink.target(pid: nil, knownPIDs: known).selectPID, nil)
+        XCTAssertEqual(ProcessListLink.target(pid: 3, knownPIDs: known).selectPID, 3)
+        XCTAssertEqual(ProcessListLink.target(pid: 9, knownPIDs: known).selectPID, nil)
+    }
+
     private func member(
         _ pid: Int32,
         ppid: Int32,
