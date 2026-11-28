@@ -42,6 +42,9 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private var detailSort = MemberSort.matching(.memory)
     private var detailSortPinned = false
     private var detailWindow: NSWindow?
+    private let detailEmpty = NSTextField(labelWithString: "No processes left")
+    private var vacancySchedule = ProcessListCloseSchedule.idle
+    private var vacancyTimer: DispatchSourceTimer?
     private var hoverScreenPoint: NSPoint?
     private var detailGroupID: String?
     private var pinnedPID: Int32?
@@ -545,7 +548,11 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
 
     func controlTextDidChange(_ notification: Notification) {
         if (notification.object as? NSSearchField) === detailSearch {
-            detailQuery = detailSearch.stringValue
+            let next = detailSearch.stringValue
+            if next != detailQuery {
+                detailQuery = next
+                applyCloseCommand(vacancySchedule.cancelForUser())
+            }
             refreshDetail()
             return
         }
@@ -570,6 +577,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             detailWindow?.makeFirstResponder(detailTable)
         }
         if wasFiltering {
+            applyCloseCommand(vacancySchedule.cancelForUser())
             refreshDetail()
         }
     }
@@ -715,8 +723,14 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         searchRow.addSubview(detailSearch)
         quitButton.translatesAutoresizingMaskIntoConstraints = false
         forceButton.translatesAutoresizingMaskIntoConstraints = false
+        detailEmpty.font = NSFont.systemFont(ofSize: 13)
+        detailEmpty.textColor = .secondaryLabelColor
+        detailEmpty.alignment = .center
+        detailEmpty.translatesAutoresizingMaskIntoConstraints = false
+        detailEmpty.isHidden = true
         root.addSubview(searchRow)
         root.addSubview(detailScroll)
+        root.addSubview(detailEmpty)
         root.addSubview(quitButton)
         root.addSubview(forceButton)
         let searchRowHeight = searchRow.heightAnchor.constraint(equalToConstant: 0)
@@ -736,7 +750,11 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             detailScroll.topAnchor.constraint(equalTo: searchRow.bottomAnchor),
             detailScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             detailScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            detailScroll.bottomAnchor.constraint(equalTo: quitButton.topAnchor, constant: -8)
+            detailScroll.bottomAnchor.constraint(equalTo: quitButton.topAnchor, constant: -8),
+            detailEmpty.centerXAnchor.constraint(equalTo: detailScroll.centerXAnchor),
+            detailEmpty.centerYAnchor.constraint(equalTo: detailScroll.centerYAnchor),
+            detailEmpty.leadingAnchor.constraint(greaterThanOrEqualTo: root.leadingAnchor, constant: 20),
+            detailEmpty.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -20)
         ])
         let dialog = BackMouseWindow(
             contentRect: NSRect(x: 0, y: 0, width: 920, height: 420),
@@ -968,39 +986,85 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         guard let id = detailGroupID else { return }
         let keep = pinnedPID ?? selectedMember?.pid
         pinnedPID = nil
+        let members: [GroupMember]
         if id == Self.allProcessesGroupID {
             if !detailSortPinned {
                 detailSort = MemberSort.matching(mode == .cpu ? .cpu : .memory)
             }
-            detailSource.show(allMembers(), sort: detailSort, groupID: id, query: detailQuery)
+            members = allMembers()
             dialog.title = "Processes"
             applySortIndicator(detailSort)
         } else if let group = groups.first(where: { $0.id == id }) {
             if !detailSortPinned {
                 detailSort = MemberSort.matching(mode == .cpu ? .cpu : .memory)
             }
-            detailSource.show(
-                GroupDetail.presented(group.members, sort: detailSort),
-                sort: detailSort,
-                groupID: id,
-                query: detailQuery
-            )
+            members = GroupDetail.presented(group.members, sort: detailSort)
             dialog.title = "\(group.name) · \(group.childCount) processes"
             applySortIndicator(detailSort)
         } else {
-            detailSource.reset()
+            members = []
         }
+        detailSource.show(members, sort: detailSort, groupID: id, query: detailQuery)
         detailSource.suppressSelection = true
         detailTable.reloadData()
         detailSource.restoreExpansion(in: detailTable)
         detailSource.suppressSelection = false
-        let revealed = keep.map { detailSource.reveal(pid: $0, in: detailTable) } ?? false
-        if !revealed {
+        let filterActive = !detailQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let effect = ProcessListVacancy.resolve(remaining: members.count, filterActive: filterActive)
+        applyVacancy(effect)
+        if case .showList = effect {
+            let revealed = keep.map { detailSource.reveal(pid: $0, in: detailTable) } ?? false
+            if !revealed {
+                selectedMember = nil
+                quitButton.isEnabled = false
+                forceButton.isEnabled = false
+            }
+        } else {
             selectedMember = nil
             quitButton.isEnabled = false
             forceButton.isEnabled = false
         }
         presentDetail(dialog, bringForward: bringForward)
+    }
+
+    /// 프로세스가 없으면 표 대신 안내를 두고, 3초 뒤 창을 닫는다. 검색으로 비면 닫지 않는다.
+    private func applyVacancy(_ effect: ProcessListVacancyEffect) {
+        switch effect {
+        case .showList:
+            detailEmpty.isHidden = true
+            detailScroll.isHidden = false
+        case .showNotice:
+            detailEmpty.isHidden = false
+            detailScroll.isHidden = true
+        }
+        applyCloseCommand(vacancySchedule.handle(effect))
+    }
+
+    private func applyCloseCommand(_ command: ProcessListCloseSchedule.Command) {
+        switch command {
+        case .arm(let after):
+            guard vacancyTimer == nil else { return }
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now() + after, leeway: .milliseconds(50))
+            timer.setEventHandler { [weak self] in
+                self?.vacancyDelayElapsed()
+            }
+            timer.resume()
+            vacancyTimer = timer
+        case .cancel:
+            vacancyTimer?.cancel()
+            vacancyTimer = nil
+        case .close:
+            vacancyTimer = nil
+            detailWindow?.close()
+        case .none:
+            break
+        }
+    }
+
+    private func vacancyDelayElapsed() {
+        vacancyTimer = nil
+        applyCloseCommand(vacancySchedule.delayElapsed())
     }
 
     private func allMembers() -> [GroupMember] {
@@ -1254,6 +1318,9 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
 
     func windowWillClose(_ notification: Notification) {
         if let closing = notification.object as? NSWindow, closing === detailWindow {
+            applyCloseCommand(vacancySchedule.cancelForUser())
+            detailEmpty.isHidden = true
+            detailScroll.isHidden = false
             detailGroupID = nil
             detailSortPinned = false
             detailSource.reset()
