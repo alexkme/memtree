@@ -2265,13 +2265,13 @@ private final class SearchHitCell: NSTableCellView {
     }
 }
 
-/// 제목 막대 아이콘. 기호는 원 배경의 한가운데에 두고, 원은 버튼 안에서 잘리지 않는다.
+/// 제목 막대 아이콘. 평소에는 기호만 보이고, 마우스를 올리거나 누를 때만 은은한 판이 생긴다.
 private final class TitlebarIconButton: NSButton {
-    private let disk = CAShapeLayer()
+    private var tracking: NSTrackingArea?
+    private var hovered = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
         isBordered = false
         imagePosition = .imageOnly
         imageScaling = .scaleNone
@@ -2280,41 +2280,74 @@ private final class TitlebarIconButton: NSButton {
         icon.imagePosition = .imageOnly
         icon.isBordered = false
         icon.imageScaling = .scaleNone
+        icon.highlightsBy = []
         cell = icon
-        disk.fillColor = fillColor(highlighted: false)
-        layer?.addSublayer(disk)
     }
 
     required init?(coder: NSCoder) {
         nil
     }
 
-    override func layout() {
-        super.layout()
-        let inset: CGFloat = 1.5
-        let side = min(bounds.width, bounds.height) - inset * 2
-        let rect = NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        disk.frame = bounds
-        disk.path = CGPath(ellipseIn: rect, transform: nil)
-        disk.fillColor = fillColor(highlighted: isHighlighted)
-        CATransaction.commit()
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking {
+            removeTrackingArea(tracking)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        tracking = area
+        syncHover()
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        disk.fillColor = fillColor(highlighted: isHighlighted)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            hovered = false
+        }
     }
 
-    override func mouseDown(with event: NSEvent) {
-        disk.fillColor = fillColor(highlighted: true)
-        super.mouseDown(with: event)
-        disk.fillColor = fillColor(highlighted: false)
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        needsDisplay = true
     }
 
-    private func fillColor(highlighted: Bool) -> CGColor {
-        NSColor.labelColor.withAlphaComponent(highlighted ? 0.18 : 0.10).cgColor
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        needsDisplay = true
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            if isHighlighted != oldValue {
+                needsDisplay = true
+            }
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let pressed = isHighlighted || (cell?.isHighlighted ?? false)
+        if hovered || pressed {
+            let alpha: CGFloat = pressed ? 0.16 : 0.08
+            NSColor.labelColor.withAlphaComponent(alpha).setFill()
+            let plate = bounds.insetBy(dx: 1, dy: 1)
+            NSBezierPath(roundedRect: plate, xRadius: 5, yRadius: 5).fill()
+        }
+        super.draw(dirtyRect)
+    }
+
+    private func syncHover() {
+        guard let window else { return }
+        let mouse = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let inside = bounds.contains(mouse)
+        if inside != hovered {
+            hovered = inside
+            needsDisplay = true
+        }
     }
 }
 
