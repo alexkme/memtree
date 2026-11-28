@@ -12,7 +12,8 @@ xcuserdata/
 timeline.xctimeline
 playground.xcworkspace
 
-# Swift Package Manager
+# Swift Package Manager (the macOS package lives in macos/)
+macos/.build/
 .build/
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
 .swiftpm/xcode/xcuserdata/
@@ -33,6 +34,7 @@ Packages/
 *.pkg
 dist/
 /release/
+macos/Memtree.app/
 Memtree.app/
 
 # Editor

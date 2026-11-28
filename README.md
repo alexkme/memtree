@@ -17,7 +17,7 @@ brew tap alexkme/tap && brew trust alexkme/tap && brew install memtree
 memtree start
 ```
 
-macOS 26 or later, Apple Silicon. Homebrew builds from source, so it needs Xcode 26. No Xcode? Use the [direct download](#direct-download).
+macOS 26 or later, Apple Silicon. Homebrew builds from source, so it needs Xcode 26. No Xcode? Use the [direct download](#direct-download). A Windows port is in progress (`windows/`).
 
 ## Why it is light
 
@@ -92,6 +92,7 @@ memtree update-check      # exit 0 up to date, 1 update available, 3 check faile
 Building needs Swift 6.2 or later (Xcode 26).
 
 ```sh
+cd macos
 swift test
 swift build -c release
 make app          # Memtree.app, ad-hoc signed

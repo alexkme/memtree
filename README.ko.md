@@ -17,7 +17,7 @@ brew tap alexkme/tap && brew trust alexkme/tap && brew install memtree
 memtree start
 ```
 
-macOS 26 이상, Apple Silicon이 필요합니다. Homebrew는 소스에서 빌드하므로 Xcode 26이 필요합니다. Xcode가 없다면 [직접 내려받기](#직접-내려받기)를 쓰세요.
+macOS 26 이상, Apple Silicon이 필요합니다. Homebrew는 소스에서 빌드하므로 Xcode 26이 필요합니다. Xcode가 없다면 [직접 내려받기](#직접-내려받기)를 쓰세요. Windows 이식은 `windows/`에서 준비 중입니다.
 
 ## 왜 가벼운가
 
@@ -92,6 +92,7 @@ memtree update-check      # 종료 코드 0 최신, 1 업데이트 있음, 3 확
 빌드에는 Swift 6.2 이상(Xcode 26)이 필요합니다.
 
 ```sh
+cd macos
 swift test
 swift build -c release
 make app          # Memtree.app, ad-hoc 서명

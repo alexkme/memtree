@@ -1,6 +1,6 @@
 # Releasing memtree
 
-Releases are built and published from a Mac with `scripts/release.sh`. There is no CI: GitHub Actions is not used.
+Releases are built and published from a Mac with `macos/scripts/release.sh`. There is no CI: GitHub Actions is not used. The Swift package lives in `macos/`.
 
 The script has two modes.
 
@@ -9,21 +9,21 @@ The script has two modes.
 
 ## Version: one source
 
-`Support/Info.plist` is the only place the version lives.
+`macos/Support/Info.plist` is the only place the version lives.
 
 | Key | Meaning |
 | --- | --- |
 | `CFBundleShortVersionString` | Release version `X.Y.Z`. The git tag is `vX.Y.Z`. |
 | `CFBundleVersion` | Integer build number. It goes up by 1 on every release. |
 
-`memtree --version` prints `memtree X.Y.Z (build)`. Inside `Memtree.app` it reads the bundle's `Info.plist`. For a bare executable, the same plist is embedded at link time (`Package.swift`), so the output is the same. The in-app update check and `memtree update-check` compare against `CFBundleShortVersionString`. Nothing else hard-codes the version.
+`memtree --version` prints `memtree X.Y.Z (build)`. Inside `Memtree.app` it reads the bundle's `Info.plist`. For a bare executable, the same plist is embedded at link time (`macos/Package.swift`), so the output is the same. The in-app update check and `memtree update-check` compare against `CFBundleShortVersionString`. Nothing else hard-codes the version.
 
-SwiftPM does not track the embedded plist as an input. After editing `Support/Info.plist` by hand, run `make app` from a clean build (`rm -rf .build`) before trusting `memtree --version`. The release script always builds clean, and it fails if the embedded and bundled versions differ.
+SwiftPM does not track the embedded plist as an input. After editing `macos/Support/Info.plist` by hand, run `make app` from a clean build in `macos/` (`rm -rf .build`) before trusting `memtree --version`. The release script always builds clean, and it fails if the embedded and bundled versions differ.
 
 The script refuses to continue when the tag and the plist disagree. It checks this before creating the tag, again right after, and on request:
 
 ```sh
-scripts/release.sh --check-tag v0.1.0
+macos/scripts/release.sh --check-tag v0.1.0
 ```
 
 ## Artifacts
@@ -33,7 +33,7 @@ All files are written to `dist/<version>/` (ignored by git):
 | File | What it is |
 | --- | --- |
 | `Memtree.app.zip` | `Memtree.app`, arm64 only, ad-hoc signed, not notarized. Made with `ditto`. |
-| `memtree-<version>.tar.gz` | Source archive of the released commit. The Homebrew formula builds from this. |
+| `memtree-<version>.tar.gz` | Source archive of the released commit. The Homebrew formula builds from `macos/` inside this archive (`cd "macos"`, then `make app`). |
 | `SHA256SUMS.txt` | SHA-256 of the two files above. |
 
 There is no separate CLI archive. The CLI is the same binary as the app, and the Homebrew formula links it onto the PATH.
@@ -75,8 +75,8 @@ The tag push, the `main` push, and the tap push use `git`, not `gh`. They need p
 2. Build locally first. Nothing public happens:
 
    ```sh
-   scripts/release.sh --version 0.2.0
-   # or: make release RELEASE_VERSION=0.2.0
+   macos/scripts/release.sh --version 0.2.0
+   # or, from macos/: make release RELEASE_VERSION=0.2.0
    ```
 
    For the first release, leave out `--version`; the plist already says `0.1.0`.
@@ -85,13 +85,13 @@ The tag push, the `main` push, and the tap push use `git`, not `gh`. They need p
 4. Preview the public steps:
 
    ```sh
-   scripts/release.sh --version 0.2.0 --dry-run --tap-dir ~/path/to/homebrew-tap
+   macos/scripts/release.sh --version 0.2.0 --dry-run --tap-dir ~/path/to/homebrew-tap
    ```
 
 5. Publish. Each step asks for `yes`:
 
    ```sh
-   scripts/release.sh --version 0.2.0 --publish --tap-dir ~/path/to/homebrew-tap
+   macos/scripts/release.sh --version 0.2.0 --publish --tap-dir ~/path/to/homebrew-tap
    ```
 
    The steps, in order:
@@ -100,7 +100,7 @@ The tag push, the `main` push, and the tap push use `git`, not `gh`. They need p
    3. Create the annotated tag `v0.2.0` and verify it matches the plist.
    4. Push the tag.
    5. `gh release create v0.2.0` with the three artifacts, install notes, and generated notes.
-   6. Download the uploaded source archive, compare its checksum with the local one, then set `url` and `sha256` in `Formula/memtree.rb`, commit, and push the tap.
+   6. Download the uploaded source archive, compare its checksum with the local one, then set `url` and `sha256` in `Formula/memtree.rb`. The formula's `install` builds inside `macos/` (`cd "macos"`). The tap commit is authored as Alex <alex@alexk.me>, then pushed.
 
 6. Verify the install:
 

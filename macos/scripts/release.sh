@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # memtree local release script. Procedure and prerequisites: docs/RELEASING.md
+# (repo root). The Swift package, Makefile, and this script live in macos/.
 #
 # Default mode is local: it builds and verifies the release artifacts under
 # dist/<version>/ and changes nothing else. Public steps (push, tag, GitHub
@@ -7,8 +8,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
-PLIST_REL="Support/Info.plist"
+REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PKG_REL="macos"
+PLIST_REL="$PKG_REL/Support/Info.plist"
 GH_REPO="${MEMTREE_GH_REPO:-alexkme/memtree}"
 GH_USER="${MEMTREE_GH_USER:-${GH_REPO%%/*}}"
 TAP_DIR="${MEMTREE_TAP_DIR:-}"
@@ -28,15 +30,15 @@ CHECK_TAG=""
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/release.sh [options]
+Usage: macos/scripts/release.sh [options]
 
 Local mode (default): build, test, verify, and write dist/<version>/. Nothing is
 tagged, pushed, uploaded, or changed in the repo or the tap.
 
 Options:
-  --version X.Y.Z   Version to release. Default: the version in Support/Info.plist.
+  --version X.Y.Z   Version to release. Default: the version in macos/Support/Info.plist.
                     A higher version bumps CFBundleShortVersionString and
-                    CFBundleVersion (build number + 1) in Support/Info.plist.
+                    CFBundleVersion (build number + 1) in macos/Support/Info.plist.
   --publish         Also run the public steps, each after you type "yes":
                       1 commit the plist bump (local)   2 push main
                       3 tag vX.Y.Z and push it          4 gh release create
@@ -50,7 +52,7 @@ Options:
   --out DIR         Output directory. Default: dist/<version>.
   --skip-tests      Skip swift test (not for real releases).
   --keep-work       Keep the temporary build directory.
-  --check-tag TAG   Only check that TAG's Support/Info.plist version equals TAG, then exit.
+  --check-tag TAG   Only check that TAG's macos/Support/Info.plist version equals TAG, then exit.
   -h, --help        This help.
 
 Environment:
@@ -212,12 +214,12 @@ if [ "$SKIP_TESTS" = 1 ]; then
   echo "warning: tests skipped" >&2
 else
   info "swift test"
-  make -C "$SRC" test
+  make -C "$SRC/$PKG_REL" test
 fi
 
 info "building Memtree.app (arm64, ad-hoc signed)"
-make -C "$SRC" app
-APP="$SRC/Memtree.app"
+make -C "$SRC/$PKG_REL" app
+APP="$SRC/$PKG_REL/Memtree.app"
 BIN="$APP/Contents/MacOS/memtree"
 
 verify_app() { # path-to-app label
@@ -257,7 +259,7 @@ cat "$OUT/SHA256SUMS.txt"
 if [ "$PUBLISH" != 1 ]; then
   echo
   info "local mode: nothing was committed, tagged, pushed, or uploaded"
-  echo "To publish: scripts/release.sh --version $VERSION --publish --tap-dir <tap clone>   (add --dry-run to preview)"
+  echo "To publish: macos/scripts/release.sh --version $VERSION --publish --tap-dir <tap clone>   (add --dry-run to preview)"
   exit 0
 fi
 
@@ -320,6 +322,22 @@ create_release() {
     --generate-notes --verify-tag --latest
 }
 
+# The source tarball is the whole repo. Homebrew must build inside macos/.
+ensure_formula_builds_in_macos() {
+  local formula="$1"
+  if ! grep -q 'macos/scripts/release.sh' "$formula"; then
+    /usr/bin/sed -i '' -e 's|scripts/release.sh|macos/scripts/release.sh|' "$formula"
+  fi
+  if grep -q 'cd "macos"' "$formula"; then
+    return 0
+  fi
+  /usr/bin/perl -0pi -e '
+    my $n = s{(  def install\n(?:    #[^\n]*\n)*)    system "make", "app", "SWIFT_BUILD_FLAGS=--disable-sandbox"\n    prefix\.install "Memtree\.app"\n}
+             {${1}    cd "macos" do\n      system "make", "app", "SWIFT_BUILD_FLAGS=--disable-sandbox"\n      prefix.install "Memtree.app"\n    end\n};
+    if ($n != 1) { die "formula install block does not match the expected make/app shape\n"; }
+  ' "$formula"
+}
+
 update_tap() {
   local url sha formula remote
   url="https://github.com/$GH_REPO/releases/download/$TAG/$SOURCE_TAR"
@@ -330,9 +348,11 @@ update_tap() {
   git -C "$TAP_DIR" pull --ff-only --quiet
   formula="$TAP_DIR/$TAP_FORMULA_REL"
   /usr/bin/sed -i '' -e "s|^  url \".*\"|  url \"$url\"|" -e "s|^  sha256 \".*\"|  sha256 \"$sha\"|" "$formula"
+  ensure_formula_builds_in_macos "$formula"
+  grep -q 'cd "macos"' "$formula" || die "formula install does not build inside macos/"
   git -C "$TAP_DIR" diff --stat
   git -C "$TAP_DIR" add "$TAP_FORMULA_REL"
-  git -C "$TAP_DIR" commit -q -m "memtree $VERSION"
+  git -c user.name="Alex" -c user.email="alex@alexk.me" -C "$TAP_DIR" commit -q -m "memtree $VERSION"
 }
 
 update_tap_and_push() {

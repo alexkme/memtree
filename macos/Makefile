@@ -37,6 +37,6 @@ version:
 
 # Local release build: artifacts only, nothing is tagged, pushed, or uploaded.
 # Publish with: make release RELEASE_VERSION=0.2.0 RELEASE_FLAGS="--publish --tap-dir <dir>"
-# See docs/RELEASING.md.
+# See ../docs/RELEASING.md.
 release:
 	./scripts/release.sh $(if $(RELEASE_VERSION),--version $(RELEASE_VERSION)) $(RELEASE_FLAGS)
