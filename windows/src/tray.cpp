@@ -1,0 +1,259 @@
+#include "tray.h"
+
+#include <shellapi.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace memtree {
+namespace {
+
+#ifndef NIF_SHOWTIP
+#define NIF_SHOWTIP 0x00000080
+#endif
+
+struct Pixel {
+    unsigned char b;
+    unsigned char g;
+    unsigned char r;
+    unsigned char a;
+};
+
+bool in_round_rect(int x, int y, int width, int height, int radius) {
+    if (x < 0 || y < 0 || x >= width || y >= height) {
+        return false;
+    }
+    int dx = 0;
+    int dy = 0;
+    if (x < radius && y < radius) {
+        dx = radius - 1 - x;
+        dy = radius - 1 - y;
+    } else if (x >= width - radius && y < radius) {
+        dx = x - (width - radius);
+        dy = radius - 1 - y;
+    } else if (x < radius && y >= height - radius) {
+        dx = radius - 1 - x;
+        dy = y - (height - radius);
+    } else if (x >= width - radius && y >= height - radius) {
+        dx = x - (width - radius);
+        dy = y - (height - radius);
+    } else {
+        return true;
+    }
+    return dx * dx + dy * dy <= radius * radius;
+}
+
+HBITMAP make_dib(int size, void** bits) {
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = size;
+    info.bmiHeader.biHeight = -size;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    return CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, bits, nullptr, 0);
+}
+
+HICON make_usage_icon(const wchar_t* text, int size) {
+    if (text == nullptr || size < 8) {
+        return nullptr;
+    }
+    void* color_bits = nullptr;
+    void* mask_bits = nullptr;
+    HBITMAP color = make_dib(size, &color_bits);
+    HBITMAP mask = make_dib(size, &mask_bits);
+    if (color == nullptr || mask == nullptr || color_bits == nullptr || mask_bits == nullptr) {
+        if (color != nullptr) {
+            DeleteObject(color);
+        }
+        if (mask != nullptr) {
+            DeleteObject(mask);
+        }
+        return nullptr;
+    }
+
+    auto* pixels = static_cast<Pixel*>(color_bits);
+    const int radius = std::max(2, size / 5);
+    const Pixel background{180, 92, 36, 255};
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            pixels[y * size + x] = in_round_rect(x, y, size, size, radius) ? background : Pixel{0, 0, 0, 0};
+        }
+    }
+
+    auto* text_pixels = static_cast<Pixel*>(mask_bits);
+    std::fill(text_pixels, text_pixels + static_cast<size_t>(size) * static_cast<size_t>(size), Pixel{0, 0, 0, 255});
+
+    HDC dc = CreateCompatibleDC(nullptr);
+    HGDIOBJ previous_bitmap = SelectObject(dc, mask);
+    int font_px = std::max(8, size * 3 / 5);
+    const size_t length = wcslen(text);
+    if (length >= 3) {
+        font_px = std::max(7, size / 2);
+    }
+    HFONT font = CreateFontW(
+        -font_px,
+        0,
+        0,
+        0,
+        FW_BOLD,
+        FALSE,
+        FALSE,
+        FALSE,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        ANTIALIASED_QUALITY,
+        DEFAULT_PITCH | FF_DONTCARE,
+        L"Segoe UI");
+    HGDIOBJ previous_font = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    RECT bounds{0, 0, size, size};
+    DrawTextW(dc, text, -1, &bounds, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(dc, previous_font);
+    SelectObject(dc, previous_bitmap);
+    DeleteObject(font);
+    DeleteDC(dc);
+
+    for (int index = 0; index < size * size; ++index) {
+        const unsigned coverage = text_pixels[index].r;
+        if (coverage == 0 || pixels[index].a == 0) {
+            continue;
+        }
+        const unsigned inverse = 255 - coverage;
+        pixels[index].b = static_cast<unsigned char>(coverage + pixels[index].b * inverse / 255);
+        pixels[index].g = static_cast<unsigned char>(coverage + pixels[index].g * inverse / 255);
+        pixels[index].r = static_cast<unsigned char>(coverage + pixels[index].r * inverse / 255);
+        pixels[index].a = static_cast<unsigned char>(coverage + pixels[index].a * inverse / 255);
+    }
+
+    HBITMAP mono = CreateBitmap(size, size, 1, 1, nullptr);
+    ICONINFO icon_info{};
+    icon_info.fIcon = TRUE;
+    icon_info.hbmColor = color;
+    icon_info.hbmMask = mono;
+    HICON icon = CreateIconIndirect(&icon_info);
+    DeleteObject(color);
+    DeleteObject(mask);
+    if (mono != nullptr) {
+        DeleteObject(mono);
+    }
+    return icon;
+}
+
+std::wstring icon_label(const HostMetrics& metrics, bool cpu_mode) {
+    if (cpu_mode) {
+        if (!metrics.cpu_known) {
+            return L"--";
+        }
+        return std::to_wstring(static_cast<int>(std::lround(metrics.cpu_percent)));
+    }
+    return std::to_wstring(metrics.mem_percent);
+}
+
+}  // namespace
+
+TrayIcon::~TrayIcon() {
+    remove();
+}
+
+void TrayIcon::attach(HWND window, UINT callback) {
+    window_ = window;
+    callback_ = callback;
+}
+
+bool TrayIcon::apply(DWORD message, HICON icon, const std::wstring& tip, bool include_icon) {
+    if (window_ == nullptr) {
+        return false;
+    }
+    NOTIFYICONDATAW data{};
+    data.cbSize = sizeof(data);
+    data.hWnd = window_;
+    data.uID = 1;
+    data.uFlags = NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+    data.uCallbackMessage = callback_;
+    wcsncpy_s(data.szTip, tip.c_str(), _TRUNCATE);
+    if (include_icon && icon != nullptr) {
+        data.uFlags |= NIF_ICON;
+        data.hIcon = icon;
+    }
+    return Shell_NotifyIconW(message, &data) != FALSE;
+}
+
+void TrayIcon::update(const HostMetrics& metrics, bool cpu_mode, unsigned dpi) {
+    if (dpi == 0) {
+        dpi = 96;
+    }
+    const std::wstring label = icon_label(metrics, cpu_mode);
+    const std::wstring tip = tooltip_text(metrics);
+    const int size = std::max(16, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+    const bool label_changed = label != label_ || dpi != dpi_;
+    HICON next = nullptr;
+    if (!added_ || label_changed) {
+        next = make_usage_icon(label.c_str(), size);
+        if (next == nullptr && icon_ == nullptr) {
+            return;
+        }
+    }
+    const DWORD message = added_ ? NIM_MODIFY : NIM_ADD;
+    const bool include_icon = next != nullptr || !added_;
+    if (!apply(message, next != nullptr ? next : icon_, tip, include_icon)) {
+        if (next != nullptr) {
+            DestroyIcon(next);
+        }
+        return;
+    }
+    if (!added_) {
+        NOTIFYICONDATAW version{};
+        version.cbSize = sizeof(version);
+        version.hWnd = window_;
+        version.uID = 1;
+        version.uVersion = NOTIFYICON_VERSION_4;
+        Shell_NotifyIconW(NIM_SETVERSION, &version);
+        added_ = true;
+    }
+    if (next != nullptr) {
+        if (icon_ != nullptr) {
+            DestroyIcon(icon_);
+        }
+        icon_ = next;
+        label_ = label;
+        dpi_ = dpi;
+    }
+}
+
+void TrayIcon::reset_added() {
+    added_ = false;
+}
+
+void TrayIcon::remove() {
+    if (added_ && window_ != nullptr) {
+        NOTIFYICONDATAW data{};
+        data.cbSize = sizeof(data);
+        data.hWnd = window_;
+        data.uID = 1;
+        Shell_NotifyIconW(NIM_DELETE, &data);
+    }
+    added_ = false;
+    if (icon_ != nullptr) {
+        DestroyIcon(icon_);
+        icon_ = nullptr;
+    }
+    label_.clear();
+}
+
+bool TrayIcon::icon_rect(RECT& out) const {
+    if (!added_ || window_ == nullptr) {
+        return false;
+    }
+    NOTIFYICONIDENTIFIER id{};
+    id.cbSize = sizeof(id);
+    id.hWnd = window_;
+    id.uID = 1;
+    return Shell_NotifyIconGetRect(&id, &out) == S_OK;
+}
+
+}  // namespace memtree

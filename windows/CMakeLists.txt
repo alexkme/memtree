@@ -1,0 +1,69 @@
+cmake_minimum_required(VERSION 3.25)
+
+# Static CRT. Must be set before project() so the default property is applied.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+project(memtree VERSION 0.1.2 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_executable(memtree WIN32
+    src/main.cpp
+    src/app.cpp
+    src/tray.cpp
+    src/treemap_window.cpp
+    src/sampler.cpp
+    src/process_collector.cpp
+    src/grouping.cpp
+    src/squarify.cpp
+    src/history.cpp
+    src/format.cpp
+    res/memtree.rc
+)
+
+target_include_directories(memtree PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+target_compile_definitions(memtree PRIVATE
+    UNICODE
+    _UNICODE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    WINVER=0x0A00
+    _WIN32_WINNT=0x0A00
+    NTDDI_VERSION=0x0A00000D
+    _WIN32_IE=0x0A00
+)
+
+target_compile_options(memtree PRIVATE
+    /W4
+    /permissive-
+    /utf-8
+    /EHsc
+    /external:W0
+    /external:anglebrackets
+)
+
+# The manifest lives in the resource script. A second linker manifest collides with it.
+target_link_options(memtree PRIVATE
+    "/ENTRY:wWinMainCRTStartup"
+    "/MANIFEST:NO"
+    "/SUBSYSTEM:WINDOWS"
+)
+
+target_link_libraries(memtree PRIVATE
+    d2d1
+    dwrite
+    psapi
+    version
+    shell32
+    comctl32
+    ole32
+    advapi32
+    gdi32
+    user32
+)
+
+# Ninja is single-config; the executable is windows/build/memtree.exe.
+set_target_properties(memtree PROPERTIES OUTPUT_NAME "memtree")

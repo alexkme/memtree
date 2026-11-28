@@ -1,0 +1,398 @@
+#include "app.h"
+
+#include "grouping.h"
+#include "version.h"
+
+#include <commctrl.h>
+#include <shellapi.h>
+#include <windowsx.h>
+
+namespace memtree {
+namespace {
+
+constexpr UINT kTrayCallback = WM_APP + 1;
+constexpr UINT_PTR kSampleTimer = 1;
+constexpr wchar_t kSettingsKey[] = L"Software\\memtree";
+constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+enum MenuId : UINT {
+    kOpen = 1,
+    kMemory = 2,
+    kCpu = 3,
+    kStartup = 4,
+    kAbout = 5,
+    kQuit = 6,
+};
+
+bool startup_enabled() {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
+        return false;
+    }
+    DWORD type = 0;
+    DWORD size = 0;
+    const LONG result = RegQueryValueExW(key, L"memtree", nullptr, &type, nullptr, &size);
+    RegCloseKey(key);
+    return result == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ) && size > sizeof(wchar_t);
+}
+
+void set_startup(bool enabled) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) {
+        return;
+    }
+    if (!enabled) {
+        RegDeleteValueW(key, L"memtree");
+        RegCloseKey(key);
+        return;
+    }
+    wchar_t path[32768];
+    const DWORD length = GetModuleFileNameW(nullptr, path, 32768);
+    if (length == 0 || length >= 32768) {
+        RegCloseKey(key);
+        return;
+    }
+    std::wstring command = L"\"";
+    command += path;
+    command += L"\"";
+    RegSetValueExW(
+        key,
+        L"memtree",
+        0,
+        REG_SZ,
+        reinterpret_cast<const BYTE*>(command.c_str()),
+        static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(key);
+}
+
+DWORD read_dword(HKEY key, const wchar_t* name, DWORD fallback) {
+    DWORD value = fallback;
+    DWORD size = sizeof(value);
+    DWORD type = 0;
+    if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<BYTE*>(&value), &size) != ERROR_SUCCESS || type != REG_DWORD) {
+        return fallback;
+    }
+    return value;
+}
+
+void write_dword(const wchar_t* name, DWORD value) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kSettingsKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
+        return;
+    }
+    RegSetValueExW(key, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    RegCloseKey(key);
+}
+
+}  // namespace
+
+int App::run(HINSTANCE instance, const LaunchOptions& options) {
+    instance_ = instance;
+    open_message_ = RegisterWindowMessageW(L"memtree.OpenTreemap.v1");
+    taskbar_message_ = RegisterWindowMessageW(L"TaskbarCreated");
+    load_settings();
+    if (options.set_mode) {
+        mode_ = options.cpu ? TreemapMode::Cpu : TreemapMode::Memory;
+    }
+    treemap_.set_mode(mode_);
+
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
+    InitCommonControlsEx(&controls);
+
+    WNDCLASSEXW window_class{};
+    window_class.cbSize = sizeof(window_class);
+    window_class.lpfnWndProc = &App::proc;
+    window_class.hInstance = instance;
+    window_class.lpszClassName = L"MemtreeTrayWindow";
+    if (RegisterClassExW(&window_class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        return 1;
+    }
+    hwnd_ = CreateWindowExW(
+        WS_EX_TOOLWINDOW,
+        L"MemtreeTrayWindow",
+        L"memtree",
+        WS_POPUP,
+        0,
+        0,
+        0,
+        0,
+        nullptr,
+        nullptr,
+        instance,
+        this);
+    if (hwnd_ == nullptr) {
+        return 1;
+    }
+
+    tray_.attach(hwnd_, kTrayCallback);
+    treemap_.on_mode = [this](TreemapMode mode) { apply_mode(mode); };
+    treemap_.on_visibility = [this](bool) { set_timer(); };
+    treemap_.on_resized = [this](int width, int height) { save_size(width, height); };
+    treemap_.hits_tray = [this]() { return cursor_on_tray(); };
+
+    last_save_ms_ = current_time_ms();
+    tick();
+    set_timer();
+    if (options.open_treemap) {
+        show_treemap();
+    }
+
+    MSG message{};
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    if (!quitting_) {
+        quit();
+    }
+    return static_cast<int>(message.wParam);
+}
+
+LRESULT CALLBACK App::proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    App* self = nullptr;
+    if (msg == WM_NCCREATE) {
+        auto* created = reinterpret_cast<CREATESTRUCTW*>(lp);
+        self = static_cast<App*>(created->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        if (self != nullptr) {
+            self->hwnd_ = hwnd;
+        }
+    } else {
+        self = reinterpret_cast<App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+    if (self == nullptr) {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    return self->handle(hwnd, msg, wp, lp);
+}
+
+LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == open_message_ && open_message_ != 0) {
+        if (wp == 0) {
+            apply_mode(TreemapMode::Memory);
+        } else if (wp == 1) {
+            apply_mode(TreemapMode::Cpu);
+        }
+        show_treemap();
+        return 0;
+    }
+    if (msg == taskbar_message_ && taskbar_message_ != 0) {
+        tray_.reset_added();
+        tray_.update(latest_, mode_ == TreemapMode::Cpu, icon_dpi());
+        return 0;
+    }
+    switch (msg) {
+    case kTrayCallback: {
+        const UINT code = LOWORD(lp);
+        if (code == NIN_SELECT || code == NIN_KEYSELECT) {
+            toggle_treemap();
+        } else if (code == WM_CONTEXTMENU) {
+            show_menu(GET_X_LPARAM(wp), GET_Y_LPARAM(wp));
+        }
+        return 0;
+    }
+    case WM_TIMER:
+        if (wp == kSampleTimer) {
+            tick();
+        }
+        return 0;
+    case WM_CLOSE:
+        quit();
+        return 0;
+    case WM_ENDSESSION:
+        history_.save();
+        return 0;
+    case WM_QUERYENDSESSION:
+        history_.save();
+        return TRUE;
+    case WM_DESTROY:
+        if (!quitting_) {
+            quitting_ = true;
+            PostQuitMessage(0);
+        }
+        return 0;
+    default:
+        break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void App::tick() {
+    latest_ = sampler_.sample();
+    tray_.update(latest_, mode_ == TreemapMode::Cpu, icon_dpi());
+    if (treemap_.visible()) {
+        treemap_.set_groups(group_processes(collector_.sample()));
+    }
+    const std::int64_t now = current_time_ms();
+    history_.record(latest_, now);
+    if (last_save_ms_ == 0) {
+        last_save_ms_ = now;
+    }
+    if (now - last_save_ms_ >= 10 * 60 * 1000) {
+        history_.save();
+        last_save_ms_ = now;
+    }
+}
+
+void App::set_timer() {
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    SetTimer(hwnd_, kSampleTimer, treemap_.visible() ? 1000 : 2000, nullptr);
+}
+
+void App::apply_mode(TreemapMode mode) {
+    mode_ = mode;
+    treemap_.set_mode(mode);
+    save_mode();
+    tray_.update(latest_, mode_ == TreemapMode::Cpu, icon_dpi());
+}
+
+void App::show_treemap() {
+    RECT anchor{};
+    if (!tray_.icon_rect(anchor)) {
+        anchor = {};
+    }
+    treemap_.show_near(instance_, anchor);
+    tick();
+}
+
+void App::toggle_treemap() {
+    if (treemap_.visible()) {
+        treemap_.hide();
+    } else {
+        show_treemap();
+    }
+}
+
+void App::show_menu(int x, int y) {
+    HMENU menu = CreatePopupMenu();
+    if (menu == nullptr) {
+        return;
+    }
+    AppendMenuW(menu, MF_STRING, kOpen, L"Open Treemap");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kMemory, L"Display: Memory %");
+    AppendMenuW(menu, MF_STRING, kCpu, L"Display: CPU %");
+    CheckMenuRadioItem(menu, kMemory, kCpu, mode_ == TreemapMode::Cpu ? kCpu : kMemory, MF_BYCOMMAND);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (startup_enabled() ? MF_CHECKED : 0), kStartup, L"Start at login");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kAbout, L"About memtree " MEMTREE_VERSION_WSTRING);
+    AppendMenuW(menu, MF_STRING, kQuit, L"Quit");
+
+    POINT cursor{x, y};
+    HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    GetMonitorInfoW(monitor, &info);
+    UINT flags = TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY;
+    if (y > (info.rcWork.top + info.rcWork.bottom) / 2) {
+        flags |= TPM_BOTTOMALIGN;
+    }
+    if (x > (info.rcWork.left + info.rcWork.right) / 2) {
+        flags |= TPM_RIGHTALIGN;
+    }
+    SetForegroundWindow(hwnd_);
+    const UINT command = TrackPopupMenu(menu, flags, x, y, 0, hwnd_, nullptr);
+    PostMessageW(hwnd_, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+
+    switch (command) {
+    case kOpen:
+        show_treemap();
+        break;
+    case kMemory:
+        apply_mode(TreemapMode::Memory);
+        break;
+    case kCpu:
+        apply_mode(TreemapMode::Cpu);
+        break;
+    case kStartup:
+        set_startup(!startup_enabled());
+        break;
+    case kAbout:
+        MessageBoxW(
+            hwnd_,
+            L"memtree " MEMTREE_VERSION_WSTRING L"\n\nA small memory and CPU monitor.",
+            L"About memtree",
+            MB_OK | MB_ICONINFORMATION);
+        break;
+    case kQuit:
+        quit();
+        break;
+    default:
+        break;
+    }
+}
+
+void App::quit() {
+    if (quitting_) {
+        return;
+    }
+    quitting_ = true;
+    if (hwnd_ != nullptr) {
+        KillTimer(hwnd_, kSampleTimer);
+    }
+    history_.save();
+    save_mode();
+    tray_.remove();
+    treemap_.destroy();
+    if (hwnd_ != nullptr) {
+        HWND hwnd = hwnd_;
+        hwnd_ = nullptr;
+        DestroyWindow(hwnd);
+    }
+    PostQuitMessage(0);
+}
+
+unsigned App::icon_dpi() const {
+    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (tray != nullptr) {
+        const UINT dpi = GetDpiForWindow(tray);
+        if (dpi != 0) {
+            return dpi;
+        }
+    }
+    return GetDpiForSystem();
+}
+
+bool App::cursor_on_tray() const {
+    RECT rect{};
+    if (!tray_.icon_rect(rect)) {
+        return false;
+    }
+    InflateRect(&rect, 12, 12);
+    POINT cursor{};
+    if (!GetCursorPos(&cursor)) {
+        return false;
+    }
+    return PtInRect(&rect, cursor) != FALSE;
+}
+
+void App::load_settings() {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kSettingsKey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
+        return;
+    }
+    const DWORD mode = read_dword(key, L"DisplayMode", 0);
+    mode_ = mode == 1 ? TreemapMode::Cpu : TreemapMode::Memory;
+    const int width = static_cast<int>(read_dword(key, L"WindowWidth", 0));
+    const int height = static_cast<int>(read_dword(key, L"WindowHeight", 0));
+    treemap_.set_initial_size(width, height);
+    RegCloseKey(key);
+}
+
+void App::save_mode() const {
+    write_dword(L"DisplayMode", mode_ == TreemapMode::Cpu ? 1u : 0u);
+}
+
+void App::save_size(int width, int height) const {
+    if (width < 360 || height < 280) {
+        return;
+    }
+    write_dword(L"WindowWidth", static_cast<DWORD>(width));
+    write_dword(L"WindowHeight", static_cast<DWORD>(height));
+}
+
+}  // namespace memtree

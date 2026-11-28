@@ -1,0 +1,271 @@
+#include "app.h"
+#include "format.h"
+#include "grouping.h"
+#include "process_collector.h"
+#include "sampler.h"
+#include "version.h"
+
+#include <objbase.h>
+#include <shellapi.h>
+#include <windows.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+constexpr wchar_t kOpenMessage[] = L"memtree.OpenTreemap.v1";
+constexpr wchar_t kWindowClass[] = L"MemtreeTrayWindow";
+constexpr wchar_t kWindowTitle[] = L"memtree";
+constexpr wchar_t kMutexName[] = L"Local\\memtree-single-instance";
+
+struct Cli {
+    enum class Action { Gui, Version, Help, Status, Top, Open, Error };
+    Action action = Action::Gui;
+    bool json = false;
+    bool mode_set = false;
+    bool cpu = false;
+    std::wstring error;
+};
+
+bool write_stdout(std::wstring_view text) {
+    std::wstring data(text);
+    if (data.empty() || data.back() != L'\n') {
+        data.push_back(L'\n');
+    }
+    auto write_pipe = [&](HANDLE handle) {
+        const std::string bytes = memtree::to_utf8(data);
+        DWORD written = 0;
+        return !bytes.empty()
+            && WriteFile(handle, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) != FALSE;
+    };
+
+    HANDLE handle = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (handle != nullptr && handle != INVALID_HANDLE_VALUE) {
+        const DWORD type = GetFileType(handle);
+        if (type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK) {
+            return write_pipe(handle);
+        }
+        if (type == FILE_TYPE_CHAR) {
+            DWORD mode = 0;
+            DWORD written = 0;
+            if (GetConsoleMode(handle, &mode)
+                && WriteConsoleW(handle, data.data(), static_cast<DWORD>(data.size()), &written, nullptr)) {
+                return true;
+            }
+        }
+    }
+
+    const BOOL attached = AttachConsole(ATTACH_PARENT_PROCESS);
+    if (!attached && GetLastError() != ERROR_ACCESS_DENIED) {
+        return false;
+    }
+    HANDLE console = CreateFileW(
+        L"CONOUT$",
+        GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr,
+        OPEN_EXISTING,
+        0,
+        nullptr);
+    if (console == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    std::wstring console_text;
+    console_text.reserve(data.size() + 8);
+    for (wchar_t character : data) {
+        if (character == L'\n' && (console_text.empty() || console_text.back() != L'\r')) {
+            console_text.push_back(L'\r');
+        }
+        console_text.push_back(character);
+    }
+    DWORD written = 0;
+    BOOL ok = WriteConsoleW(console, console_text.data(), static_cast<DWORD>(console_text.size()), &written, nullptr);
+    if (!ok) {
+        ok = write_pipe(console) ? TRUE : FALSE;
+    }
+    CloseHandle(console);
+    return ok != FALSE;
+}
+
+const wchar_t* help_text() {
+    return L"memtree " MEMTREE_VERSION_WSTRING
+           L" - a small Windows memory and CPU monitor\n"
+           L"\n"
+           L"Usage:\n"
+           L"  memtree                     Run the tray app\n"
+           L"  memtree status              Memory, CPU, and commit charge\n"
+           L"  memtree top [--mem|--cpu]   Top 20 process groups\n"
+           L"  memtree open treemap [mem|cpu]\n"
+           L"                              Open the treemap. Starts the app if it is not running.\n"
+           L"  memtree --json status       Machine-readable status\n"
+           L"  memtree --version           Print memtree " MEMTREE_VERSION_WSTRING
+           L"\n"
+           L"  memtree --help\n";
+}
+
+Cli parse(int argc, wchar_t** argv) {
+    Cli cli;
+    std::vector<std::wstring> words;
+    for (int index = 1; index < argc; ++index) {
+        const std::wstring token = argv[index];
+        if (token == L"--json") {
+            cli.json = true;
+        } else if (token == L"--version" || token == L"-V" || token == L"version") {
+            cli.action = Cli::Action::Version;
+            return cli;
+        } else if (token == L"--help" || token == L"-h" || token == L"help" || token == L"/?") {
+            cli.action = Cli::Action::Help;
+            return cli;
+        } else if (token == L"--mem") {
+            cli.mode_set = true;
+            cli.cpu = false;
+        } else if (token == L"--cpu") {
+            cli.mode_set = true;
+            cli.cpu = true;
+        } else if (!token.empty() && token[0] == L'-') {
+            cli.action = Cli::Action::Error;
+            cli.error = L"Unknown argument: " + token;
+            return cli;
+        } else {
+            words.push_back(token);
+        }
+    }
+    if (words.empty()) {
+        if (cli.json) {
+            cli.action = Cli::Action::Error;
+            cli.error = L"--json requires a command. Try: memtree --json status";
+        }
+        return cli;
+    }
+    if (words[0] == L"status" && words.size() == 1) {
+        cli.action = Cli::Action::Status;
+        return cli;
+    }
+    if (words[0] == L"top" && words.size() == 1) {
+        cli.action = Cli::Action::Top;
+        return cli;
+    }
+    if (words[0] == L"open" && words.size() >= 2 && words[1] == L"treemap" && words.size() <= 3) {
+        if (words.size() == 3) {
+            if (words[2] == L"cpu") {
+                cli.mode_set = true;
+                cli.cpu = true;
+            } else if (words[2] == L"mem" || words[2] == L"memory") {
+                cli.mode_set = true;
+                cli.cpu = false;
+            } else {
+                cli.action = Cli::Action::Error;
+                cli.error = L"open treemap doesn't understand " + words[2] + L". Use mem or cpu.";
+                return cli;
+            }
+        }
+        cli.action = Cli::Action::Open;
+        return cli;
+    }
+    cli.action = Cli::Action::Error;
+    cli.error = L"Unknown command: " + words[0];
+    return cli;
+}
+
+int run_status(bool json) {
+    memtree::HostSampler sampler;
+    sampler.sample();
+    Sleep(250);
+    const memtree::HostMetrics metrics = sampler.sample();
+    write_stdout(json ? memtree::status_json(metrics) : memtree::status_text(metrics));
+    return 0;
+}
+
+int run_top(bool cpu) {
+    memtree::ProcessCollector collector;
+    collector.sample();
+    Sleep(300);
+    const std::vector<memtree::ProcessGroup> groups = memtree::group_processes(collector.sample());
+    write_stdout(memtree::top_text(groups, cpu ? memtree::TreemapMode::Cpu : memtree::TreemapMode::Memory));
+    return 0;
+}
+
+void signal_existing(WPARAM mode) {
+    const UINT message = RegisterWindowMessageW(kOpenMessage);
+    HWND hwnd = nullptr;
+    for (int attempt = 0; attempt < 40 && hwnd == nullptr; ++attempt) {
+        hwnd = FindWindowW(kWindowClass, kWindowTitle);
+        if (hwnd == nullptr) {
+            Sleep(50);
+        }
+    }
+    if (hwnd == nullptr) {
+        return;
+    }
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != 0) {
+        AllowSetForegroundWindow(pid);
+    }
+    PostMessageW(hwnd, message, mode, 0);
+}
+
+int run_command(const Cli& cli) {
+    switch (cli.action) {
+    case Cli::Action::Version:
+        write_stdout(L"memtree " MEMTREE_VERSION_WSTRING);
+        return 0;
+    case Cli::Action::Help:
+        write_stdout(help_text());
+        return 0;
+    case Cli::Action::Error:
+        write_stdout(cli.error + L"\n\n" + help_text());
+        return 1;
+    case Cli::Action::Status:
+        return run_status(cli.json);
+    case Cli::Action::Top:
+        return run_top(cli.cpu);
+    case Cli::Action::Gui:
+    case Cli::Action::Open:
+        break;
+    }
+    return 0;
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    const Cli cli = parse(argc == 0 ? 0 : argc, argv);
+    if (argv != nullptr) {
+        LocalFree(argv);
+    }
+    if (cli.action != Cli::Action::Gui && cli.action != Cli::Action::Open) {
+        return run_command(cli);
+    }
+
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, kMutexName);
+    if (mutex == nullptr) {
+        return 1;
+    }
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        WPARAM mode = 2;
+        if (cli.action == Cli::Action::Open && cli.mode_set) {
+            mode = cli.cpu ? 1 : 0;
+        }
+        signal_existing(mode);
+        CloseHandle(mutex);
+        return 0;
+    }
+
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    memtree::LaunchOptions options;
+    options.open_treemap = cli.action == Cli::Action::Open;
+    options.set_mode = cli.action == Cli::Action::Open && cli.mode_set;
+    options.cpu = cli.cpu;
+    memtree::App app;
+    const int code = app.run(instance, options);
+    CloseHandle(mutex);
+    if (SUCCEEDED(com)) {
+        CoUninitialize();
+    }
+    return code;
+}
