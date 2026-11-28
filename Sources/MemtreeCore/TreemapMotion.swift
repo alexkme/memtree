@@ -3,10 +3,20 @@ import Foundation
 public struct TreemapFrame: Equatable, Sendable {
     public var tile: DrawTile
     public var opacity: Double
+    /// When true, `label` is the text to draw. Nil means the tile has no label for this frame.
+    public var usesPreparedLabel: Bool
+    public var label: TreemapLabelPlan?
 
-    public init(tile: DrawTile, opacity: Double) {
+    public init(
+        tile: DrawTile,
+        opacity: Double,
+        usesPreparedLabel: Bool = false,
+        label: TreemapLabelPlan? = nil
+    ) {
         self.tile = tile
         self.opacity = opacity
+        self.usesPreparedLabel = usesPreparedLabel
+        self.label = label
     }
 }
 
@@ -29,10 +39,6 @@ public enum TreemapMotion {
     public static func plays(enabled: Bool, reduceMotion: Bool, kind: Kind?) -> Bool {
         guard enabled, !reduceMotion, kind != nil else { return false }
         return true
-    }
-
-    public static func showsLabels(progress: Double) -> Bool {
-        progress >= 1
     }
 
     public static func isFinished(_ progress: Double) -> Bool {
@@ -77,21 +83,65 @@ public enum TreemapMotion {
             if let old = previousByID[tile.id] {
                 var copy = tile
                 copy.rect = interpolate(old.rect, tile.rect, eased)
-                frames.append(TreemapFrame(tile: copy, opacity: 1))
+                frames.append(TreemapFrame(
+                    tile: copy,
+                    opacity: 1,
+                    usesPreparedLabel: true,
+                    label: TreemapLabels.plan(
+                        name: tile.name,
+                        processCount: tile.processCount,
+                        from: old.rect,
+                        to: tile.rect,
+                        fromValue: old.valueText,
+                        toValue: tile.valueText,
+                        progress: progress
+                    )
+                ))
             } else {
                 var copy = tile
-                if kind == .drill, let anchor {
-                    copy.rect = interpolate(anchor, tile.rect, eased)
+                let fromRect = kind == .drill ? anchor : nil
+                if let fromRect {
+                    copy.rect = interpolate(fromRect, tile.rect, eased)
                 }
-                frames.append(TreemapFrame(tile: copy, opacity: eased))
+                frames.append(TreemapFrame(
+                    tile: copy,
+                    opacity: eased,
+                    usesPreparedLabel: true,
+                    label: TreemapLabels.plan(
+                        name: tile.name,
+                        processCount: tile.processCount,
+                        from: fromRect ?? tile.rect,
+                        to: tile.rect,
+                        fromValue: nil,
+                        toValue: tile.valueText,
+                        progress: progress
+                    )
+                ))
             }
         }
         for tile in previous where !nextIDs.contains(tile.id) {
             var copy = tile
+            let toRect: TreemapRect
             if kind == .back, let anchor {
                 copy.rect = interpolate(tile.rect, anchor, eased)
+                toRect = anchor
+            } else {
+                toRect = tile.rect
             }
-            frames.append(TreemapFrame(tile: copy, opacity: 1 - eased))
+            frames.append(TreemapFrame(
+                tile: copy,
+                opacity: 1 - eased,
+                usesPreparedLabel: true,
+                label: TreemapLabels.plan(
+                    name: tile.name,
+                    processCount: tile.processCount,
+                    from: tile.rect,
+                    to: toRect,
+                    fromValue: tile.valueText,
+                    toValue: tile.valueText,
+                    progress: progress
+                )
+            ))
         }
         return frames
     }

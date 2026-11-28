@@ -1602,7 +1602,7 @@ final class TreemapCanvasView: NSView {
                 in: context,
                 canvas: bounds.size,
                 dark: dark,
-                labels: TreemapMotion.showsLabels(progress: progress),
+                labels: true,
                 bottomCornerRadius: bottomCornerRadius()
             )
             painted = frames.filter { $0.opacity > 0.05 }.map(\.tile)

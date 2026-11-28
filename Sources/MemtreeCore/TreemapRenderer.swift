@@ -59,6 +59,117 @@ public enum TreemapWindowTitle {
     }
 }
 
+public struct TreemapLabelPlan: Equatable, Sendable {
+    public var title: String
+    public var valueText: String
+    public var nameSize: CGFloat
+    public var showsValue: Bool
+    public var opacity: Double
+
+    public init(title: String, valueText: String, nameSize: CGFloat, showsValue: Bool, opacity: Double) {
+        self.title = title
+        self.valueText = valueText
+        self.nameSize = nameSize
+        self.showsValue = showsValue
+        self.opacity = opacity
+    }
+}
+
+/// Label text for a tile that is moving. The type size and the truncation are chosen once,
+/// from the tighter of the two rectangles, so they do not change on the way.
+public enum TreemapLabels {
+    public static let padX: CGFloat = 5
+    public static let padY: CGFloat = 4
+    public static let minimumWidth: CGFloat = 16
+    public static let minimumHeight: CGFloat = 11
+
+    public static func shows(_ rect: TreemapRect) -> Bool {
+        let content = contentSize(rect)
+        return content.width >= minimumWidth && content.height >= minimumHeight
+    }
+
+    /// The smaller width and the smaller height, so text fitted to this box fits both rectangles.
+    public static func tighter(_ a: TreemapRect, _ b: TreemapRect) -> TreemapRect {
+        TreemapRect(x: 0, y: 0, width: min(a.width, b.width), height: min(a.height, b.height))
+    }
+
+    /// Full opacity while a label stays. Fade only when it appears or disappears.
+    public static func opacity(fromVisible: Bool, toVisible: Bool, progress: Double) -> Double {
+        let eased = TreemapMotion.easeOut(progress)
+        switch (fromVisible, toVisible) {
+        case (true, true):
+            return 1
+        case (false, false):
+            return 0
+        case (true, false):
+            return 1 - eased
+        case (false, true):
+            return eased
+        }
+    }
+
+    /// The number stays on the previous value until the transition finishes.
+    public static func value(from: String?, to: String, progress: Double) -> String {
+        if TreemapMotion.isFinished(progress) { return to }
+        return from ?? to
+    }
+
+    public static func plan(
+        name: String,
+        processCount: Int,
+        from: TreemapRect,
+        to: TreemapRect,
+        fromValue: String?,
+        toValue: String,
+        progress: Double
+    ) -> TreemapLabelPlan? {
+        let fromVisible = shows(from)
+        let toVisible = shows(to)
+        let opacity = opacity(fromVisible: fromVisible, toVisible: toVisible, progress: progress)
+        guard opacity > 0.001 else { return nil }
+        let basis: TreemapRect
+        if fromVisible && toVisible {
+            basis = tighter(from, to)
+        } else if toVisible {
+            basis = to
+        } else {
+            basis = from
+        }
+        let content = contentSize(basis)
+        let nameSize: CGFloat = content.width >= 120 ? 12 : 11
+        let probe = DrawTile(
+            id: "",
+            name: name,
+            valueText: "",
+            category: .app,
+            isOther: false,
+            rect: basis,
+            processCount: processCount
+        )
+        guard let title = TreemapRenderer.tileTitle(probe, size: nameSize, width: content.width) else { return nil }
+        let valueText = value(from: fromValue, to: toValue, progress: progress)
+        let valueSize = nameSize - 1
+        let showsValue = TreemapRenderer.valueFits(
+            valueText,
+            size: valueSize,
+            width: content.width,
+            nameSize: nameSize,
+            textHeight: content.height
+        )
+        return TreemapLabelPlan(
+            title: title,
+            valueText: valueText,
+            nameSize: nameSize,
+            showsValue: showsValue,
+            opacity: opacity
+        )
+    }
+
+    private static func contentSize(_ rect: TreemapRect) -> (width: CGFloat, height: CGFloat) {
+        (CGFloat(rect.width) - padX * 2, CGFloat(rect.height) - padY * 2)
+    }
+}
+
 public enum TreemapCorners {
     /// The treemap's bottom corners share a center with the window: the radius shrinks by the inset.
     public static func bottomRadius(windowRadius: Double, margin: Double) -> Double {
@@ -122,12 +233,20 @@ public enum TreemapRenderer {
             let rect = CGRect(x: tile.rect.x, y: tile.rect.y, width: tile.rect.width, height: tile.rect.height)
             guard rect.width > 1, rect.height > 1 else { continue }
             context.saveGState()
-            context.setAlpha(CGFloat(min(1, max(0, frame.opacity))))
+            let tileAlpha = CGFloat(min(1, max(0, frame.opacity)))
+            context.setAlpha(tileAlpha)
             let rgb = color(for: tile.category)
             context.setFillColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
             context.fill(rect.insetBy(dx: 1, dy: 1))
             if labels {
-                drawLabels(tile, in: rect, context: context)
+                if frame.usesPreparedLabel {
+                    if let plan = frame.label {
+                        context.setAlpha(tileAlpha * CGFloat(min(1, max(0, plan.opacity))))
+                        draw(plan, for: tile, in: rect, context: context)
+                    }
+                } else {
+                    drawLabels(tile, in: rect, context: context)
+                }
             }
             context.restoreGState()
         }
@@ -234,6 +353,27 @@ public enum TreemapRenderer {
         return CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(attributed), nil, nil, nil))
     }
 
+    /// The value line fits beside the name in the box the label was fitted to.
+    static func valueFits(
+        _ text: String,
+        size: CGFloat,
+        width: CGFloat,
+        nameSize: CGFloat,
+        textHeight: CGFloat
+    ) -> Bool {
+        guard textWidth(text, size: size) <= width else { return false }
+        let nameBlock = lineHeight(size: nameSize)
+        let valueBlock = lineHeight(size: size) + 1
+        return nameBlock <= textHeight && nameBlock + valueBlock <= textHeight
+    }
+
+    private static func lineHeight(size: CGFloat) -> CGFloat {
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        CTLineGetTypographicBounds(line(" ", size: size, color: CGColor(gray: 0, alpha: 1)), &ascent, &descent, nil)
+        return ascent + descent
+    }
+
     /// 칸 안에 다 들어가면 그대로, 넘치면 말줄임. 한 글자도 못 넣으면 nil.
     static func fittingText(_ text: String, size: CGFloat, width: CGFloat) -> String? {
         guard width > 0, !text.isEmpty else { return nil }
@@ -259,41 +399,41 @@ public enum TreemapRenderer {
     }
 
     private static func drawLabels(_ tile: DrawTile, in rect: CGRect, context: CGContext) {
-        let padX: CGFloat = 5
-        let padY: CGFloat = 4
-        let availableWidth = rect.width - padX * 2
-        let textHeight = rect.height - padY * 2
-        guard availableWidth >= 16, textHeight >= 11 else { return }
-        let nameSize: CGFloat = availableWidth >= 120 ? 12 : 11
-        let valueSize = nameSize - 1
-        guard let name = tileTitle(tile, size: nameSize, width: availableWidth) else { return }
+        guard let plan = TreemapLabels.plan(
+            name: tile.name,
+            processCount: tile.processCount,
+            from: tile.rect,
+            to: tile.rect,
+            fromValue: tile.valueText,
+            toValue: tile.valueText,
+            progress: 1
+        ) else { return }
+        draw(plan, for: tile, in: rect, context: context)
+    }
+
+    private static func draw(_ plan: TreemapLabelPlan, for tile: DrawTile, in rect: CGRect, context: CGContext) {
         let textColor: CGColor = tile.category == .other || tile.category == .system
             ? CGColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1)
             : CGColor(gray: 1, alpha: 1)
-        let nameLine = line(name, size: nameSize, color: textColor)
+        let nameLine = line(plan.title, size: plan.nameSize, color: textColor)
         var nameAscent: CGFloat = 0
         var nameDescent: CGFloat = 0
         CTLineGetTypographicBounds(nameLine, &nameAscent, &nameDescent, nil)
-        let nameBlock = nameAscent + nameDescent
-        let showValue = textWidth(tile.valueText, size: valueSize) <= availableWidth
+        let valueSize = plan.nameSize - 1
+        let valueLine = plan.showsValue ? line(plan.valueText, size: valueSize, color: textColor) : nil
         var valueAscent: CGFloat = 0
-        var valueDescent: CGFloat = 0
-        let valueLine = showValue ? line(tile.valueText, size: valueSize, color: textColor) : nil
         if let valueLine {
-            CTLineGetTypographicBounds(valueLine, &valueAscent, &valueDescent, nil)
+            CTLineGetTypographicBounds(valueLine, &valueAscent, nil, nil)
         }
-        let valueBlock = valueLine == nil ? 0 : valueAscent + valueDescent + 1
-        guard nameBlock <= textHeight else { return }
-        let includeValue = valueLine != nil && nameBlock + valueBlock <= textHeight
         context.saveGState()
         context.clip(to: rect.insetBy(dx: 1, dy: 1))
         context.textMatrix = .identity
-        var baseline = rect.maxY - padY - nameAscent
-        context.textPosition = CGPoint(x: rect.minX + padX, y: baseline)
+        var baseline = rect.maxY - TreemapLabels.padY - nameAscent
+        context.textPosition = CGPoint(x: rect.minX + TreemapLabels.padX, y: baseline)
         CTLineDraw(nameLine, context)
-        if includeValue, let valueLine {
+        if let valueLine {
             baseline -= nameDescent + 1 + valueAscent
-            context.textPosition = CGPoint(x: rect.minX + padX, y: baseline)
+            context.textPosition = CGPoint(x: rect.minX + TreemapLabels.padX, y: baseline)
             CTLineDraw(valueLine, context)
         }
         context.restoreGState()

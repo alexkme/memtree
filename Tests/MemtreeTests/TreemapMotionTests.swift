@@ -37,12 +37,111 @@ final class TreemapMotionTests: XCTestCase {
         XCTAssertFalse(TreemapMotion.plays(enabled: true, reduceMotion: true, kind: .refresh))
     }
 
-    func testLabelsStayHiddenUntilTheTransitionEnds() {
-        XCTAssertFalse(TreemapMotion.showsLabels(progress: 0))
-        XCTAssertFalse(TreemapMotion.showsLabels(progress: 0.999))
-        XCTAssertTrue(TreemapMotion.showsLabels(progress: 1))
+    func testLabelsStayVisibleAndOnlyFadeWhenTheyAppearOrDisappear() {
         XCTAssertTrue(TreemapMotion.isFinished(1))
         XCTAssertFalse(TreemapMotion.isFinished(0.25))
+        let large = rect(0, 0, 200, 80)
+        let stillLarge = rect(4, 4, 160, 60)
+        let tiny = rect(0, 0, 12, 10)
+        let steady = TreemapLabels.plan(
+            name: "Chrome",
+            processCount: 1,
+            from: large,
+            to: stillLarge,
+            fromValue: "1 GB",
+            toValue: "2 GB",
+            progress: 0.5
+        )
+        XCTAssertEqual(steady?.opacity ?? -1, 1, accuracy: 0.000_001)
+        XCTAssertEqual(steady?.valueText, "1 GB")
+        XCTAssertEqual(steady?.nameSize, 12 as CGFloat)
+        XCTAssertEqual(steady?.title, "Chrome")
+
+        let finished = TreemapLabels.plan(
+            name: "Chrome",
+            processCount: 1,
+            from: large,
+            to: stillLarge,
+            fromValue: "1 GB",
+            toValue: "2 GB",
+            progress: 1
+        )
+        XCTAssertEqual(finished?.valueText, "2 GB")
+        XCTAssertEqual(finished?.title, steady?.title)
+        XCTAssertEqual(finished?.nameSize, steady?.nameSize)
+
+        let fading = TreemapLabels.plan(
+            name: "Chrome",
+            processCount: 1,
+            from: large,
+            to: tiny,
+            fromValue: "1 GB",
+            toValue: "2 GB",
+            progress: 0.5
+        )
+        XCTAssertEqual(fading?.opacity ?? -1, 1 - TreemapMotion.easeOut(0.5), accuracy: 0.000_001)
+        XCTAssertEqual(fading?.valueText, "1 GB")
+
+        let appearing = TreemapLabels.plan(
+            name: "Chrome",
+            processCount: 1,
+            from: tiny,
+            to: large,
+            fromValue: "1 GB",
+            toValue: "2 GB",
+            progress: 0.5
+        )
+        XCTAssertEqual(appearing?.opacity ?? -1, TreemapMotion.easeOut(0.5), accuracy: 0.000_001)
+        XCTAssertNil(TreemapLabels.plan(
+            name: "Chrome",
+            processCount: 1,
+            from: tiny,
+            to: tiny,
+            fromValue: "1 GB",
+            toValue: "1 GB",
+            progress: 0.5
+        ))
+    }
+
+    func testEllipsisIsFixedFromTheTighterRect() {
+        let wide = rect(0, 0, 280, 80)
+        let narrow = rect(0, 0, 48, 36)
+        let start = TreemapLabels.plan(
+            name: "LogiPluginService",
+            processCount: 3,
+            from: wide,
+            to: narrow,
+            fromValue: "10 MB",
+            toValue: "12 MB",
+            progress: 0
+        )
+        let middle = TreemapLabels.plan(
+            name: "LogiPluginService",
+            processCount: 3,
+            from: wide,
+            to: narrow,
+            fromValue: "10 MB",
+            toValue: "12 MB",
+            progress: 0.5
+        )
+        let contentWidth = CGFloat(narrow.width) - TreemapLabels.padX * 2
+        let expected = TreemapRenderer.tileTitle(
+            DrawTile(
+                id: "x",
+                name: "LogiPluginService",
+                valueText: "",
+                category: .app,
+                isOther: false,
+                rect: narrow,
+                processCount: 3
+            ),
+            size: 11,
+            width: contentWidth
+        )
+        XCTAssertEqual(start?.title, expected)
+        XCTAssertEqual(middle?.title, expected)
+        XCTAssertEqual(start?.nameSize, 11 as CGFloat)
+        XCTAssertNotEqual(expected, "LogiPluginService · 3")
     }
 
     func testMatchedTilesInterpolateAndUnmatchedTilesOnlyFadeOnRefresh() {
