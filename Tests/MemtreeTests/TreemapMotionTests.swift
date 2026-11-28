@@ -1,6 +1,15 @@
 import XCTest
 @testable import MemtreeCore
 
+final class TreemapCornerTests: XCTestCase {
+    func testBottomRadiusIsConcentricWithTheWindow() {
+        XCTAssertEqual(TreemapCorners.bottomRadius(windowRadius: 16, margin: 0), 16)
+        XCTAssertEqual(TreemapCorners.bottomRadius(windowRadius: 16, margin: 5), 11)
+        XCTAssertEqual(TreemapCorners.bottomRadius(windowRadius: 10, margin: 12), 0)
+        XCTAssertEqual(TreemapCorners.bottomRadius(windowRadius: 16, margin: -3), 16)
+    }
+}
+
 final class TreemapMotionTests: XCTestCase {
     func testEaseOutCubic() {
         XCTAssertEqual(TreemapMotion.easeOut(0), 0)

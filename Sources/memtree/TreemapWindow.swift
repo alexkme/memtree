@@ -1445,6 +1445,14 @@ final class TreemapCanvasView: NSView {
         )
     }
 
+    private func bottomCornerRadius() -> CGFloat {
+        guard let window else { return 0 }
+        let radius = WindowCornerRadius.value(of: window)
+        let frame = convert(bounds, to: nil)
+        let margin = min(frame.minX, frame.minY)
+        return CGFloat(TreemapCorners.bottomRadius(windowRadius: Double(radius), margin: Double(margin)))
+    }
+
     private func displayedTiles() -> [DrawTile] {
         painted.isEmpty ? tiles : painted
     }
@@ -1515,11 +1523,18 @@ final class TreemapCanvasView: NSView {
                 in: context,
                 canvas: bounds.size,
                 dark: dark,
-                labels: TreemapMotion.showsLabels(progress: progress)
+                labels: TreemapMotion.showsLabels(progress: progress),
+                bottomCornerRadius: bottomCornerRadius()
             )
             painted = frames.filter { $0.opacity > 0.05 }.map(\.tile)
         } else {
-            TreemapRenderer.draw(tiles, in: context, canvas: bounds.size, dark: dark)
+            TreemapRenderer.draw(
+                tiles,
+                in: context,
+                canvas: bounds.size,
+                dark: dark,
+                bottomCornerRadius: bottomCornerRadius()
+            )
             painted = tiles
         }
         mark(pinnedID, in: context)
@@ -1874,6 +1889,16 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
         default:
             return text(node, column: column)
         }
+    }
+}
+
+enum WindowCornerRadius {
+    static func value(of window: NSWindow) -> CGFloat {
+        for key in ["_cornerRadius", "cornerRadius"] {
+            guard let number = window.value(forKey: key) as? NSNumber else { continue }
+            if number.doubleValue > 0 { return CGFloat(number.doubleValue) }
+        }
+        return 0
     }
 }
 

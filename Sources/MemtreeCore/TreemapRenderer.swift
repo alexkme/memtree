@@ -50,6 +50,15 @@ public enum TreemapScale {
     }
 }
 
+public enum TreemapCorners {
+    /// The treemap's bottom corners share a center with the window: the radius shrinks by the inset.
+    public static func bottomRadius(windowRadius: Double, margin: Double) -> Double {
+        let radius = windowRadius.isFinite ? max(0, windowRadius) : 0
+        let inset = margin.isFinite ? max(0, margin) : 0
+        return max(0, radius - inset)
+    }
+}
+
 public enum TreemapRenderer {
     public static let pngSize = CGSize(width: 800, height: 560)
 
@@ -69,14 +78,16 @@ public enum TreemapRenderer {
         in context: CGContext,
         canvas: CGSize,
         dark: Bool,
-        labels: Bool = true
+        labels: Bool = true,
+        bottomCornerRadius: CGFloat = 0
     ) {
         draw(
             tiles.map { TreemapFrame(tile: $0, opacity: 1) },
             in: context,
             canvas: canvas,
             dark: dark,
-            labels: labels
+            labels: labels,
+            bottomCornerRadius: bottomCornerRadius
         )
     }
 
@@ -85,8 +96,15 @@ public enum TreemapRenderer {
         in context: CGContext,
         canvas: CGSize,
         dark: Bool,
-        labels: Bool
+        labels: Bool,
+        bottomCornerRadius: CGFloat = 0
     ) {
+        let clipsBottom = bottomCornerRadius > 0.5
+        if clipsBottom {
+            context.saveGState()
+            context.addPath(bottomRoundedPath(CGRect(origin: .zero, size: canvas), radius: bottomCornerRadius))
+            context.clip()
+        }
         let background: (CGFloat, CGFloat, CGFloat) = dark ? (0.11, 0.11, 0.12) : (0.96, 0.96, 0.95)
         context.setFillColor(red: background.0, green: background.1, blue: background.2, alpha: 1)
         context.fill(CGRect(origin: .zero, size: canvas))
@@ -104,6 +122,32 @@ public enum TreemapRenderer {
             }
             context.restoreGState()
         }
+        if clipsBottom {
+            context.restoreGState()
+        }
+    }
+
+    /// Square top, rounded bottom, so the arc matches the window's bottom corners.
+    static func bottomRoundedPath(_ rect: CGRect, radius: CGFloat) -> CGPath {
+        let limit = min(rect.width, rect.height) / 2
+        let curve = min(max(0, radius), limit)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + curve))
+        path.addArc(
+            tangent1End: CGPoint(x: rect.minX, y: rect.minY),
+            tangent2End: CGPoint(x: rect.minX + curve, y: rect.minY),
+            radius: curve
+        )
+        path.addLine(to: CGPoint(x: rect.maxX - curve, y: rect.minY))
+        path.addArc(
+            tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
+            tangent2End: CGPoint(x: rect.maxX, y: rect.minY + curve),
+            radius: curve
+        )
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 
     public static func writePNG(_ tiles: [DrawTile], to url: URL, dark: Bool = false) throws {
