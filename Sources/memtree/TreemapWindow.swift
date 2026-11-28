@@ -11,8 +11,8 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private let backButton = NSButton()
     private let crumbStack = NSStackView()
     private let modeControl = NSSegmentedControl(labels: ["Memory", "CPU"], trackingMode: .selectOne, target: nil, action: nil)
-    private let searchButton = NSButton()
-    private let settingsButton = NSButton()
+    private let searchButton = TitlebarIconButton()
+    private let settingsButton = TitlebarIconButton()
     private let burstButton = NSButton()
     private var burstEnabled = false
     var onShowSettings: (() -> Void)?
@@ -259,43 +259,44 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         trailingAccessory.view = trailing
         trailingAccessory.layoutAttribute = .right
 
-        searchButton.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search")
-        searchButton.imagePosition = .imageOnly
-        searchButton.bezelStyle = .texturedRounded
-        searchButton.controlSize = .small
-        searchButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        let symbol = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        searchButton.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search")?
+            .withSymbolConfiguration(symbol)
+        searchButton.contentTintColor = .secondaryLabelColor
         searchButton.toolTip = "Search (⌘F)"
         searchButton.target = self
         searchButton.action = #selector(toggleSearch)
         searchButton.translatesAutoresizingMaskIntoConstraints = false
-        settingsButton.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")
-        settingsButton.imagePosition = .imageOnly
-        settingsButton.bezelStyle = .texturedRounded
-        settingsButton.controlSize = .small
-        settingsButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        settingsButton.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")?
+            .withSymbolConfiguration(symbol)
+        settingsButton.contentTintColor = .secondaryLabelColor
         settingsButton.toolTip = "Settings (⌘,)"
         settingsButton.target = self
         settingsButton.action = #selector(showSettings)
         settingsButton.translatesAutoresizingMaskIntoConstraints = false
-        let buttonWidth = ceil(max(
-            searchButton.fittingSize.width,
-            settingsButton.fittingSize.width,
-            28
-        ))
-        let hostWidth = buttonWidth * 2 + 4
-        let searchHost = NSView(frame: NSRect(x: 0, y: 0, width: hostWidth, height: 22))
+        let buttonSide: CGFloat = 22
+        let buttonGap: CGFloat = 6
+        let buttonPad: CGFloat = 3
+        let hostWidth = buttonPad + buttonSide + buttonGap + buttonSide + buttonPad
+        let hostHeight: CGFloat = 28
+        let searchHost = TitlebarIconHost(frame: NSRect(x: 0, y: 0, width: hostWidth, height: hostHeight))
         searchHost.translatesAutoresizingMaskIntoConstraints = false
         searchHost.addSubview(searchButton)
         searchHost.addSubview(settingsButton)
+        let searchCenter = searchButton.centerYAnchor.constraint(equalTo: searchHost.centerYAnchor)
+        let settingsCenter = settingsButton.centerYAnchor.constraint(equalTo: searchHost.centerYAnchor)
+        searchHost.centerConstraints = [searchCenter, settingsCenter]
         NSLayoutConstraint.activate([
             searchHost.widthAnchor.constraint(equalToConstant: hostWidth),
-            searchHost.heightAnchor.constraint(equalToConstant: 22),
-            searchButton.leadingAnchor.constraint(equalTo: searchHost.leadingAnchor),
-            searchButton.centerYAnchor.constraint(equalTo: searchHost.centerYAnchor),
-            searchButton.widthAnchor.constraint(equalToConstant: buttonWidth),
-            settingsButton.leadingAnchor.constraint(equalTo: searchButton.trailingAnchor, constant: 4),
-            settingsButton.centerYAnchor.constraint(equalTo: searchHost.centerYAnchor),
-            settingsButton.widthAnchor.constraint(equalToConstant: buttonWidth)
+            searchHost.heightAnchor.constraint(equalToConstant: hostHeight),
+            searchButton.leadingAnchor.constraint(equalTo: searchHost.leadingAnchor, constant: buttonPad),
+            searchCenter,
+            searchButton.widthAnchor.constraint(equalToConstant: buttonSide),
+            searchButton.heightAnchor.constraint(equalToConstant: buttonSide),
+            settingsButton.leadingAnchor.constraint(equalTo: searchButton.trailingAnchor, constant: buttonGap),
+            settingsCenter,
+            settingsButton.widthAnchor.constraint(equalToConstant: buttonSide),
+            settingsButton.heightAnchor.constraint(equalToConstant: buttonSide)
         ])
         let searchAccessory = NSTitlebarAccessoryViewController()
         searchAccessory.view = searchHost
@@ -2261,6 +2262,97 @@ private final class SearchHitCell: NSTableCellView {
         titleField.stringValue = hit.title
         subtitleField.stringValue = hit.subtitle
         valueField.stringValue = hit.valueText
+    }
+}
+
+/// 제목 막대 아이콘. 기호는 원 배경의 한가운데에 두고, 원은 버튼 안에서 잘리지 않는다.
+private final class TitlebarIconButton: NSButton {
+    private let disk = CAShapeLayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        isBordered = false
+        imagePosition = .imageOnly
+        imageScaling = .scaleNone
+        focusRingType = .none
+        let icon = CenteredIconCell()
+        icon.imagePosition = .imageOnly
+        icon.isBordered = false
+        icon.imageScaling = .scaleNone
+        cell = icon
+        disk.fillColor = fillColor(highlighted: false)
+        layer?.addSublayer(disk)
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func layout() {
+        super.layout()
+        let inset: CGFloat = 1.5
+        let side = min(bounds.width, bounds.height) - inset * 2
+        let rect = NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        disk.frame = bounds
+        disk.path = CGPath(ellipseIn: rect, transform: nil)
+        disk.fillColor = fillColor(highlighted: isHighlighted)
+        CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        disk.fillColor = fillColor(highlighted: isHighlighted)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        disk.fillColor = fillColor(highlighted: true)
+        super.mouseDown(with: event)
+        disk.fillColor = fillColor(highlighted: false)
+    }
+
+    private func fillColor(highlighted: Bool) -> CGColor {
+        NSColor.labelColor.withAlphaComponent(highlighted ? 0.18 : 0.10).cgColor
+    }
+}
+
+/// 기호 그림의 경계 상자를 버튼 한가운데에 둔다.
+private final class CenteredIconCell: NSButtonCell {
+    override func imageRect(forBounds rect: NSRect) -> NSRect {
+        let size = image?.size ?? .zero
+        guard size.width > 0, size.height > 0 else { return rect }
+        return NSRect(
+            x: rect.midX - size.width / 2,
+            y: rect.midY - size.height / 2,
+            width: size.width,
+            height: size.height
+        )
+    }
+
+    override func drawImage(_ image: NSImage, withFrame frame: NSRect, in controlView: NSView) {
+        super.drawImage(image, withFrame: imageRect(forBounds: controlView.bounds), in: controlView)
+    }
+}
+
+/// 검색·설정 버튼의 세로 중심을 왼쪽 초록 창 단추에 맞춘다.
+private final class TitlebarIconHost: NSView {
+    var centerConstraints: [NSLayoutConstraint] = []
+
+    override func layout() {
+        super.layout()
+        guard bounds.height > 0, let window, let zoom = window.standardWindowButton(.zoomButton) else { return }
+        let zoomBox = convert(zoom.bounds, from: zoom)
+        let delta = zoomBox.midY - bounds.midY
+        var changed = false
+        for constraint in centerConstraints where abs(constraint.constant - delta) > 0.25 {
+            constraint.constant = delta
+            changed = true
+        }
+        if changed {
+            super.layout()
+        }
     }
 }
 
