@@ -560,6 +560,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         detailTable.usesAlternatingRowBackgroundColors = true
         detailTable.rowHeight = 22
         detailTable.allowsColumnReordering = false
+        detailTable.allowsMultipleSelection = true
         detailTable.style = .fullWidth
         detailTable.dataSource = detailSource
         detailTable.delegate = detailSource
@@ -570,6 +571,8 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         forceItem.target = self
         let infoItem = NSMenuItem(title: "Get Info", action: #selector(inspectSelected), keyEquivalent: "")
         infoItem.target = self
+        detailMenu.addItem(copyMenuItem())
+        detailMenu.addItem(.separator())
         detailMenu.addItem(infoItem)
         detailMenu.addItem(.separator())
         detailMenu.addItem(quitItem)
@@ -855,11 +858,62 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === detailMenu else { return }
         let row = detailTable.clickedRow
-        if detailSource.member(in: detailTable, at: row) != nil {
+        if row >= 0, detailSource.member(in: detailTable, at: row) != nil,
+           !detailTable.selectedRowIndexes.contains(row) {
             detailTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
-        let enabled = detailSource.member(in: detailTable, at: row) != nil
+        let enabled = !selectedCopyRows().isEmpty
         menu.items.forEach { $0.isEnabled = enabled }
+    }
+
+    private func copyMenuItem() -> NSMenuItem {
+        let menu = NSMenu()
+        menu.addItem(copyItem("PID", action: #selector(copyPID)))
+        menu.addItem(copyItem("Name", action: #selector(copyName)))
+        menu.addItem(copyItem("Path", action: #selector(copyPath)))
+        menu.addItem(copyItem("Command Line", action: #selector(copyCommandLine)))
+        menu.addItem(copyItem("Subtree", action: #selector(copySubtree)))
+        let item = NSMenuItem(title: "Copy", action: nil, keyEquivalent: "")
+        item.submenu = menu
+        return item
+    }
+
+    private func copyItem(_ title: String, action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    private func selectedCopyRows() -> [Int] {
+        let indexes = detailTable.selectedRowIndexes
+        if !indexes.isEmpty {
+            return indexes.sorted()
+        }
+        let clicked = detailTable.clickedRow
+        return clicked >= 0 ? [clicked] : []
+    }
+
+    @objc private func copyPID() { copyRows(.pid) }
+    @objc private func copyName() { copyRows(.name) }
+    @objc private func copyPath() { copyRows(.path) }
+    @objc private func copyCommandLine() { copyRows(.commandLine) }
+
+    private func copyRows(_ field: ProcessCopyField) {
+        let subjects = selectedCopyRows().compactMap { row in
+            detailSource.member(in: detailTable, at: row).map(ProcessCopySubject.init)
+        }
+        writePasteboard(ProcessCopy.lines(subjects, field: field))
+    }
+
+    @objc private func copySubtree() {
+        let nodes = selectedCopyRows().compactMap { detailSource.treeNode(in: detailTable, at: $0) }
+        writePasteboard(ProcessCopy.subtrees(nodes))
+    }
+
+    private func writePasteboard(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
     }
 
     @objc private func quitSelected() {
@@ -1393,6 +1447,11 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
     func member(in outline: NSOutlineView, at row: Int) -> GroupMember? {
         guard row >= 0, let node = outline.item(atRow: row) as? DetailNode else { return nil }
         return node.member
+    }
+
+    func treeNode(in outline: NSOutlineView, at row: Int) -> ProcessTreeNode? {
+        guard row >= 0, let node = outline.item(atRow: row) as? DetailNode else { return nil }
+        return node.node
     }
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {

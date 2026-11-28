@@ -67,6 +67,17 @@ public enum ProcessArguments {
         return arguments
     }
 
+    /// The full command line: argv when it can be read, otherwise the executable path.
+    public static func commandLine(path: String, arguments: [String]?) -> String {
+        if let arguments {
+            let words = arguments.filter { !$0.isEmpty }
+            if !words.isEmpty {
+                return words.map(word).joined(separator: " ")
+            }
+        }
+        return path
+    }
+
     /// 경로 열과 겹치는 argv[0]은 빼고, 나머지 인자를 한 줄로 만든다.
     /// argv가 제목 한 줄로 덮였으면 ps -o command와 같이 그 줄을 보여 준다.
     public static func display(_ argv: [String]?) -> String {
