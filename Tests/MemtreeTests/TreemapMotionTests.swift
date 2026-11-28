@@ -1,6 +1,14 @@
 import XCTest
 @testable import MemtreeCore
 
+final class TreemapWindowTitleTests: XCTestCase {
+    func testTitleOmitsTheRefreshTime() {
+        XCTAssertEqual(TreemapWindowTitle.text(total: "12 GB", unreadable: 0), "Total 12 GB")
+        XCTAssertEqual(TreemapWindowTitle.text(total: "1.2%", unreadable: 3), "Total 1.2% · 3 unreadable")
+        XCTAssertFalse(TreemapWindowTitle.text(total: "12 GB", unreadable: 0).contains(":"))
+    }
+}
+
 final class TreemapCornerTests: XCTestCase {
     func testBottomRadiusIsConcentricWithTheWindow() {
         XCTAssertEqual(TreemapCorners.bottomRadius(windowRadius: 16, margin: 0), 16)

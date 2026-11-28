@@ -50,6 +50,15 @@ public enum TreemapScale {
     }
 }
 
+public enum TreemapWindowTitle {
+    public static func text(total: String, unreadable: Int) -> String {
+        if unreadable > 0 {
+            return "Total \(total) · \(unreadable) unreadable"
+        }
+        return "Total \(total)"
+    }
+}
+
 public enum TreemapCorners {
     /// The treemap's bottom corners share a center with the window: the radius shrinks by the inset.
     public static func bottomRadius(windowRadius: Double, margin: Double) -> Double {

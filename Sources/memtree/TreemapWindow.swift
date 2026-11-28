@@ -64,7 +64,6 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private var closed = false
     private var refreshTimer: DispatchSourceTimer?
     private var navigationAccessory: NSTitlebarAccessoryViewController?
-    private let capturedAt = DateFormatter()
 
     convenience init() {
         let window = BackMouseWindow(
@@ -91,7 +90,6 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         window.onSettings = { [weak self] in self?.showSettings() }
         window.onCancel = { [weak self] in self?.handleEscape() ?? false }
         TreemapShortcutMenu.install()
-        capturedAt.dateFormat = "HH:mm:ss"
         buildContent()
     }
 
@@ -883,9 +881,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             value = String(format: "%.1f%%", cpu)
         }
         let unreadable = groups.reduce(0) { $0 + $1.unreadableCount }
-        var line = "Total \(value) · \(capturedAt.string(from: Date()))"
-        if unreadable > 0 { line += " · \(unreadable) unreadable" }
-        window?.title = line
+        window?.title = TreemapWindowTitle.text(total: value, unreadable: unreadable)
         onCanvasArea?(canvasArea())
         if !searchPanel.isHidden {
             refreshSearchResults()
