@@ -32,6 +32,8 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private let quitButton = NSButton(title: "Quit", target: nil, action: nil)
     private let forceButton = NSButton(title: "Force Quit", target: nil, action: nil)
     private let detailMenu = NSMenu()
+    private let columnStore = ProcessListColumnStore(defaults: .standard)
+    private var applyingColumnLayout = false
     private var selectedMember: GroupMember?
     private var detailSort = MemberSort.matching(.memory)
     private var detailSortPinned = false
@@ -536,18 +538,19 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         detailScroll.hasVerticalScroller = true
         detailScroll.hasHorizontalScroller = true
         detailScroll.autohidesScrollers = true
-        let widths: [String: CGFloat] = [
-            "name": 180, "pid": 64, "user": 110, "memory": 120, "cpu": 88, "elapsed": 96
-        ]
+        applyingColumnLayout = true
+        let layout = columnStore.load()
         let sortable = Set(["memory", "cpu", "elapsed"])
-        for spec in ProcessListColumns.specs {
+        for id in layout.order {
+            guard let spec = ProcessListColumns.specs.first(where: { $0.id == id }) else { continue }
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(spec.id))
             column.title = spec.title
             column.minWidth = 48
-            column.width = widths[spec.id] ?? 80
+            column.maxWidth = 2000
+            column.width = CGFloat(layout.widths[spec.id] ?? 80)
+            column.resizingMask = .userResizingMask
             if spec.id == "name" {
                 detailTable.outlineTableColumn = column
-                column.resizingMask = .autoresizingMask
             }
             if sortable.contains(spec.id) {
                 column.sortDescriptorPrototype = NSSortDescriptor(key: spec.id, ascending: false)
@@ -556,14 +559,28 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         }
         detailTable.indentationPerLevel = 16
         detailTable.autoresizesOutlineColumn = false
+        detailTable.columnAutoresizingStyle = .noColumnAutoresizing
         detailTable.headerView = NSTableHeaderView()
         detailTable.usesAlternatingRowBackgroundColors = true
         detailTable.rowHeight = 22
-        detailTable.allowsColumnReordering = false
+        detailTable.allowsColumnReordering = true
         detailTable.allowsMultipleSelection = true
         detailTable.style = .fullWidth
         detailTable.dataSource = detailSource
         detailTable.delegate = detailSource
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(columnLayoutChanged(_:)),
+            name: NSTableView.columnDidResizeNotification,
+            object: detailTable
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(columnLayoutChanged(_:)),
+            name: NSTableView.columnDidMoveNotification,
+            object: detailTable
+        )
+        applyingColumnLayout = false
         detailScroll.documentView = detailTable
         let quitItem = NSMenuItem(title: "Quit", action: #selector(quitSelected), keyEquivalent: "")
         quitItem.target = self
@@ -655,6 +672,16 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         dialog.onSettings = { [weak self] in self?.showSettings() }
         dialog.onCancel = { [weak self] in self?.handleDetailEscape() ?? false }
         detailWindow = dialog
+    }
+
+    @objc private func columnLayoutChanged(_ notification: Notification) {
+        guard !applyingColumnLayout, (notification.object as? NSOutlineView) === detailTable else { return }
+        var widths: [String: Double] = [:]
+        for column in detailTable.tableColumns {
+            widths[column.identifier.rawValue] = Double(column.width)
+        }
+        let order = detailTable.tableColumns.map { $0.identifier.rawValue }
+        columnStore.save(ProcessListColumnLayout(order: order, widths: widths))
     }
 
     private func scheduleRefresh() {
@@ -1469,6 +1496,29 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
         return !node.children.isEmpty
     }
 
+    /// Double-clicking a header boundary asks for a width that fits the visible cells.
+    func tableView(_ tableView: NSTableView, sizeToFitWidthOfColumn column: Int) -> CGFloat {
+        guard let outline = tableView as? NSOutlineView, outline.tableColumns.indices.contains(column) else { return 80 }
+        let tableColumn = outline.tableColumns[column]
+        let id = tableColumn.identifier.rawValue
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let headerFont = NSFont.boldSystemFont(ofSize: NSFont.smallSystemFontSize)
+        let bodyAttributes: [NSAttributedString.Key: Any] = [.font: font]
+        let headerAttributes: [NSAttributedString.Key: Any] = [.font: headerFont]
+        var width = (tableColumn.title as NSString).size(withAttributes: headerAttributes).width + 16
+        for row in 0..<outline.numberOfRows {
+            guard let node = outline.item(atRow: row) as? DetailNode else { continue }
+            let expanded = node.node.children.isEmpty || outline.isItemExpanded(node)
+            let text = fitText(node, column: id, expanded: expanded) as NSString
+            var rowWidth = text.size(withAttributes: bodyAttributes).width + 20
+            if id == "name" {
+                rowWidth += CGFloat(outline.level(forRow: row) + 1) * outline.indentationPerLevel + 8
+            }
+            width = max(width, rowWidth)
+        }
+        return min(max(width, 48), 640)
+    }
+
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? DetailNode else { return nil }
         let identifier = tableColumn?.identifier ?? NSUserInterfaceItemIdentifier("name")
@@ -1592,6 +1642,19 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
             return ElapsedFormat.string(since: node.member.startedAt)
         default:
             return node.member.name
+        }
+    }
+
+    private func fitText(_ node: DetailNode, column: String, expanded: Bool) -> String {
+        switch column {
+        case "memory":
+            let meter = ProcessTreeMeterFormat.memory(node.node, expanded: expanded)
+            return meter.aggregate.map { "\(meter.primary)  \($0)" } ?? meter.primary
+        case "cpu":
+            let meter = ProcessTreeMeterFormat.cpu(node.node, expanded: expanded)
+            return meter.aggregate.map { "\(meter.primary)  \($0)" } ?? meter.primary
+        default:
+            return text(node, column: column)
         }
     }
 }
