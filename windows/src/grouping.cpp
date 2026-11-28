@@ -43,6 +43,45 @@ bool by_value_desc(const TreemapItem& left, const TreemapItem& right) {
     return icmp_i(left.name, right.name) < 0;
 }
 
+bool exe_is(const std::wstring& exe, const wchar_t* stem) {
+    return iequals(exe, stem) || iequals(exe, std::wstring(stem) + L".exe");
+}
+
+bool contains_token(const std::wstring& hay, const wchar_t* token) {
+    return hay.find(token) != std::wstring::npos;
+}
+
+ProcessCategory categorize(const ProcessRecord& record) {
+    const std::wstring exe = record.exe;
+    const std::wstring hay = to_lower_copy(record.name + L" " + record.path);
+    if (exe_is(exe, L"vmware") || exe_is(exe, L"vmware-vmx") || exe_is(exe, L"virtualbox") || exe_is(exe, L"vboxsvc")
+        || exe_is(exe, L"vmwp") || exe_is(exe, L"wsl") || exe_is(exe, L"wslservice") || exe_is(exe, L"vmmem")
+        || exe_is(exe, L"vmmemwsl") || exe_is(exe, L"docker") || exe_is(exe, L"com.docker.backend")
+        || contains_token(hay, L"qemu") || contains_token(hay, L"docker")) {
+        return ProcessCategory::Vm;
+    }
+    if (exe_is(exe, L"chrome") || exe_is(exe, L"msedge") || exe_is(exe, L"firefox") || exe_is(exe, L"brave")
+        || exe_is(exe, L"opera") || exe_is(exe, L"vivaldi")) {
+        return ProcessCategory::Browser;
+    }
+    if (exe_is(exe, L"cursor") || exe_is(exe, L"code") || exe_is(exe, L"devenv") || exe_is(exe, L"windowsterminal")
+        || exe_is(exe, L"idea64") || exe_is(exe, L"rider64") || exe_is(exe, L"pycharm64") || exe_is(exe, L"clion64")
+        || exe_is(exe, L"webstorm64") || exe_is(exe, L"goland64") || exe_is(exe, L"rustrover64")) {
+        return ProcessCategory::Developer;
+    }
+    const std::wstring path = to_lower_copy(record.path);
+    if (path.find(L"\\windows\\system32\\") != std::wstring::npos || path.find(L"\\windows\\syswow64\\") != std::wstring::npos
+        || exe_is(exe, L"system") || exe_is(exe, L"registry") || exe_is(exe, L"smss") || exe_is(exe, L"csrss")
+        || exe_is(exe, L"wininit") || exe_is(exe, L"services") || exe_is(exe, L"lsass") || exe_is(exe, L"svchost")
+        || exe_is(exe, L"dwm") || exe_is(exe, L"fontdrvhost") || exe_is(exe, L"sihost") || exe_is(exe, L"ctfmon")
+        || exe_is(exe, L"runtimebroker") || exe_is(exe, L"dllhost") || exe_is(exe, L"conhost") || exe_is(exe, L"taskhostw")
+        || exe_is(exe, L"searchindexer") || exe_is(exe, L"securityhealthservice") || exe_is(exe, L"msmpeng")
+        || iequals(record.name, L"memory compression") || iequals(record.name, L"secure system")) {
+        return ProcessCategory::System;
+    }
+    return ProcessCategory::App;
+}
+
 std::wstring choose_name(ProcessGroup& group) {
     std::wstring description;
     std::uint64_t description_memory = 0;
@@ -92,12 +131,23 @@ std::vector<ProcessGroup> group_processes(std::vector<ProcessRecord> records) {
         if (!record.accessible) {
             group.unreadable += 1;
         }
+        record.category = categorize(record);
         group.process_count += 1;
         group.pids.push_back(record.pid);
         group.members.push_back(std::move(record));
     }
     for (ProcessGroup& group : groups) {
         group.name = choose_name(group);
+        group.category = ProcessCategory::App;
+        std::uint64_t best_memory = 0;
+        bool have_category = false;
+        for (const ProcessRecord& member : group.members) {
+            if (!have_category || member.memory >= best_memory) {
+                group.category = member.category;
+                best_memory = member.memory;
+                have_category = true;
+            }
+        }
         std::sort(group.members.begin(), group.members.end(), [](const ProcessRecord& left, const ProcessRecord& right) {
             if (left.memory != right.memory) {
                 return left.memory > right.memory;
@@ -132,6 +182,7 @@ std::vector<TreemapItem> items_from_groups(const std::vector<ProcessGroup>& grou
         item.memory = group.memory;
         item.cpu = group.cpu;
         item.cpu_known = group.cpu_known;
+        item.category = group.category;
         item.pids = group.pids;
         items.push_back(std::move(item));
     }
@@ -158,6 +209,7 @@ std::vector<TreemapItem> page_items(const std::vector<TreemapItem>& items, int o
         other.id = L"other";
         other.name = L"Other";
         other.is_other = true;
+        other.category = ProcessCategory::Other;
         for (int index = end; index < static_cast<int>(ranked.size()); ++index) {
             other.value += ranked[static_cast<size_t>(index)].value;
             other.process_count += ranked[static_cast<size_t>(index)].process_count;
@@ -170,6 +222,14 @@ std::vector<TreemapItem> page_items(const std::vector<TreemapItem>& items, int o
         visible.push_back(std::move(other));
     }
     return visible;
+}
+
+int unreadable_count(const std::vector<ProcessGroup>& groups) {
+    int unreadable = 0;
+    for (const ProcessGroup& group : groups) {
+        unreadable += group.unreadable;
+    }
+    return unreadable;
 }
 
 std::wstring top_text(const std::vector<ProcessGroup>& groups, TreemapMode mode) {
@@ -203,10 +263,7 @@ std::wstring top_text(const std::vector<ProcessGroup>& groups, TreemapMode mode)
             ++index;
         }
     }
-    int unreadable = 0;
-    for (const ProcessGroup& group : groups) {
-        unreadable += group.unreadable;
-    }
+    const int unreadable = unreadable_count(groups);
     if (unreadable > 0) {
         text += L"\n";
         text += std::to_wstring(unreadable);

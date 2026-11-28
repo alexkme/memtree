@@ -166,6 +166,65 @@ std::wstring format_percent_tenths(double value) {
     return buffer;
 }
 
+std::wstring format_elapsed(std::uint64_t start_filetime) {
+    if (start_filetime == 0) {
+        return L"—";
+    }
+    FILETIME now_file{};
+    GetSystemTimeAsFileTime(&now_file);
+    ULARGE_INTEGER now{};
+    now.LowPart = now_file.dwLowDateTime;
+    now.HighPart = now_file.dwHighDateTime;
+    if (now.QuadPart <= start_filetime) {
+        return L"0s";
+    }
+    const unsigned long long seconds = static_cast<unsigned long long>((now.QuadPart - start_filetime) / 10000000ULL);
+    const unsigned long long minutes = seconds / 60ULL;
+    const unsigned long long hours = minutes / 60ULL;
+    const unsigned long long days = hours / 24ULL;
+    wchar_t buffer[64];
+    if (days > 0) {
+        swprintf_s(buffer, L"%llud %lluh", days, hours % 24ULL);
+    } else if (hours > 0) {
+        swprintf_s(buffer, L"%lluh %llum", hours, minutes % 60ULL);
+    } else if (minutes > 0) {
+        swprintf_s(buffer, L"%llum", minutes);
+    } else {
+        swprintf_s(buffer, L"%llus", seconds);
+    }
+    return buffer;
+}
+
+std::wstring format_filetime(std::uint64_t filetime) {
+    if (filetime == 0) {
+        return L"—";
+    }
+    ULARGE_INTEGER value{};
+    value.QuadPart = filetime;
+    FILETIME utc{};
+    utc.dwLowDateTime = value.LowPart;
+    utc.dwHighDateTime = value.HighPart;
+    FILETIME local{};
+    if (!FileTimeToLocalFileTime(&utc, &local)) {
+        return L"—";
+    }
+    SYSTEMTIME system{};
+    if (!FileTimeToSystemTime(&local, &system)) {
+        return L"—";
+    }
+    wchar_t buffer[64];
+    swprintf_s(
+        buffer,
+        L"%04u-%02u-%02u %02u:%02u:%02u",
+        system.wYear,
+        system.wMonth,
+        system.wDay,
+        system.wHour,
+        system.wMinute,
+        system.wSecond);
+    return buffer;
+}
+
 std::wstring tooltip_text(const HostMetrics& metrics) {
     std::wstring text = L"Memory " + format_pair(metrics.used_bytes, metrics.total_bytes);
     text += L" (";

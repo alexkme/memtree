@@ -28,6 +28,8 @@ std::wstring format_bytes(std::uint64_t bytes);
 std::wstring format_pair(std::uint64_t used, std::uint64_t total);
 std::wstring format_percent_int(double value);
 std::wstring format_percent_tenths(double value);
+std::wstring format_elapsed(std::uint64_t start_filetime);
+std::wstring format_filetime(std::uint64_t filetime);
 
 std::wstring tooltip_text(const HostMetrics& metrics);
 std::wstring status_text(const HostMetrics& metrics);
