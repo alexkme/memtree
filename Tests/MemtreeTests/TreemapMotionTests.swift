@@ -207,6 +207,15 @@ final class TreemapMotionTests: XCTestCase {
         XCTAssertTrue(TreemapMotion.needsMotion(from: tiles, to: []))
     }
 
+    func testSubpointMovementSkipsTheAnimation() {
+        let before = [tile("a", rect(0, 0, 40, 20)), tile("b", rect(40, 0, 20, 20))]
+        let barely = [tile("a", rect(0.4, 0, 39.2, 20)), tile("b", rect(40, 0.9, 20, 19.2))]
+        XCTAssertFalse(TreemapMotion.needsMotion(from: before, to: barely))
+        let onePoint = [tile("a", rect(0, 0, 40, 20)), tile("b", rect(41, 0, 20, 20))]
+        XCTAssertTrue(TreemapMotion.needsMotion(from: before, to: onePoint))
+        XCTAssertTrue(TreemapMotion.needsMotion(from: before, to: [tile("a", rect(0, 0, 40, 20))]))
+    }
+
     func testAnimationSettingDefaultsOnAndIsRemembered() {
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         let store = SettingsStore(defaults: defaults)

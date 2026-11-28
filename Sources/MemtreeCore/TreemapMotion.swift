@@ -45,14 +45,28 @@ public enum TreemapMotion {
         progress >= 1
     }
 
-    /// Same ids and the same rectangles do not need a display link.
+    /// Movement smaller than a point is drawn in place. Burst refresh is once a second,
+    /// and animating a sub-point shift reads as flicker.
+    public static let motionThreshold: Double = 1
+
+    /// Same ids with every edge moving by less than `motionThreshold` do not need a display link.
     public static func needsMotion(from previous: [DrawTile], to next: [DrawTile]) -> Bool {
         if previous.count != next.count { return true }
         let rects = Dictionary(previous.map { ($0.id, $0.rect) }, uniquingKeysWith: { first, _ in first })
         for tile in next {
-            guard let rect = rects[tile.id], rect == tile.rect else { return true }
+            guard let rect = rects[tile.id] else { return true }
+            if movement(from: rect, to: tile.rect) >= motionThreshold { return true }
         }
         return false
+    }
+
+    public static func movement(from: TreemapRect, to: TreemapRect) -> Double {
+        max(
+            abs(from.x - to.x),
+            abs(from.y - to.y),
+            abs(from.width - to.width),
+            abs(from.height - to.height)
+        )
     }
 
     public static func interpolate(_ start: TreemapRect, _ end: TreemapRect, _ t: Double) -> TreemapRect {
