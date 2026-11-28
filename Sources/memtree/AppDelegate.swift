@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var openTreemapOnLaunch = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        TreemapShortcutMenu.install()
         menuBar = MenuBarController()
         menuBar?.start()
         if openTreemapOnLaunch {

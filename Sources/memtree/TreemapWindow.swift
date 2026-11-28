@@ -1011,23 +1011,30 @@ enum TreemapShortcutMenu {
     static func install() {
         let app = NSApplication.shared
         let main = app.mainMenu ?? NSMenu()
+        // Accessory apps have no visible menu bar. This hidden Edit menu lets
+        // AppKit dispatch ⌘C, ⌘A, and ⌘F through the responder chain. Without
+        // Copy and Select All, a selected label in the info window ignores them.
+        let editMenu = main.items.first { $0.title == "Edit" }?.submenu ?? {
+            let menu = NSMenu(title: "Edit")
+            let item = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+            item.submenu = menu
+            main.addItem(item)
+            return menu
+        }()
+        add(editMenu, title: "Copy", action: #selector(NSText.copy(_:)), key: "c")
+        add(editMenu, title: "Select All", action: #selector(NSText.selectAll(_:)), key: "a")
         let findSelector = #selector(BackMouseWindow.performMemtreeFind(_:))
-        if main.items.contains(where: { item in
-            item.submenu?.items.contains { $0.action == findSelector } == true
-        }) {
-            if app.mainMenu == nil {
-                app.mainMenu = main
-            }
-            return
+        if !editMenu.items.contains(where: { $0.action == findSelector }) {
+            editMenu.addItem(NSMenuItem(title: "Find", action: findSelector, keyEquivalent: "f"))
         }
-        // Accessory apps have no visible menu bar; this hidden Edit menu lets
-        // AppKit dispatch Cmd+F through the responder chain to the key window.
-        let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(NSMenuItem(title: "Find", action: findSelector, keyEquivalent: "f"))
-        let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
-        editItem.submenu = editMenu
-        main.addItem(editItem)
         app.mainMenu = main
+    }
+
+    @MainActor
+    private static func add(_ menu: NSMenu, title: String, action: Selector, key: String) {
+        if menu.items.contains(where: { $0.action == action && $0.keyEquivalent == key }) { return }
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        menu.addItem(item)
     }
 }
 

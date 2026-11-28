@@ -36,6 +36,11 @@ public final class DismissKeyWindow: NSWindow {
             performClose(nil)
             return true
         }
+        // The hidden Edit menu also binds these keys. Handling them here covers
+        // the field editor when the menu has not been installed yet.
+        if attachedSheet == nil, let edit = textEdit(event), send(edit) {
+            return true
+        }
         return super.performKeyEquivalent(with: event)
     }
 
@@ -82,6 +87,29 @@ public final class DismissKeyWindow: NSWindow {
     private func shouldHoldFocus(insteadOf responder: NSResponder?) -> Bool {
         guard let responder, responder !== self, responder !== focusAnchor else { return false }
         return true
+    }
+
+    private func textEdit(_ event: NSEvent) -> TextEditCommand? {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        return TextEditCommand.resolve(
+            keyCode: event.keyCode,
+            characters: event.charactersIgnoringModifiers,
+            command: flags.contains(.command),
+            option: flags.contains(.option),
+            control: flags.contains(.control),
+            shift: flags.contains(.shift)
+        )
+    }
+
+    private func send(_ command: TextEditCommand) -> Bool {
+        let selector: Selector
+        switch command {
+        case .copy:
+            selector = #selector(NSText.copy(_:))
+        case .selectAll:
+            selector = #selector(NSText.selectAll(_:))
+        }
+        return NSApp.sendAction(selector, to: nil, from: self)
     }
 
     private func closes(_ event: NSEvent) -> PanelCloseCommand? {
