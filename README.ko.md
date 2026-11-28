@@ -8,9 +8,7 @@
 ![macOS 26+](https://img.shields.io/badge/macOS-26%2B-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-<!-- 대표 이미지: docs/images/treemap.png 를 실제 스크린샷으로 바꾼 뒤(docs/images/README.md 참고) 주석을 풀어 주세요.
 <p align="center"><img src="docs/images/treemap.png" alt="앱별 메모리 사용량을 보여 주는 memtree 트리맵" width="720"></p>
--->
 
 메뉴바에는 사용 중인 메모리가 숫자 하나로 표시됩니다. 마우스를 올리면 압력, 스왑, CPU가 나오고, 클릭하면 모든 앱의 트리맵이 열립니다. 칸을 누르면 그 앱의 프로세스까지 내려가 볼 수 있습니다.
 
@@ -34,6 +32,8 @@ macOS 26 이상, Apple Silicon이 필요합니다. Homebrew는 소스에서 빌�
 - **트리맵 드릴다운.** 상위 20개 앱과 "기타" 칸이 나옵니다. "기타"를 더블클릭하면 다음 묶음, 앱을 더블클릭하면 그 프로세스가 열리고, 프로세스를 더블클릭하면 활동 모니터 같은 상세 창이 뜹니다. 확인 후 종료나 강제 종료도 됩니다. 메모리와 CPU를 바꿔 볼 수 있고 ⌘F로 검색합니다.
 - **24시간, 7일 기록.** 1분, 5분 단위 샘플을 디스크에 보관하므로 놓친 급증도 다시 볼 수 있습니다. [자세히](#기록)
 - **같은 바이너리의 CLI, JSON 지원.** `memtree status`, `memtree top`, `memtree tree`, `memtree history`, `memtree --json <명령>`.
+
+<p align="center"><img src="docs/images/process-list.png" alt="트리맵에서 연 Google Chrome 프로세스 목록" width="720"></p>
 
 ```sh
 memtree status                 # 메모리, 압력, 스왑, CPU
@@ -164,6 +164,8 @@ Esc는 열려 있는 검색이나 필터를 먼저 닫고, 그다음 프로세�
 상세 창의 출처에는 작업 폴더, launchd까지의 부모 사슬(이름을 누르면 그 프로세스 상세로 이동), 책임 앱, 부모가 launchd일 때의 launchd 라벨(라벨이 없으면 고아), TTY, 수신 대기 포트가 있습니다. 권한 없는 값은 확인 불가로 표시하고 나머지는 그대로 보여 줍니다. 경로, 인자, 작업 폴더 옆의 복사 버튼은 값 전체를 복사합니다. 글자를 드래그한 뒤 ⌘C를 누르면 선택한 부분만, ⌘A는 그 칸 전체를 선택합니다.
 
 설정, 트리맵, 단축키에서 키를 눌러 트리맵 단축키를 지정합니다. 기본값은 없고, 지우기로 끌 수 있습니다. 메뉴바를 왼쪽 클릭한 것과 같습니다. 이 데스크탑으로 가져오고, 이미 맨 앞이면 닫고, 전체화면이면 그 데스크탑으로 이동합니다.
+
+<p align="center"><img src="docs/images/settings.png" alt="메뉴바, 트리맵, 업데이트 옵션이 있는 memtree 설정 창" width="400"></p>
 
 ```
 memtree://treemap

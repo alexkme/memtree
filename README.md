@@ -8,9 +8,7 @@
 ![macOS 26+](https://img.shields.io/badge/macOS-26%2B-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-<!-- HERO IMAGE: replace docs/images/treemap.png with a real screenshot (see docs/images/README.md), then uncomment.
 <p align="center"><img src="docs/images/treemap.png" alt="memtree treemap showing memory use per app" width="720"></p>
--->
 
 The menu bar shows used memory as one number. Hover for pressure, swap, and CPU. Click to open a treemap of every app, and click a tile to drill down into its processes.
 
@@ -34,6 +32,8 @@ macOS 26 or later, Apple Silicon. Homebrew builds from source, so it needs Xcode
 - **Treemap drill-down.** The top 20 apps plus an "Other" tile. Double-click "Other" for the next page or an app for its processes, then double-click a process for an Activity Monitor style info window. Quit or force quit after a confirmation. Switch between memory and CPU, and search with ⌘F.
 - **24 hours and 7 days of history.** One-minute and five-minute samples are kept on disk, so a spike you missed is still there. [Details](#history)
 - **A CLI that shares the same binary, with JSON.** `memtree status`, `memtree top`, `memtree tree`, `memtree history`, and `memtree --json <command>`.
+
+<p align="center"><img src="docs/images/process-list.png" alt="Process list for Google Chrome, opened from a treemap tile" width="720"></p>
 
 ```sh
 memtree status                 # memory, pressure, swap, CPU
@@ -164,6 +164,8 @@ Drag a column edge to resize the process list, or drag a header to reorder it. T
 The info window adds an Origin section: working directory, the parent chain up to launchd (click a name to open that process), the responsible app, a launchd label when the parent is launchd (or Orphan when it has no label), the TTY, and listening ports. A value that cannot be read says Unavailable. Copy buttons next to the path, the arguments, and the working directory copy the whole value. Selecting text and pressing ⌘C copies the selection, and ⌘A selects it all.
 
 Settings, Treemap, Shortcut records a global shortcut by pressing the keys. There is no shortcut until you set one, and Clear turns it off. It does the same thing as a left-click on the menu bar: bring the treemap to this desktop, close it when it is already in front, or switch to its desktop when it is fullscreen.
+
+<p align="center"><img src="docs/images/settings.png" alt="memtree Settings window, with menu bar, treemap, and update options" width="400"></p>
 
 ```
 memtree://treemap
