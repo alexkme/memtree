@@ -1572,22 +1572,22 @@ private final class DetailOutlineSource: NSObject, NSOutlineViewDataSource, NSOu
     }
 
     /// Double-clicking a header boundary asks for a width that fits the visible cells.
-    func tableView(_ tableView: NSTableView, sizeToFitWidthOfColumn column: Int) -> CGFloat {
-        guard let outline = tableView as? NSOutlineView, outline.tableColumns.indices.contains(column) else { return 80 }
-        let tableColumn = outline.tableColumns[column]
+    func outlineView(_ outlineView: NSOutlineView, sizeToFitWidthOfColumn column: Int) -> CGFloat {
+        guard outlineView.tableColumns.indices.contains(column) else { return 80 }
+        let tableColumn = outlineView.tableColumns[column]
         let id = tableColumn.identifier.rawValue
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let headerFont = NSFont.boldSystemFont(ofSize: NSFont.smallSystemFontSize)
         let bodyAttributes: [NSAttributedString.Key: Any] = [.font: font]
         let headerAttributes: [NSAttributedString.Key: Any] = [.font: headerFont]
         var width = (tableColumn.title as NSString).size(withAttributes: headerAttributes).width + 16
-        for row in 0..<outline.numberOfRows {
-            guard let node = outline.item(atRow: row) as? DetailNode else { continue }
-            let expanded = node.node.children.isEmpty || outline.isItemExpanded(node)
+        for row in 0..<outlineView.numberOfRows {
+            guard let node = outlineView.item(atRow: row) as? DetailNode else { continue }
+            let expanded = node.node.children.isEmpty || outlineView.isItemExpanded(node)
             let text = fitText(node, column: id, expanded: expanded) as NSString
             var rowWidth = text.size(withAttributes: bodyAttributes).width + 20
             if id == "name" {
-                rowWidth += CGFloat(outline.level(forRow: row) + 1) * outline.indentationPerLevel + 8
+                rowWidth += CGFloat(outlineView.level(forRow: row) + 1) * outlineView.indentationPerLevel + 8
             }
             width = max(width, rowWidth)
         }
