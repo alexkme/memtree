@@ -109,6 +109,8 @@ memtree top [--mem|--cpu] [--group <name>]
 memtree tree [pid|name] [--depth N] [--min-mem SIZE] [--sort mem|cpu|pid]
 memtree tree --png out.png [--open] [--cpu]
 memtree history --1m|--5m
+memtree open treemap [mem|cpu]
+memtree open tree [PID]
 memtree --json status
 memtree --version
 memtree update-check
@@ -156,6 +158,22 @@ A title-bar toggle switches between memory and CPU. CPU is the difference in acc
 
 Search (⌘F) in the treemap matches an app, a helper, a path, a PID, or arguments, and ranks the parent app ahead of its helpers. ⌘F in the process window filters the tree to matches and their ancestors, all expanded. Settings (⌘,) stay inside the app and are remembered after a relaunch, including area scale, page size, and the menu bar icon.
 Esc closes the open search or filter first, then the process window. The mouse back button (and a trackpad swipe back) goes up a page.
+
+Drag a column edge to resize the process list, or drag a header to reorder it. The widths and the order are restored next time. Double-click a header boundary to fit that column to its contents. The working directory is not a column. Right-click a row (or several selected rows) and choose Copy for the PID, name, path, full command line, or subtree. The subtree uses the same text as `memtree tree`.
+
+The info window adds an Origin section: working directory, the parent chain up to launchd (click a name to open that process), the responsible app, a launchd label when the parent is launchd (or Orphan when it has no label), the TTY, and listening ports. A value that cannot be read says Unavailable. Copy buttons next to the path, the arguments, and the working directory copy the whole value. Selecting text and pressing ⌘C copies the selection, and ⌘A selects it all.
+
+Settings, Treemap, Shortcut records a global shortcut by pressing the keys. There is no shortcut until you set one, and Clear turns it off. It does the same thing as a left-click on the menu bar: bring the treemap to this desktop, close it when it is already in front, or switch to its desktop when it is fullscreen.
+
+```
+memtree://treemap
+memtree://treemap/mem
+memtree://treemap/cpu
+memtree://tree
+memtree://tree/123
+```
+
+`memtree open treemap [mem|cpu]` and `memtree open tree [PID]` open those links, and start the app if it is not running. `mem` is the memory treemap. A path memtree does not understand, or a PID that is not running, opens the memory treemap and says nothing.
 
 ## History
 

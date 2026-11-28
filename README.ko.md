@@ -109,6 +109,8 @@ memtree top [--mem|--cpu] [--group <name>]
 memtree tree [pid|name] [--depth N] [--min-mem SIZE] [--sort mem|cpu|pid]
 memtree tree --png out.png [--open] [--cpu]
 memtree history --1m|--5m
+memtree open treemap [mem|cpu]
+memtree open tree [PID]
 memtree --json status
 memtree --version
 memtree update-check
@@ -156,6 +158,22 @@ memtree --json tree
 
 트리맵의 검색(⌘F)은 앱, 헬퍼, 경로, PID, 인자를 찾고, 부모 앱을 헬퍼보다 앞에 둡니다. 프로세스 창의 ⌘F는 트리에서 일치하는 프로세스와 그 조상만 남기고 모두 펼칩니다. 설정(⌘,)은 앱 안에서 열리며, 면적 압축, 칸 수, 메뉴바 아이콘을 다시 실행해도 기억합니다.
 Esc는 열려 있는 검색이나 필터를 먼저 닫고, 그다음 프로세스 창을 닫습니다. 마우스 뒤로 버튼(또는 트랙패드 뒤로 스와이프)으로 한 단계 올라갑니다.
+
+프로세스 목록의 열 경계를 드래그하면 너비가 바뀌고, 헤더를 드래그하면 순서가 바뀝니다. 너비와 순서는 다음에 열어도 유지됩니다. 헤더 경계를 더블클릭하면 그 열을 내용에 맞춥니다. 작업 폴더는 목록 열이 아닙니다. 행을 오른쪽 클릭(또는 Control+클릭)하면 복사 메뉴가 나옵니다. PID, 이름, 경로, 전체 명령줄, 하위 트리를 복사할 수 있고, 여러 행을 선택했으면 한 줄에 하나씩 복사합니다. 하위 트리는 `memtree tree`와 같은 글입니다.
+
+상세 창의 출처에는 작업 폴더, launchd까지의 부모 사슬(이름을 누르면 그 프로세스 상세로 이동), 책임 앱, 부모가 launchd일 때의 launchd 라벨(라벨이 없으면 고아), TTY, 수신 대기 포트가 있습니다. 권한 없는 값은 확인 불가로 표시하고 나머지는 그대로 보여 줍니다. 경로, 인자, 작업 폴더 옆의 복사 버튼은 값 전체를 복사합니다. 글자를 드래그한 뒤 ⌘C를 누르면 선택한 부분만, ⌘A는 그 칸 전체를 선택합니다.
+
+설정, 트리맵, 단축키에서 키를 눌러 트리맵 단축키를 지정합니다. 기본값은 없고, 지우기로 끌 수 있습니다. 메뉴바를 왼쪽 클릭한 것과 같습니다. 이 데스크탑으로 가져오고, 이미 맨 앞이면 닫고, 전체화면이면 그 데스크탑으로 이동합니다.
+
+```
+memtree://treemap
+memtree://treemap/mem
+memtree://treemap/cpu
+memtree://tree
+memtree://tree/123
+```
+
+`memtree open treemap [mem|cpu]`와 `memtree open tree [PID]`는 이 링크를 엽니다. 앱이 꺼져 있으면 실행합니다. `mem`은 메모리 기준 트리맵입니다. 알 수 없는 경로나 실행 중이 아닌 PID는 아무 말도 없이 메모리 트리맵을 엽니다.
 
 ## 기록
 
