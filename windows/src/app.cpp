@@ -1,7 +1,9 @@
 #include "app.h"
 
+#include "autostart.h"
 #include "grouping.h"
 #include "version.h"
+#include "window_chrome.h"
 
 #include <commctrl.h>
 #include <shellapi.h>
@@ -13,57 +15,17 @@ namespace {
 constexpr UINT kTrayCallback = WM_APP + 1;
 constexpr UINT_PTR kSampleTimer = 1;
 constexpr wchar_t kSettingsKey[] = L"Software\\memtree";
-constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 enum MenuId : UINT {
     kOpen = 1,
-    kMemory = 2,
-    kCpu = 3,
-    kStartup = 4,
-    kAbout = 5,
-    kQuit = 6,
+    kRefresh = 2,
+    kMemory = 3,
+    kCpu = 4,
+    kSettings = 5,
+    kStartup = 6,
+    kAbout = 7,
+    kQuit = 8,
 };
-
-bool startup_enabled() {
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
-        return false;
-    }
-    DWORD type = 0;
-    DWORD size = 0;
-    const LONG result = RegQueryValueExW(key, L"memtree", nullptr, &type, nullptr, &size);
-    RegCloseKey(key);
-    return result == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ) && size > sizeof(wchar_t);
-}
-
-void set_startup(bool enabled) {
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) {
-        return;
-    }
-    if (!enabled) {
-        RegDeleteValueW(key, L"memtree");
-        RegCloseKey(key);
-        return;
-    }
-    wchar_t path[32768];
-    const DWORD length = GetModuleFileNameW(nullptr, path, 32768);
-    if (length == 0 || length >= 32768) {
-        RegCloseKey(key);
-        return;
-    }
-    std::wstring command = L"\"";
-    command += path;
-    command += L"\"";
-    RegSetValueExW(
-        key,
-        L"memtree",
-        0,
-        REG_SZ,
-        reinterpret_cast<const BYTE*>(command.c_str()),
-        static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
-    RegCloseKey(key);
-}
 
 DWORD read_dword(HKEY key, const wchar_t* name, DWORD fallback) {
     DWORD value = fallback;
@@ -126,10 +88,31 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
 
     tray_.attach(hwnd_, kTrayCallback);
     treemap_.on_mode = [this](TreemapMode mode) { apply_mode(mode); };
-    treemap_.on_visibility = [this](bool) { set_timer(); };
+    treemap_.on_visibility = [this](bool) { note_ui(); };
+    treemap_.on_panels = [this]() { note_ui(); };
+    treemap_.on_settings = [this]() { show_settings(); };
     treemap_.on_resized = [this](int width, int height) { save_size(width, height); };
     treemap_.hits_tray = [this]() { return cursor_on_tray(); };
+    treemap_.is_companion = [this](HWND other) {
+        return other == settings_.hwnd() || (settings_.hwnd() != nullptr && IsChild(settings_.hwnd(), other));
+    };
+    settings_.on_mode = [this](TreemapMode mode) { apply_mode(mode); };
+    settings_.on_startup = [this](bool enabled) { return set_startup(enabled); };
+    settings_.on_updates = [this](bool enabled) {
+        updates_ = enabled;
+        save_updates();
+    };
+    settings_.on_closed = [this]() { note_ui(); };
 
+    if (open_message_ != 0) {
+        ChangeWindowMessageFilterEx(hwnd_, open_message_, MSGFLT_ALLOW, nullptr);
+    }
+    clear_run_key();
+
+    // Two samples with a short gap so the first tray tooltip already has a CPU percent.
+    sampler_.sample();
+    collector_.sample();
+    Sleep(200);
     last_save_ms_ = current_time_ms();
     tick();
     set_timer();
@@ -220,7 +203,7 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 void App::tick() {
     latest_ = sampler_.sample();
     tray_.update(latest_, mode_ == TreemapMode::Cpu, icon_dpi());
-    if (treemap_.visible()) {
+    if (treemap_.needs_processes()) {
         treemap_.set_groups(group_processes(collector_.sample()));
     }
     const std::int64_t now = current_time_ms();
@@ -238,7 +221,15 @@ void App::set_timer() {
     if (hwnd_ == nullptr) {
         return;
     }
-    SetTimer(hwnd_, kSampleTimer, treemap_.visible() ? 1000 : 2000, nullptr);
+    SetTimer(hwnd_, kSampleTimer, treemap_.needs_processes() ? 1000 : 2000, nullptr);
+}
+
+void App::note_ui() {
+    set_timer();
+    if (!treemap_.needs_processes() && !settings_.visible()) {
+        collector_.release_caches();
+        trim_working_set();
+    }
 }
 
 void App::apply_mode(TreemapMode mode) {
@@ -271,12 +262,14 @@ void App::show_menu(int x, int y) {
         return;
     }
     AppendMenuW(menu, MF_STRING, kOpen, L"Open Treemap");
+    AppendMenuW(menu, MF_STRING, kRefresh, L"Refresh Now");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMemory, L"Display: Memory %");
     AppendMenuW(menu, MF_STRING, kCpu, L"Display: CPU %");
     CheckMenuRadioItem(menu, kMemory, kCpu, mode_ == TreemapMode::Cpu ? kCpu : kMemory, MF_BYCOMMAND);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (startup_enabled() ? MF_CHECKED : 0), kStartup, L"Start at login");
+    AppendMenuW(menu, MF_STRING, kSettings, L"Settings...");
+    AppendMenuW(menu, MF_STRING | (autostart_installed() ? MF_CHECKED : 0), kStartup, L"Start at login");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kAbout, L"About memtree " MEMTREE_VERSION_WSTRING);
     AppendMenuW(menu, MF_STRING, kQuit, L"Quit");
@@ -302,14 +295,20 @@ void App::show_menu(int x, int y) {
     case kOpen:
         show_treemap();
         break;
+    case kRefresh:
+        tick();
+        break;
     case kMemory:
         apply_mode(TreemapMode::Memory);
         break;
     case kCpu:
         apply_mode(TreemapMode::Cpu);
         break;
+    case kSettings:
+        show_settings();
+        break;
     case kStartup:
-        set_startup(!startup_enabled());
+        set_startup(!autostart_installed());
         break;
     case kAbout:
         MessageBoxW(
@@ -336,7 +335,9 @@ void App::quit() {
     }
     history_.save();
     save_mode();
+    save_updates();
     tray_.remove();
+    settings_.destroy();
     treemap_.destroy();
     if (hwnd_ != nullptr) {
         HWND hwnd = hwnd_;
@@ -377,6 +378,7 @@ void App::load_settings() {
     }
     const DWORD mode = read_dword(key, L"DisplayMode", 0);
     mode_ = mode == 1 ? TreemapMode::Cpu : TreemapMode::Memory;
+    updates_ = read_dword(key, L"CheckForUpdates", 1) != 0;
     const int width = static_cast<int>(read_dword(key, L"WindowWidth", 0));
     const int height = static_cast<int>(read_dword(key, L"WindowHeight", 0));
     treemap_.set_initial_size(width, height);
@@ -385,6 +387,23 @@ void App::load_settings() {
 
 void App::save_mode() const {
     write_dword(L"DisplayMode", mode_ == TreemapMode::Cpu ? 1u : 0u);
+}
+
+void App::save_updates() const {
+    write_dword(L"CheckForUpdates", updates_ ? 1u : 0u);
+}
+
+void App::show_settings() {
+    settings_.show(instance_, treemap_.visible() ? treemap_.hwnd() : hwnd_, mode_, autostart_installed(), updates_);
+}
+
+bool App::set_startup(bool enabled) {
+    std::wstring error;
+    const bool ok = enabled ? autostart_install(error) : autostart_uninstall(error);
+    if (!ok && hwnd_ != nullptr) {
+        MessageBoxW(hwnd_, error.c_str(), L"Start at login", MB_OK | MB_ICONWARNING);
+    }
+    return ok;
 }
 
 void App::save_size(int width, int height) const {

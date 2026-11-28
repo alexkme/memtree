@@ -20,6 +20,12 @@ add_executable(memtree WIN32
     src/squarify.cpp
     src/history.cpp
     src/format.cpp
+    src/privilege.cpp
+    src/autostart.cpp
+    src/window_chrome.cpp
+    src/process_list.cpp
+    src/inspector.cpp
+    src/settings_window.cpp
     res/memtree.rc
 )
 
@@ -55,12 +61,16 @@ target_link_options(memtree PRIVATE
 target_link_libraries(memtree PRIVATE
     d2d1
     dwrite
+    dwmapi
     psapi
     version
     shell32
     comctl32
     ole32
+    oleaut32
     advapi32
+    taskschd
+    uxtheme
     gdi32
     user32
 )

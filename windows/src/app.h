@@ -3,6 +3,7 @@
 #include "history.h"
 #include "process_collector.h"
 #include "sampler.h"
+#include "settings_window.h"
 #include "tray.h"
 #include "treemap_window.h"
 
@@ -34,9 +35,13 @@ private:
     void quit();
     unsigned icon_dpi() const;
     bool cursor_on_tray() const;
+    void note_ui();
     void load_settings();
     void save_mode() const;
+    void save_updates() const;
     void save_size(int width, int height) const;
+    void show_settings();
+    bool set_startup(bool enabled);
 
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
@@ -47,8 +52,10 @@ private:
     HistoryStore history_;
     TrayIcon tray_;
     TreemapWindow treemap_;
+    SettingsWindow settings_;
     HostMetrics latest_;
     TreemapMode mode_ = TreemapMode::Memory;
+    bool updates_ = true;
     std::int64_t last_save_ms_ = 0;
     bool quitting_ = false;
 };

@@ -11,6 +11,9 @@
 
 namespace memtree {
 
+class ProcessListWindow;
+class InspectorWindow;
+
 class TreemapWindow {
 public:
     TreemapWindow();
@@ -23,6 +26,8 @@ public:
     void hide();
     void destroy();
     bool visible() const;
+    bool needs_processes() const;
+    bool panels_open() const;
     void set_groups(std::vector<ProcessGroup> groups);
     void set_mode(TreemapMode mode);
     TreemapMode mode() const { return mode_; }
@@ -31,42 +36,55 @@ public:
 
     std::function<void(TreemapMode)> on_mode;
     std::function<void(bool)> on_visibility;
+    std::function<void()> on_panels;
+    std::function<void()> on_settings;
     std::function<void(int, int)> on_resized;
     std::function<bool()> hits_tray;
+    std::function<bool(HWND)> is_companion;
 
 private:
     struct Gfx;
+    struct TileVisual;
+    struct Motion;
 
     static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     void ensure_created(HINSTANCE instance);
     void ensure_device();
     void release_device();
-    void relayout();
+    void rebuild();
     void paint();
     void invalidate();
     void go_back();
-    void page_forward();
+    void set_page(int offset, bool forward);
+    void open_group(const std::wstring& id);
     void choose_mode(TreemapMode mode);
     void set_filter(std::wstring text);
     void paste_filter();
     void report_size();
+    void begin_motion(std::vector<TileVisual> from, bool back, bool has_anchor, double ax, double ay, double aw, double ah);
+    void stop_motion();
     float dpi_scale() const;
+    bool is_family(HWND hwnd) const;
     std::wstring total_label() const;
+    std::vector<TileVisual> layout_tiles();
+    std::vector<TileVisual> current_frames() const;
 
     HWND hwnd_ = nullptr;
     HINSTANCE instance_ = nullptr;
     std::unique_ptr<Gfx> gfx_;
+    std::unique_ptr<ProcessListWindow> list_;
+    std::unique_ptr<InspectorWindow> inspector_;
+    std::unique_ptr<Motion> motion_;
     std::vector<ProcessGroup> groups_;
+    std::vector<TileVisual> tiles_;
     TreemapMode mode_ = TreemapMode::Memory;
     int page_offset_ = 0;
-    bool drilled_ = false;
-    std::wstring drilled_id_;
     bool search_ = false;
     std::wstring filter_;
+    std::wstring pinned_;
     int width_ = 0;
     int height_ = 0;
-    unsigned long long last_page_ms_ = 0;
     bool hiding_ = false;
 };
 

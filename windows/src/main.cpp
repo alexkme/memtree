@@ -1,6 +1,8 @@
 #include "app.h"
+#include "autostart.h"
 #include "format.h"
 #include "grouping.h"
+#include "privilege.h"
 #include "process_collector.h"
 #include "sampler.h"
 #include "version.h"
@@ -19,7 +21,7 @@ constexpr wchar_t kWindowTitle[] = L"memtree";
 constexpr wchar_t kMutexName[] = L"Local\\memtree-single-instance";
 
 struct Cli {
-    enum class Action { Gui, Version, Help, Status, Top, Open, Error };
+    enum class Action { Gui, Version, Help, Status, Top, Open, Start, InstallAutostart, UninstallAutostart, Error };
     Action action = Action::Gui;
     bool json = false;
     bool mode_set = false;
@@ -97,6 +99,9 @@ const wchar_t* help_text() {
            L"  memtree top [--mem|--cpu]   Top 20 process groups\n"
            L"  memtree open treemap [mem|cpu]\n"
            L"                              Open the treemap. Starts the app if it is not running.\n"
+           L"  memtree start               Run the logon task when it is installed, otherwise start normally.\n"
+           L"  memtree install-autostart   Register an elevated logon task named memtree.\n"
+           L"  memtree uninstall-autostart Remove that task.\n"
            L"  memtree --json status       Machine-readable status\n"
            L"  memtree --version           Print memtree " MEMTREE_VERSION_WSTRING
            L"\n"
@@ -143,6 +148,14 @@ Cli parse(int argc, wchar_t** argv) {
     }
     if (words[0] == L"top" && words.size() == 1) {
         cli.action = Cli::Action::Top;
+        return cli;
+    }
+    if (words[0] == L"start" && words.size() == 1) {
+        cli.action = Cli::Action::Start;
+        return cli;
+    }
+    if ((words[0] == L"install-autostart" || words[0] == L"uninstall-autostart") && words.size() == 1) {
+        cli.action = words[0] == L"install-autostart" ? Cli::Action::InstallAutostart : Cli::Action::UninstallAutostart;
         return cli;
     }
     if (words[0] == L"open" && words.size() >= 2 && words[1] == L"treemap" && words.size() <= 3) {
@@ -220,17 +233,41 @@ int run_command(const Cli& cli) {
         return run_status(cli.json);
     case Cli::Action::Top:
         return run_top(cli.cpu);
+    case Cli::Action::InstallAutostart:
+    case Cli::Action::UninstallAutostart: {
+        std::wstring error;
+        const bool ok = cli.action == Cli::Action::InstallAutostart ? memtree::autostart_install(error)
+                                                                     : memtree::autostart_uninstall(error);
+        if (!ok) {
+            write_stdout(error);
+            return 1;
+        }
+        write_stdout(cli.action == Cli::Action::InstallAutostart
+                         ? L"Installed the memtree logon task."
+                         : L"Removed the memtree logon task.");
+        return 0;
+    }
     case Cli::Action::Gui:
     case Cli::Action::Open:
+    case Cli::Action::Start:
         break;
     }
     return 0;
+}
+
+HANDLE create_instance_mutex() {
+    SECURITY_DESCRIPTOR descriptor{};
+    InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION);
+    SetSecurityDescriptorDacl(&descriptor, TRUE, nullptr, FALSE);
+    SECURITY_ATTRIBUTES security{sizeof(security), &descriptor, FALSE};
+    return CreateMutexW(&security, FALSE, kMutexName);
 }
 
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    memtree::enable_debug_privilege();
 
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -238,11 +275,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (argv != nullptr) {
         LocalFree(argv);
     }
-    if (cli.action != Cli::Action::Gui && cli.action != Cli::Action::Open) {
+    if (cli.action != Cli::Action::Gui && cli.action != Cli::Action::Open && cli.action != Cli::Action::Start) {
         return run_command(cli);
     }
+    if (cli.action == Cli::Action::Start) {
+        HANDLE existing = OpenMutexW(SYNCHRONIZE, FALSE, kMutexName);
+        if (existing != nullptr) {
+            signal_existing(2);
+            CloseHandle(existing);
+            write_stdout(L"memtree is already running.");
+            return 0;
+        }
+        if (memtree::autostart_installed()) {
+            std::wstring error;
+            if (memtree::autostart_run(error)) {
+                write_stdout(L"Started memtree.");
+                return 0;
+            }
+            write_stdout(error);
+        }
+    }
 
-    HANDLE mutex = CreateMutexW(nullptr, FALSE, kMutexName);
+    HANDLE mutex = create_instance_mutex();
     if (mutex == nullptr) {
         return 1;
     }
