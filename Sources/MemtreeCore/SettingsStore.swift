@@ -82,6 +82,8 @@ public final class SettingsStore: @unchecked Sendable {
     private let dynamicPageKey = "dynamicPageCount"
     private let coefficientKey = "pageCoefficient"
     private let updatesKey = "checkForUpdates"
+    private let hotKeyCodeKey = "treemapHotKeyCode"
+    private let hotKeyModifiersKey = "treemapHotKeyModifiers"
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -131,6 +133,25 @@ public final class SettingsStore: @unchecked Sendable {
         defaults.set(normalized.dynamicPageCount, forKey: dynamicPageKey)
         defaults.set(normalized.pageCoefficient, forKey: coefficientKey)
         defaults.set(normalized.checkForUpdates, forKey: updatesKey)
+    }
+
+    /// Nil when the user has not chosen a shortcut, or has cleared it.
+    public func loadTreemapHotKey() -> HotKeyCombo? {
+        guard let code = defaults.object(forKey: hotKeyCodeKey) as? Int,
+              let modifiers = defaults.object(forKey: hotKeyModifiersKey) as? Int else { return nil }
+        let combo = HotKeyCombo(keyCode: UInt16(clamping: code), modifiers: HotKeyModifiers(rawValue: UInt32(modifiers)))
+        guard !combo.modifiers.isEmpty else { return nil }
+        return combo
+    }
+
+    public func saveTreemapHotKey(_ combo: HotKeyCombo?) {
+        guard let combo, !combo.modifiers.isEmpty else {
+            defaults.removeObject(forKey: hotKeyCodeKey)
+            defaults.removeObject(forKey: hotKeyModifiersKey)
+            return
+        }
+        defaults.set(Int(combo.keyCode), forKey: hotKeyCodeKey)
+        defaults.set(Int(combo.modifiers.rawValue), forKey: hotKeyModifiersKey)
     }
 }
 

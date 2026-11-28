@@ -19,6 +19,7 @@ final class MenuBarController: NSObject {
     private var updateTimer: DispatchSourceTimer?
     private var updateInFlight = false
     private var availableUpdate: (version: String, url: URL)?
+    private let treemapHotKey = TreemapHotKey()
     /// What the status item shows now. Redrawing the image makes the system recomposite the
     /// menu bar, so an unchanged reading is left alone.
     private var shownImageKey: String?
@@ -70,6 +71,10 @@ final class MenuBarController: NSObject {
         scheduleUITimer()
         scheduleHistoryTimer()
         scheduleUpdateCheck()
+        treemapHotKey.onPress = { [weak self] in
+            self?.openTreemap()
+        }
+        treemapHotKey.update(settingsStore.loadTreemapHotKey())
     }
 
     private static func readingImage(top: String, bottom: String?, tint: NSColor?, symbolName: String?) -> NSImage {
@@ -307,9 +312,13 @@ final class MenuBarController: NSObject {
             controller.onChange = { [weak self] settings in
                 self?.apply(settings)
             }
+            controller.onHotKey = { [weak self] combo in
+                self?.settingsStore.saveTreemapHotKey(combo)
+                self?.treemapHotKey.update(combo)
+            }
             settingsWindow = controller
         }
-        settingsWindow?.show(settings, canvasArea: treemap?.canvasArea() ?? 0, near: treemap?.window)
+        settingsWindow?.show(settings, hotKey: settingsStore.loadTreemapHotKey(), canvasArea: treemap?.canvasArea() ?? 0, near: treemap?.window)
     }
 
     private func apply(_ next: AppSettings) {

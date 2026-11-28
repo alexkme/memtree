@@ -4,6 +4,7 @@ import MemtreeCore
 @MainActor
 final class SettingsWindowController: NSWindowController {
     var onChange: ((AppSettings) -> Void)?
+    var onHotKey: ((HotKeyCombo?) -> Void)?
 
     private var settings = AppSettings.default
     private var applying = false
@@ -47,6 +48,7 @@ final class SettingsWindowController: NSWindowController {
     private let scaleValue = NSTextField(labelWithString: "")
     private let coefficientValue = NSTextField(labelWithString: "")
     private let countPreview = NSTextField(wrappingLabelWithString: "")
+    private let shortcutRecorder = ShortcutRecorder()
     private let intervals = [5, 8, 10]
 
     convenience init() {
@@ -62,7 +64,7 @@ final class SettingsWindowController: NSWindowController {
         build()
     }
 
-    func show(_ settings: AppSettings, canvasArea: Double, near parent: NSWindow?) {
+    func show(_ settings: AppSettings, hotKey: HotKeyCombo?, canvasArea: Double, near parent: NSWindow?) {
         applying = true
         self.settings = settings
         self.canvasArea = canvasArea
@@ -75,6 +77,7 @@ final class SettingsWindowController: NSWindowController {
         updateToggle.state = settings.checkForUpdates ? .on : .off
         scaleSlider.doubleValue = TreemapScale.clamped(settings.areaExponent)
         coefficientSlider.doubleValue = TreemapCount.clampedCoefficient(settings.pageCoefficient)
+        shortcutRecorder.setCombo(hotKey)
         showNumbers()
         refreshIcons()
         refreshCountState()
@@ -193,6 +196,8 @@ final class SettingsWindowController: NSWindowController {
             indented(countPreview),
             row("Area", sliderRow(scaleSlider, scaleValue)),
             indented(note("Shown sizes and percents stay the same. Lower values shrink large tiles and grow small ones.")),
+            row("Shortcut", shortcutLine()),
+            indented(note("Opens the treemap, like a menu bar click. No shortcut until you set one. Delete or Clear turns it off.")),
             separator(),
             heading("Updates"),
             row("Check", updateToggle),
@@ -216,6 +221,9 @@ final class SettingsWindowController: NSWindowController {
         showNumbers()
         refreshIcons()
         refreshCountState()
+        shortcutRecorder.onChange = { [weak self] combo in
+            self?.onHotKey?(combo)
+        }
     }
 
     private func configure(_ slider: NSSlider, action: Selector) {
@@ -261,6 +269,23 @@ final class SettingsWindowController: NSWindowController {
         line.alignment = .centerY
         line.spacing = 12
         return line
+    }
+
+    private func shortcutLine() -> NSStackView {
+        let clear = NSButton(title: "Clear", target: self, action: #selector(clearHotKey))
+        clear.bezelStyle = .rounded
+        clear.controlSize = .small
+        let line = NSStackView(views: [shortcutRecorder, clear])
+        line.orientation = .horizontal
+        line.alignment = .centerY
+        line.spacing = 8
+        return line
+    }
+
+    @objc private func clearHotKey() {
+        shortcutRecorder.setCombo(nil)
+        window?.makeFirstResponder(nil)
+        onHotKey?(nil)
     }
 
     private func sliderRow(_ slider: NSSlider, _ value: NSTextField) -> NSStackView {
