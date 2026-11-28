@@ -35,6 +35,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private let quitButton = NSButton(title: "Quit", target: nil, action: nil)
     private let forceButton = NSButton(title: "Force Quit", target: nil, action: nil)
     private let detailMenu = NSMenu()
+    private var detailMenuOpen = false
     private let columnStore = ProcessListColumnStore(defaults: .standard)
     private var applyingColumnLayout = false
     private var selectedMember: GroupMember?
@@ -575,13 +576,20 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     }
 
     private func handleDetailEscape() -> Bool {
-        let searchOpen = detailSearchRowHeight?.constant ?? 0 > 0
-        if searchOpen {
+        switch ProcessListEscapeAction.resolve(
+            contextMenuOpen: detailMenuOpen,
+            filterOpen: (detailSearchRowHeight?.constant ?? 0) > 0
+        ) {
+        case .closeMenu:
+            detailMenu.cancelTracking()
+            return true
+        case .closeFilter:
             closeDetailSearch()
             return true
+        case .closeWindow:
+            detailWindow?.performClose(nil)
+            return true
         }
-        detailWindow?.performClose(nil)
-        return true
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -1032,6 +1040,14 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         detailSource.suppressSortCallback = true
         detailTable.sortDescriptors = [descriptor]
         detailSource.suppressSortCallback = false
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        if menu === detailMenu { detailMenuOpen = true }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        if menu === detailMenu { detailMenuOpen = false }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

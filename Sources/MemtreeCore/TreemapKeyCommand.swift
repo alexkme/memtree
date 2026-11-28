@@ -49,3 +49,16 @@ public enum TreemapEscapeAction: Equatable, Sendable {
         return nil
     }
 }
+
+/// Esc in the process list. An open context menu is closed by itself.
+public enum ProcessListEscapeAction: Equatable, Sendable {
+    case closeMenu
+    case closeFilter
+    case closeWindow
+
+    public static func resolve(contextMenuOpen: Bool, filterOpen: Bool) -> ProcessListEscapeAction {
+        if contextMenuOpen { return .closeMenu }
+        if filterOpen { return .closeFilter }
+        return .closeWindow
+    }
+}

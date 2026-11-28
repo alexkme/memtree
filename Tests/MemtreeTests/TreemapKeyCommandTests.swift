@@ -84,3 +84,15 @@ final class TreemapEscapeActionTests: XCTestCase {
         XCTAssertNil(TreemapEscapeAction.resolve(searchOpen: false, processListOpen: false))
     }
 }
+
+final class ProcessListEscapeActionTests: XCTestCase {
+    func testContextMenuEscapeDoesNotCloseTheWindow() {
+        XCTAssertEqual(ProcessListEscapeAction.resolve(contextMenuOpen: true, filterOpen: false), .closeMenu)
+        XCTAssertEqual(ProcessListEscapeAction.resolve(contextMenuOpen: true, filterOpen: true), .closeMenu)
+    }
+
+    func testFilterClosesBeforeTheWindow() {
+        XCTAssertEqual(ProcessListEscapeAction.resolve(contextMenuOpen: false, filterOpen: true), .closeFilter)
+        XCTAssertEqual(ProcessListEscapeAction.resolve(contextMenuOpen: false, filterOpen: false), .closeWindow)
+    }
+}
