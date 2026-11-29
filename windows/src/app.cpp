@@ -73,10 +73,6 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     open_message_ = RegisterWindowMessageW(L"memtree.OpenTreemap.v1");
     taskbar_message_ = RegisterWindowMessageW(L"TaskbarCreated");
     load_settings();
-    if (options.set_mode) {
-        mode_ = options.cpu ? TreemapMode::Cpu : TreemapMode::Memory;
-    }
-    treemap_.set_mode(mode_);
 
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&controls);
@@ -115,7 +111,6 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
         open_message_,
         taskbar_message_,
         static_cast<void*>(shell_tray));
-    treemap_.on_mode = [this](TreemapMode mode) { apply_mode(mode); };
     treemap_.on_visibility = [this](bool) { note_ui(); };
     treemap_.on_panels = [this]() { note_ui(); };
     treemap_.on_settings = [this]() { show_settings(); };
@@ -124,7 +119,7 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     treemap_.is_companion = [this](HWND other) {
         return other == settings_.hwnd() || (settings_.hwnd() != nullptr && IsChild(settings_.hwnd(), other));
     };
-    settings_.on_mode = [this](TreemapMode mode) { apply_mode(mode); };
+    settings_.on_mode = [this](TreemapMode mode) { set_tray_mode(mode); };
     settings_.on_startup = [this](bool enabled) { return set_startup(enabled); };
     settings_.on_updates = [this](bool enabled) {
         updates_ = enabled;
@@ -153,7 +148,7 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     tick();
     set_timer();
     if (options.open_treemap) {
-        show_treemap();
+        show_treemap(options.set_mode && options.cpu ? TreemapMode::Cpu : TreemapMode::Memory);
     }
 
     MSG message{};
@@ -188,12 +183,7 @@ LRESULT CALLBACK App::proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == open_message_ && open_message_ != 0) {
         logf(L"IPC message received open wp=%llu lp=%lld", static_cast<unsigned long long>(wp), static_cast<long long>(lp));
-        if (wp == 0) {
-            apply_mode(TreemapMode::Memory);
-        } else if (wp == 1) {
-            apply_mode(TreemapMode::Cpu);
-        }
-        show_treemap();
+        show_treemap(wp == 1 ? TreemapMode::Cpu : TreemapMode::Memory);
         return 0;
     }
     if (msg == taskbar_message_ && taskbar_message_ != 0) {
@@ -252,7 +242,7 @@ void App::refresh_tray() {
     if (hwnd_ == nullptr || quitting_) {
         return;
     }
-    if (tray_.update(latest_, mode_ == TreemapMode::Cpu, icon_dpi())) {
+    if (tray_.update(latest_, tray_cpu_, icon_dpi())) {
         tray_retry_ms_ = 500;
         KillTimer(hwnd_, kTrayRetryTimer);
         return;
@@ -295,14 +285,14 @@ void App::note_ui() {
     }
 }
 
-void App::apply_mode(TreemapMode mode) {
-    mode_ = mode;
-    treemap_.set_mode(mode);
+void App::set_tray_mode(TreemapMode mode) {
+    tray_cpu_ = mode == TreemapMode::Cpu;
     save_mode();
-    tray_.update(latest_, mode_ == TreemapMode::Cpu, icon_dpi());
+    tray_.update(latest_, tray_cpu_, icon_dpi());
 }
 
-void App::show_treemap() {
+void App::show_treemap(TreemapMode view) {
+    treemap_.set_mode(view);
     RECT anchor{};
     if (!tray_.icon_rect(anchor)) {
         anchor = {};
@@ -315,7 +305,7 @@ void App::toggle_treemap() {
     if (treemap_.visible()) {
         treemap_.hide();
     } else {
-        show_treemap();
+        show_treemap(TreemapMode::Memory);
     }
 }
 
@@ -329,7 +319,7 @@ void App::show_menu(int x, int y) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMemory, L"Display: Memory %");
     AppendMenuW(menu, MF_STRING, kCpu, L"Display: CPU %");
-    CheckMenuRadioItem(menu, kMemory, kCpu, mode_ == TreemapMode::Cpu ? kCpu : kMemory, MF_BYCOMMAND);
+    CheckMenuRadioItem(menu, kMemory, kCpu, tray_cpu_ ? kCpu : kMemory, MF_BYCOMMAND);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kSettings, L"Settings...");
     AppendMenuW(menu, MF_STRING | (autostart_installed() ? MF_CHECKED : 0), kStartup, L"Start at login");
@@ -356,16 +346,16 @@ void App::show_menu(int x, int y) {
 
     switch (command) {
     case kOpen:
-        show_treemap();
+        show_treemap(TreemapMode::Memory);
         break;
     case kRefresh:
         tick();
         break;
     case kMemory:
-        apply_mode(TreemapMode::Memory);
+        set_tray_mode(TreemapMode::Memory);
         break;
     case kCpu:
-        apply_mode(TreemapMode::Cpu);
+        set_tray_mode(TreemapMode::Cpu);
         break;
     case kSettings:
         show_settings();
@@ -442,7 +432,7 @@ void App::load_settings() {
         return;
     }
     const DWORD mode = read_dword(key, L"DisplayMode", 0);
-    mode_ = mode == 1 ? TreemapMode::Cpu : TreemapMode::Memory;
+    tray_cpu_ = mode == 1;
     updates_ = read_dword(key, L"CheckForUpdates", 1) != 0;
     const int width = static_cast<int>(read_dword(key, L"WindowWidth", 0));
     const int height = static_cast<int>(read_dword(key, L"WindowHeight", 0));
@@ -451,7 +441,7 @@ void App::load_settings() {
 }
 
 void App::save_mode() const {
-    write_dword(L"DisplayMode", mode_ == TreemapMode::Cpu ? 1u : 0u);
+    write_dword(L"DisplayMode", tray_cpu_ ? 1u : 0u);
 }
 
 void App::save_updates() const {
@@ -459,7 +449,12 @@ void App::save_updates() const {
 }
 
 void App::show_settings() {
-    settings_.show(instance_, treemap_.visible() ? treemap_.hwnd() : hwnd_, mode_, autostart_installed(), updates_);
+    settings_.show(
+        instance_,
+        treemap_.visible() ? treemap_.hwnd() : hwnd_,
+        tray_cpu_ ? TreemapMode::Cpu : TreemapMode::Memory,
+        autostart_installed(),
+        updates_);
 }
 
 bool App::set_startup(bool enabled) {

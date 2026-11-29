@@ -30,8 +30,8 @@ private:
     void tick();
     void refresh_tray();
     void set_timer();
-    void apply_mode(TreemapMode mode);
-    void show_treemap();
+    void set_tray_mode(TreemapMode mode);
+    void show_treemap(TreemapMode view);
     void toggle_treemap();
     void show_menu(int x, int y);
     void quit();
@@ -57,7 +57,7 @@ private:
     TreemapWindow treemap_;
     SettingsWindow settings_;
     HostMetrics latest_;
-    TreemapMode mode_ = TreemapMode::Memory;
+    bool tray_cpu_ = false;
     bool updates_ = true;
     std::int64_t last_save_ms_ = 0;
     bool quitting_ = false;

@@ -67,7 +67,7 @@ void SettingsWindow::ensure_created(HINSTANCE instance) {
         CW_USEDEFAULT,
         CW_USEDEFAULT,
         460,
-        320,
+        360,
         nullptr,
         nullptr,
         instance,
@@ -150,11 +150,37 @@ void SettingsWindow::release_device() {
     gfx_->factory.reset();
 }
 
+void SettingsWindow::fit_dpi(UINT dpi) {
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    if (dpi < 96) {
+        dpi = 96;
+    }
+    const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE));
+    const DWORD extended = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_EXSTYLE));
+    RECT rect{0, 0, MulDiv(480, static_cast<int>(dpi), 96), MulDiv(360, static_cast<int>(dpi), 96)};
+    AdjustWindowRectExForDpi(&rect, style, FALSE, extended, dpi);
+    SetWindowPos(
+        hwnd_,
+        nullptr,
+        0,
+        0,
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 void SettingsWindow::show(HINSTANCE instance, HWND anchor, TreemapMode mode, bool startup, bool updates) {
     ensure_created(instance);
     if (hwnd_ == nullptr) {
         return;
     }
+    UINT dpi = anchor != nullptr ? GetDpiForWindow(anchor) : GetDpiForSystem();
+    if (dpi == 0) {
+        dpi = GetDpiForSystem();
+    }
+    fit_dpi(dpi);
     mode_ = mode;
     startup_ = startup;
     updates_ = updates;
@@ -205,10 +231,11 @@ void SettingsWindow::paint() {
     const float scale = std::max(1.f, static_cast<float>(GetDpiForWindow(hwnd_)) / 96.f);
     gfx_->width = std::max(1.f, static_cast<float>(client.right) / scale);
     gfx_->height = std::max(1.f, static_cast<float>(client.bottom) / scale);
-    gfx_->memory = D2D1::RectF(108.f, 52.f, 188.f, 78.f);
-    gfx_->cpu = D2D1::RectF(196.f, 52.f, 256.f, 78.f);
-    gfx_->startup = D2D1::RectF(108.f, 112.f, gfx_->width - 20.f, 156.f);
-    gfx_->updates = D2D1::RectF(108.f, 188.f, gfx_->width - 20.f, 248.f);
+    const float right = gfx_->width - 24.f;
+    gfx_->memory = D2D1::RectF(128.f, 56.f, 216.f, 88.f);
+    gfx_->cpu = D2D1::RectF(224.f, 56.f, 292.f, 88.f);
+    gfx_->startup = D2D1::RectF(24.f, 112.f, right, 204.f);
+    gfx_->updates = D2D1::RectF(24.f, 216.f, right, 308.f);
 
     ID2D1HwndRenderTarget* target = gfx_->target.get();
     target->BeginDraw();
@@ -227,8 +254,8 @@ void SettingsWindow::paint() {
     };
     const D2D1_COLOR_F primary = D2D1::ColorF(0.95f, 0.95f, 0.96f);
     const D2D1_COLOR_F secondary = D2D1::ColorF(0.62f, 0.63f, 0.66f);
-    text(gfx_->heading.get(), L"Menu bar", D2D1::RectF(20.f, 16.f, 200.f, 36.f), primary);
-    text(gfx_->body.get(), L"Display", D2D1::RectF(20.f, 56.f, 100.f, 76.f), secondary);
+    text(gfx_->heading.get(), L"Tray", D2D1::RectF(24.f, 18.f, gfx_->width - 24.f, 44.f), primary);
+    text(gfx_->body.get(), L"Display", D2D1::RectF(24.f, 64.f, 120.f, 88.f), secondary);
 
     auto segment = [&](const D2D1_RECT_F& rect, const wchar_t* label, bool active) {
         D2D1_ROUNDED_RECT rounded{rect, 6.f, 6.f};
@@ -255,8 +282,12 @@ void SettingsWindow::paint() {
             target->DrawLine(D2D1::Point2F(box.left + 3.f, box.top + 8.f), D2D1::Point2F(box.left + 6.f, box.top + 12.f), gfx_->brush.get(), 1.6f);
             target->DrawLine(D2D1::Point2F(box.left + 6.f, box.top + 12.f), D2D1::Point2F(box.left + 13.f, box.top + 4.f), gfx_->brush.get(), 1.6f);
         }
-        text(gfx_->body.get(), title, D2D1::RectF(rect.left + 24.f, rect.top, rect.right, rect.top + 18.f), primary);
-        text(gfx_->body.get(), note, D2D1::RectF(rect.left + 24.f, rect.top + 18.f, rect.right, rect.bottom), secondary);
+        text(gfx_->body.get(), title, D2D1::RectF(rect.left + 24.f, rect.top, rect.right, rect.top + 20.f), primary);
+        text(
+            gfx_->body.get(),
+            note,
+            D2D1::RectF(rect.left + 24.f, rect.top + 22.f, rect.right, rect.bottom),
+            secondary);
     };
     checkbox(
         gfx_->startup,
@@ -354,6 +385,13 @@ LRESULT SettingsWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         paint();
         ValidateRect(hwnd, nullptr);
         return 0;
+    case WM_DPICHANGED: {
+        const UINT dpi = HIWORD(wp) != 0 ? HIWORD(wp) : LOWORD(wp);
+        fit_dpi(dpi);
+        release_device();
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
     case WM_SIZE:
         if (gfx_ && gfx_->target && LOWORD(lp) > 0 && HIWORD(lp) > 0) {
             gfx_->target->Resize(D2D1::SizeU(LOWORD(lp), HIWORD(lp)));

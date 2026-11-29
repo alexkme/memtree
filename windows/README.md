@@ -34,7 +34,7 @@ Launch `memtree.exe` with no arguments to run the tray app. A second launch open
 
 Windows 11 hides new tray icons. If the icon does not appear, turn it on under Settings, Personalization, Taskbar, Other system tray icons, memtree.
 
-Left-click the tray icon to toggle the treemap. Right-click for Open Treemap, Refresh Now, Display: Memory % or CPU %, Settings, Start at login, About, and Quit. The treemap is a borderless popup anchored to the tray icon. It closes on Esc or when it loses focus. Double-click an app tile for its process list. Double-click **Other** for the next page of 20. Backspace, the mouse back button, or the breadcrumb goes up, with a short zoom. `M` and `C` switch the metric. Ctrl+F filters by name or PID. Double-click a process row for its details. Quit asks, then closes the process's windows (or terminates it). Force Quit terminates it immediately.
+Left-click the tray icon to toggle the treemap. It always opens in Memory mode. The Display setting, in the tray menu and in Settings, only changes the number drawn on the tray icon. Right-click for Open Treemap, Refresh Now, Display: Memory % or CPU %, Settings, Start at login, About, and Quit. The treemap is a borderless popup anchored to the tray icon. It closes on Esc or when it loses focus. Double-click an app tile for its process list. Double-click **Other** for the next page of 20. Backspace, the mouse back button, or the breadcrumb goes up, with a short zoom. `M` and `C` switch the metric. Ctrl+F filters by name or PID. Double-click a process row for its details. Quit asks, then closes the process's windows (or terminates it). Force Quit terminates it immediately.
 
 ```bat
 memtree --version

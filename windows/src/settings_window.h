@@ -34,6 +34,7 @@ private:
     static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     void ensure_created(HINSTANCE instance);
+    void fit_dpi(UINT dpi);
     void ensure_device();
     void release_device();
     void paint();
