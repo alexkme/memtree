@@ -2,6 +2,7 @@
 #include "autostart.h"
 #include "format.h"
 #include "grouping.h"
+#include "log.h"
 #include "privilege.h"
 #include "process_collector.h"
 #include "sampler.h"
@@ -208,6 +209,7 @@ void signal_existing(WPARAM mode) {
         }
     }
     if (hwnd == nullptr) {
+        memtree::log_line(L"IPC send failed: MemtreeTrayWindow was not found");
         return;
     }
     DWORD pid = 0;
@@ -215,7 +217,15 @@ void signal_existing(WPARAM mode) {
     if (pid != 0) {
         AllowSetForegroundWindow(pid);
     }
-    PostMessageW(hwnd, message, mode, 0);
+    SetLastError(0);
+    const BOOL posted = PostMessageW(hwnd, message, mode, 0);
+    const DWORD error = GetLastError();
+    memtree::logf(
+        L"IPC send open hwnd=%p mode=%llu posted=%d error=%lu",
+        static_cast<void*>(hwnd),
+        static_cast<unsigned long long>(mode),
+        posted ? 1 : 0,
+        error);
 }
 
 int run_command(const Cli& cli) {
@@ -267,7 +277,8 @@ HANDLE create_instance_mutex() {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    memtree::enable_debug_privilege();
+    const bool debug_privilege = memtree::enable_debug_privilege();
+    memtree::log_startup(debug_privilege);
 
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);

@@ -1,5 +1,7 @@
 #include "tray.h"
 
+#include "log.h"
+
 #include <shellapi.h>
 
 #include <algorithm>
@@ -144,6 +146,57 @@ HICON make_usage_icon(const wchar_t* text, int size) {
     return icon;
 }
 
+const wchar_t* notify_message_name(DWORD message) {
+    switch (message) {
+    case NIM_ADD:
+        return L"NIM_ADD";
+    case NIM_MODIFY:
+        return L"NIM_MODIFY";
+    case NIM_DELETE:
+        return L"NIM_DELETE";
+    case NIM_SETVERSION:
+        return L"NIM_SETVERSION";
+    default:
+        return L"NIM_OTHER";
+    }
+}
+
+const wchar_t* notify_error_name(DWORD error) {
+    switch (error) {
+    case ERROR_SUCCESS:
+        return L"ERROR_SUCCESS";
+    case ERROR_FILE_NOT_FOUND:
+        return L"ERROR_FILE_NOT_FOUND";
+    case ERROR_ACCESS_DENIED:
+        return L"ERROR_ACCESS_DENIED";
+    case ERROR_INVALID_PARAMETER:
+        return L"ERROR_INVALID_PARAMETER";
+    case ERROR_TIMEOUT:
+        return L"ERROR_TIMEOUT";
+    default:
+        return L"";
+    }
+}
+
+bool notify(DWORD message, NOTIFYICONDATAW& data) {
+    SetLastError(0);
+    const ULONGLONG started = GetTickCount64();
+    const BOOL ok = Shell_NotifyIconW(message, &data);
+    const DWORD error = GetLastError();
+    logf(
+        L"Shell_NotifyIcon %s hwnd=%p uID=%u cbSize=%u flags=0x%lX ok=%d error=%lu %s elapsed=%llums",
+        notify_message_name(message),
+        static_cast<void*>(data.hWnd),
+        data.uID,
+        data.cbSize,
+        data.uFlags,
+        ok ? 1 : 0,
+        error,
+        notify_error_name(error),
+        static_cast<unsigned long long>(GetTickCount64() - started));
+    return ok != FALSE;
+}
+
 std::wstring icon_label(const HostMetrics& metrics, bool cpu_mode) {
     if (cpu_mode) {
         if (!metrics.cpu_known) {
@@ -180,7 +233,7 @@ bool TrayIcon::apply(DWORD message, HICON icon, const std::wstring& tip, bool in
         data.uFlags |= NIF_ICON;
         data.hIcon = icon;
     }
-    return Shell_NotifyIconW(message, &data) != FALSE;
+    return notify(message, data);
 }
 
 void TrayIcon::update(const HostMetrics& metrics, bool cpu_mode, unsigned dpi) {
@@ -212,8 +265,21 @@ void TrayIcon::update(const HostMetrics& metrics, bool cpu_mode, unsigned dpi) {
         version.hWnd = window_;
         version.uID = 1;
         version.uVersion = NOTIFYICON_VERSION_4;
-        Shell_NotifyIconW(NIM_SETVERSION, &version);
+        notify(NIM_SETVERSION, version);
         added_ = true;
+        RECT rect{};
+        NOTIFYICONIDENTIFIER id{};
+        id.cbSize = sizeof(id);
+        id.hWnd = window_;
+        id.uID = 1;
+        const HRESULT hr = Shell_NotifyIconGetRect(&id, &rect);
+        logf(
+            L"Shell_NotifyIconGetRect hr=0x%08lX rect=%ld,%ld,%ld,%ld",
+            static_cast<unsigned long>(hr),
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom);
     }
     if (next != nullptr) {
         if (icon_ != nullptr) {
@@ -235,7 +301,7 @@ void TrayIcon::remove() {
         data.cbSize = sizeof(data);
         data.hWnd = window_;
         data.uID = 1;
-        Shell_NotifyIconW(NIM_DELETE, &data);
+        notify(NIM_DELETE, data);
     }
     added_ = false;
     if (icon_ != nullptr) {

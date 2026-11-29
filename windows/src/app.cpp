@@ -2,6 +2,7 @@
 
 #include "autostart.h"
 #include "grouping.h"
+#include "log.h"
 #include "version.h"
 #include "window_chrome.h"
 
@@ -87,6 +88,14 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     }
 
     tray_.attach(hwnd_, kTrayCallback);
+    HWND shell_tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    logf(
+        L"tray window hwnd=%p callback=%u open_message=%u taskbar_message=%u Shell_TrayWnd=%p",
+        static_cast<void*>(hwnd_),
+        kTrayCallback,
+        open_message_,
+        taskbar_message_,
+        static_cast<void*>(shell_tray));
     treemap_.on_mode = [this](TreemapMode mode) { apply_mode(mode); };
     treemap_.on_visibility = [this](bool) { note_ui(); };
     treemap_.on_panels = [this]() { note_ui(); };
@@ -110,8 +119,10 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     clear_run_key();
 
     // Two samples with a short gap so the first tray tooltip already has a CPU percent.
+    log_line(L"startup sample begin");
     sampler_.sample();
     collector_.sample();
+    log_line(L"startup sample end");
     Sleep(200);
     last_save_ms_ = current_time_ms();
     tick();
@@ -151,6 +162,7 @@ LRESULT CALLBACK App::proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == open_message_ && open_message_ != 0) {
+        logf(L"IPC message received open wp=%llu lp=%lld", static_cast<unsigned long long>(wp), static_cast<long long>(lp));
         if (wp == 0) {
             apply_mode(TreemapMode::Memory);
         } else if (wp == 1) {
@@ -160,6 +172,7 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == taskbar_message_ && taskbar_message_ != 0) {
+        log_line(L"TaskbarCreated");
         tray_.reset_added();
         tray_.update(latest_, mode_ == TreemapMode::Cpu, icon_dpi());
         return 0;
