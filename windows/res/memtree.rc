@@ -1,5 +1,6 @@
 #include <winver.h>
 #include "version.h"
+#include "resource.h"
 
 #define MEMTREE_STR_HELPER(x) #x
 #define MEMTREE_STR(x) MEMTREE_STR_HELPER(x)
@@ -9,6 +10,8 @@
     MEMTREE_STR(MEMTREE_VERSION_PATCH) ".0"
 
 1 24 "memtree.manifest"
+
+IDR_BMC_BUTTON RCDATA "../../macos/Sources/memtree/Resources/bmc-button.png"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION MEMTREE_VERSION_MAJOR,MEMTREE_VERSION_MINOR,MEMTREE_VERSION_PATCH,MEMTREE_VERSION_BUILD

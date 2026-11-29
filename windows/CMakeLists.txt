@@ -26,12 +26,18 @@ add_executable(memtree WIN32
     src/process_list.cpp
     src/inspector.cpp
     src/settings_window.cpp
+    src/settings.cpp
+    src/glyphs.cpp
+    src/update_check.cpp
     src/log.cpp
     src/ipc.cpp
     res/memtree.rc
 )
 
-target_include_directories(memtree PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(memtree PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/res"
+)
 
 target_compile_definitions(memtree PRIVATE
     UNICODE
@@ -75,6 +81,8 @@ target_link_libraries(memtree PRIVATE
     uxtheme
     gdi32
     user32
+    winhttp
+    windowscodecs
 )
 
 # Ninja is single-config; the executable is windows/build/memtree.exe.

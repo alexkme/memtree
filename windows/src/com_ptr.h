@@ -27,6 +27,11 @@ public:
         }
     }
 
+    void adopt(T* ptr) {
+        reset();
+        ptr_ = ptr;
+    }
+
 private:
     T* ptr_ = nullptr;
 };
