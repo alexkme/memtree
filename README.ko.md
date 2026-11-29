@@ -17,7 +17,7 @@ brew tap alexkme/tap && brew trust alexkme/tap && brew install memtree
 memtree start
 ```
 
-macOS 26 이상, Apple Silicon이 필요합니다. Homebrew는 소스에서 빌드하므로 Xcode 26이 필요합니다. Xcode가 없다면 [직접 내려받기](#직접-내려받기)를 쓰세요. Windows 이식은 `windows/`에서 준비 중입니다.
+macOS 26 이상, Apple Silicon이 필요합니다. Homebrew는 소스에서 빌드하므로 Xcode 26이 필요합니다. Xcode가 없다면 [직접 내려받기](#직접-내려받기)를 쓰세요. Windows 10/11(x64)은 [Windows](#windows)를 보세요.
 
 ## 왜 가벼운가
 
@@ -77,6 +77,10 @@ ln -sfn /Applications/Memtree.app/Contents/MacOS/memtree ~/.local/bin/memtree
 ```
 
 그다음 `memtree start`로 터미널에서 앱을 켤 수 있습니다.
+
+### Windows
+
+Windows 10 또는 11, x64가 필요합니다. [Releases](https://github.com/alexkme/memtree/releases)에서 `memtree-0.1.2-windows-x64-setup.exe`를 받아 실행합니다. `Program Files\memtree`에 설치되고, `memtree`가 PATH에 추가되며, 로그인할 때 UAC 창 없이 관리자 권한으로 트레이 앱을 띄우는 로그온 작업이 등록됩니다. 코드 서명이 없는 빌드라 처음 실행할 때 SmartScreen이 경고할 수 있습니다. "추가 정보"를 누르고 "실행"을 고르세요. 설치 없이 쓰는 `memtree-0.1.2-windows-x64.zip`도 릴리스 페이지에 있습니다. 기능, 빌드 방법, macOS 앱과의 차이는 [windows/README.md](windows/README.md)를 보세요.
 
 ### 업데이트
 

@@ -17,7 +17,7 @@ brew tap alexkme/tap && brew trust alexkme/tap && brew install memtree
 memtree start
 ```
 
-macOS 26 or later, Apple Silicon. Homebrew builds from source, so it needs Xcode 26. No Xcode? Use the [direct download](#direct-download). A Windows port is in progress (`windows/`).
+macOS 26 or later, Apple Silicon. Homebrew builds from source, so it needs Xcode 26. No Xcode? Use the [direct download](#direct-download). Windows 10 or 11 (x64): see [Windows](#windows).
 
 ## Why it is light
 
@@ -77,6 +77,10 @@ ln -sfn /Applications/Memtree.app/Contents/MacOS/memtree ~/.local/bin/memtree
 ```
 
 Then `memtree start` launches the app from a terminal.
+
+### Windows
+
+Windows 10 or 11, x64. Download `memtree-0.1.2-windows-x64-setup.exe` from [Releases](https://github.com/alexkme/memtree/releases) and run it. It installs to `Program Files\memtree`, adds `memtree` to PATH, and registers an elevated logon task so the tray app can read every process without a UAC prompt at login. The build is not code-signed, so SmartScreen may warn on first run: choose More info, then Run anyway. A portable `memtree-0.1.2-windows-x64.zip` is also on the release page. See [windows/README.md](windows/README.md) for features, building, and the differences from the macOS app.
 
 ### Updates
 
