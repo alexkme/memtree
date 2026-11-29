@@ -17,13 +17,16 @@ public:
     TrayIcon& operator=(const TrayIcon&) = delete;
 
     void attach(HWND window, UINT callback);
-    void update(const HostMetrics& metrics, bool cpu_mode, unsigned dpi);
+    // False when the icon is not registered. The caller retries with backoff.
+    bool update(const HostMetrics& metrics, bool cpu_mode, unsigned dpi);
     void reset_added();
     void remove();
     bool icon_rect(RECT& out) const;
 
 private:
     bool apply(DWORD message, HICON icon, const std::wstring& tip, bool include_icon);
+    bool register_icon(HICON icon, const std::wstring& tip);
+    void delete_registration();
 
     HWND window_ = nullptr;
     UINT callback_ = 0;

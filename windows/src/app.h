@@ -27,6 +27,7 @@ private:
     static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     void tick();
+    void refresh_tray();
     void set_timer();
     void apply_mode(TreemapMode mode);
     void show_treemap();
@@ -58,6 +59,7 @@ private:
     bool updates_ = true;
     std::int64_t last_save_ms_ = 0;
     bool quitting_ = false;
+    unsigned tray_retry_ms_ = 500;
 };
 
 }  // namespace memtree

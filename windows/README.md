@@ -62,6 +62,14 @@ Settings (display mode, window size, and the update-check placeholder) are store
 
 While the treemap, process list, inspector, and settings are all closed, the app samples system memory and CPU every 2 seconds and releases the Direct2D devices and process caches. Opening any of those windows refreshes processes every second.
 
+## Troubleshooting
+
+`%LOCALAPPDATA%\memtree\memtree.log` records startup (pid, session, integrity, elevation, `SeDebugPrivilege`) and every `Shell_NotifyIcon` result. The file is capped at 512 KB.
+
+An elevated logon task can end up with a live `MemtreeTrayWindow` and no tray icon. Explorer runs at medium integrity. After it recreates the notification area (common at the end of logon), it broadcasts `TaskbarCreated`. User Interface Privilege Isolation drops that message, and the tray callback, on the way into the high-integrity window. The first `NIM_ADD` may already have succeeded, so the app keeps calling `NIM_MODIFY` against an icon Explorer no longer has, and the icon stays gone. A fresh `schtasks /Run` after the taskbar is up adds the icon in a few milliseconds; `Shell_NotifyIconGetRect` then returns a rectangle inside the overflow flyout. Windows 11 leaves a new icon in that flyout until it is turned on under Settings, Personalization, Taskbar, Other system tray icons.
+
+The elevated window allows `TaskbarCreated`, the tray callback, `WM_COMMAND`, `WM_COPYDATA`, and `memtree.OpenTreemap.v1` with `ChangeWindowMessageFilterEx`. If `NIM_ADD` fails, the app deletes a stale icon with the same window and id, then retries. If `NIM_MODIFY` fails, it deletes and adds the icon again. While the shell tray is missing, or an add still fails, a timer retries from 500 ms out to 8 s. `NOTIFYICON_VERSION_4` puts the click in the low word of `lParam` and the anchor point in `wParam`. A fixed `NIF_GUID` is not used: the plain id already registers, and a GUID stays tied to the executable path that first created it.
+
 ## What works
 
 - Tray icon with the memory or CPU percent, redrawn for the current small-icon DPI, and restored after Explorer restarts

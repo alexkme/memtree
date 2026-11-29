@@ -236,9 +236,61 @@ bool TrayIcon::apply(DWORD message, HICON icon, const std::wstring& tip, bool in
     return notify(message, data);
 }
 
-void TrayIcon::update(const HostMetrics& metrics, bool cpu_mode, unsigned dpi) {
+void TrayIcon::delete_registration() {
+    if (window_ == nullptr) {
+        added_ = false;
+        return;
+    }
+    NOTIFYICONDATAW data{};
+    data.cbSize = sizeof(data);
+    data.hWnd = window_;
+    data.uID = 1;
+    notify(NIM_DELETE, data);
+    added_ = false;
+}
+
+bool TrayIcon::register_icon(HICON icon, const std::wstring& tip) {
+    if (!apply(NIM_ADD, icon, tip, icon != nullptr)) {
+        log_line(L"Shell_NotifyIcon NIM_ADD failed; deleting a stale icon with the same hwnd and uID");
+        delete_registration();
+        if (!apply(NIM_ADD, icon, tip, icon != nullptr)) {
+            return false;
+        }
+    }
+    NOTIFYICONDATAW version{};
+    version.cbSize = sizeof(version);
+    version.hWnd = window_;
+    version.uID = 1;
+    version.uVersion = NOTIFYICON_VERSION_4;
+    notify(NIM_SETVERSION, version);
+    added_ = true;
+    RECT rect{};
+    NOTIFYICONIDENTIFIER id{};
+    id.cbSize = sizeof(id);
+    id.hWnd = window_;
+    id.uID = 1;
+    const HRESULT hr = Shell_NotifyIconGetRect(&id, &rect);
+    logf(
+        L"Shell_NotifyIconGetRect hr=0x%08lX rect=%ld,%ld,%ld,%ld",
+        static_cast<unsigned long>(hr),
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom);
+    return true;
+}
+
+bool TrayIcon::update(const HostMetrics& metrics, bool cpu_mode, unsigned dpi) {
+    if (window_ == nullptr) {
+        return false;
+    }
     if (dpi == 0) {
         dpi = 96;
+    }
+    if (FindWindowW(L"Shell_TrayWnd", nullptr) == nullptr) {
+        log_line(L"Shell_NotifyIcon skipped: Shell_TrayWnd is not ready");
+        added_ = false;
+        return false;
     }
     const std::wstring label = icon_label(metrics, cpu_mode);
     const std::wstring tip = tooltip_text(metrics);
@@ -248,38 +300,25 @@ void TrayIcon::update(const HostMetrics& metrics, bool cpu_mode, unsigned dpi) {
     if (!added_ || label_changed) {
         next = make_usage_icon(label.c_str(), size);
         if (next == nullptr && icon_ == nullptr) {
-            return;
+            return false;
         }
     }
-    const DWORD message = added_ ? NIM_MODIFY : NIM_ADD;
-    const bool include_icon = next != nullptr || !added_;
-    if (!apply(message, next != nullptr ? next : icon_, tip, include_icon)) {
+    HICON shown = next != nullptr ? next : icon_;
+    bool ok = false;
+    if (!added_) {
+        ok = register_icon(shown, tip);
+    } else if (!apply(NIM_MODIFY, shown, tip, next != nullptr)) {
+        log_line(L"Shell_NotifyIcon NIM_MODIFY failed; re-adding the icon");
+        delete_registration();
+        ok = register_icon(shown, tip);
+    } else {
+        ok = true;
+    }
+    if (!ok) {
         if (next != nullptr) {
             DestroyIcon(next);
         }
-        return;
-    }
-    if (!added_) {
-        NOTIFYICONDATAW version{};
-        version.cbSize = sizeof(version);
-        version.hWnd = window_;
-        version.uID = 1;
-        version.uVersion = NOTIFYICON_VERSION_4;
-        notify(NIM_SETVERSION, version);
-        added_ = true;
-        RECT rect{};
-        NOTIFYICONIDENTIFIER id{};
-        id.cbSize = sizeof(id);
-        id.hWnd = window_;
-        id.uID = 1;
-        const HRESULT hr = Shell_NotifyIconGetRect(&id, &rect);
-        logf(
-            L"Shell_NotifyIconGetRect hr=0x%08lX rect=%ld,%ld,%ld,%ld",
-            static_cast<unsigned long>(hr),
-            rect.left,
-            rect.top,
-            rect.right,
-            rect.bottom);
+        return false;
     }
     if (next != nullptr) {
         if (icon_ != nullptr) {
@@ -289,6 +328,7 @@ void TrayIcon::update(const HostMetrics& metrics, bool cpu_mode, unsigned dpi) {
         label_ = label;
         dpi_ = dpi;
     }
+    return true;
 }
 
 void TrayIcon::reset_added() {

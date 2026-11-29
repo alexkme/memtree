@@ -15,6 +15,24 @@ namespace {
 
 constexpr UINT kTrayCallback = WM_APP + 1;
 constexpr UINT_PTR kSampleTimer = 1;
+constexpr UINT_PTR kTrayRetryTimer = 2;
+
+void allow_shell_message(HWND hwnd, UINT message, const wchar_t* name) {
+    if (hwnd == nullptr || message == 0 || name == nullptr) {
+        return;
+    }
+    CHANGEFILTERSTRUCT change{};
+    change.cbSize = sizeof(change);
+    SetLastError(0);
+    const BOOL ok = ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, &change);
+    logf(
+        L"ChangeWindowMessageFilterEx %s msg=%u ok=%d error=%lu status=%lu",
+        name,
+        message,
+        ok ? 1 : 0,
+        GetLastError(),
+        change.ExtStatus);
+}
 constexpr wchar_t kSettingsKey[] = L"Software\\memtree";
 
 enum MenuId : UINT {
@@ -113,9 +131,14 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     };
     settings_.on_closed = [this]() { note_ui(); };
 
-    if (open_message_ != 0) {
-        ChangeWindowMessageFilterEx(hwnd_, open_message_, MSGFLT_ALLOW, nullptr);
-    }
+    // Explorer is medium integrity. Without these, TaskbarCreated and the tray
+    // callback never reach an elevated window, so a logon race leaves no icon
+    // and clicks do nothing.
+    allow_shell_message(hwnd_, taskbar_message_, L"TaskbarCreated");
+    allow_shell_message(hwnd_, kTrayCallback, L"tray-callback");
+    allow_shell_message(hwnd_, WM_COMMAND, L"WM_COMMAND");
+    allow_shell_message(hwnd_, WM_COPYDATA, L"WM_COPYDATA");
+    allow_shell_message(hwnd_, open_message_, L"open");
     clear_run_key();
 
     // Two samples with a short gap so the first tray tooltip already has a CPU percent.
@@ -174,12 +197,20 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == taskbar_message_ && taskbar_message_ != 0) {
         log_line(L"TaskbarCreated");
         tray_.reset_added();
-        tray_.update(latest_, mode_ == TreemapMode::Cpu, icon_dpi());
+        tray_retry_ms_ = 500;
+        refresh_tray();
         return 0;
     }
     switch (msg) {
     case kTrayCallback: {
         const UINT code = LOWORD(lp);
+        if (code != WM_MOUSEMOVE) {
+            logf(
+                L"tray callback code=%u x=%ld y=%ld",
+                code,
+                static_cast<long>(GET_X_LPARAM(wp)),
+                static_cast<long>(GET_Y_LPARAM(wp)));
+        }
         if (code == NIN_SELECT || code == NIN_KEYSELECT) {
             toggle_treemap();
         } else if (code == WM_CONTEXTMENU) {
@@ -190,6 +221,8 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == kSampleTimer) {
             tick();
+        } else if (wp == kTrayRetryTimer) {
+            refresh_tray();
         }
         return 0;
     case WM_CLOSE:
@@ -213,9 +246,24 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+void App::refresh_tray() {
+    if (hwnd_ == nullptr || quitting_) {
+        return;
+    }
+    if (tray_.update(latest_, mode_ == TreemapMode::Cpu, icon_dpi())) {
+        tray_retry_ms_ = 500;
+        KillTimer(hwnd_, kTrayRetryTimer);
+        return;
+    }
+    SetTimer(hwnd_, kTrayRetryTimer, tray_retry_ms_, nullptr);
+    if (tray_retry_ms_ < 8000) {
+        tray_retry_ms_ *= 2;
+    }
+}
+
 void App::tick() {
     latest_ = sampler_.sample();
-    tray_.update(latest_, mode_ == TreemapMode::Cpu, icon_dpi());
+    refresh_tray();
     if (treemap_.needs_processes()) {
         treemap_.set_groups(group_processes(collector_.sample()));
     }
