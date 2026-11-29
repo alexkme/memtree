@@ -2,8 +2,8 @@
 
 #include "autostart.h"
 #include "grouping.h"
-#include "ipc.h"
 #include "log.h"
+#include "update_check.h"
 #include "version.h"
 #include "window_chrome.h"
 
@@ -11,12 +11,52 @@
 #include <shellapi.h>
 #include <windowsx.h>
 
+#include <algorithm>
+
 namespace memtree {
 namespace {
 
 constexpr UINT kTrayCallback = WM_APP + 1;
+constexpr UINT kUpdateDone = WM_APP + 21;
 constexpr UINT_PTR kSampleTimer = 1;
 constexpr UINT_PTR kTrayRetryTimer = 2;
+constexpr UINT_PTR kBurstTimer = 3;
+constexpr UINT_PTR kUpdateTimer = 4;
+constexpr int kHotKeyId = 1;
+constexpr unsigned long long kUpdateIntervalSec = 24ull * 60ull * 60ull;
+constexpr unsigned long long kUpdateRetrySec = 6ull * 60ull * 60ull;
+
+enum MenuId : UINT {
+    kOpen = 1,
+    kRefreshNow = 2,
+    kMemory = 3,
+    kMemoryCpu = 4,
+    kSettings = 5,
+    kStartup = 6,
+    kAbout = 7,
+    kQuit = 8,
+    kUpdate = 9,
+    kCheckUpdates = 10,
+    kEvery5 = 11,
+    kEvery8 = 12,
+    kEvery10 = 13,
+};
+
+struct UpdateRequest {
+    HWND hwnd = nullptr;
+    bool manual = false;
+};
+
+DWORD WINAPI update_thread_main(void* param) {
+    auto* request = static_cast<UpdateRequest*>(param);
+    UpdateStatus status = check_for_update();
+    auto* box = new UpdateStatus(std::move(status));
+    if (request->hwnd == nullptr || !PostMessageW(request->hwnd, kUpdateDone, request->manual ? 1 : 0, reinterpret_cast<LPARAM>(box))) {
+        delete box;
+    }
+    delete request;
+    return 0;
+}
 
 void allow_shell_message(HWND hwnd, UINT message, const wchar_t* name) {
     if (hwnd == nullptr || message == 0 || name == nullptr) {
@@ -34,18 +74,6 @@ void allow_shell_message(HWND hwnd, UINT message, const wchar_t* name) {
         GetLastError(),
         change.ExtStatus);
 }
-constexpr wchar_t kSettingsKey[] = L"Software\\memtree";
-
-enum MenuId : UINT {
-    kOpen = 1,
-    kRefresh = 2,
-    kMemory = 3,
-    kCpu = 4,
-    kSettings = 5,
-    kStartup = 6,
-    kAbout = 7,
-    kQuit = 8,
-};
 
 DWORD read_dword(HKEY key, const wchar_t* name, DWORD fallback) {
     DWORD value = fallback;
@@ -71,10 +99,11 @@ void write_dword(const wchar_t* name, DWORD value) {
 int App::run(HINSTANCE instance, const LaunchOptions& options) {
     instance_ = instance;
     open_message_ = RegisterWindowMessageW(L"memtree.OpenTreemap.v1");
+    settings_message_ = RegisterWindowMessageW(L"memtree.OpenSettings.v1");
     taskbar_message_ = RegisterWindowMessageW(L"TaskbarCreated");
-    load_settings();
+    load_state();
 
-    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_TAB_CLASSES};
     InitCommonControlsEx(&controls);
 
     WNDCLASSEXW window_class{};
@@ -103,42 +132,42 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     }
 
     tray_.attach(hwnd_, kTrayCallback);
-    HWND shell_tray = FindWindowW(L"Shell_TrayWnd", nullptr);
     logf(
-        L"tray window hwnd=%p callback=%u open_message=%u taskbar_message=%u Shell_TrayWnd=%p",
+        L"tray window hwnd=%p callback=%u open_message=%u settings_message=%u taskbar_message=%u",
         static_cast<void*>(hwnd_),
         kTrayCallback,
         open_message_,
-        taskbar_message_,
-        static_cast<void*>(shell_tray));
+        settings_message_,
+        taskbar_message_);
     treemap_.on_visibility = [this](bool) { note_ui(); };
     treemap_.on_panels = [this]() { note_ui(); };
     treemap_.on_settings = [this]() { show_settings(); };
     treemap_.on_resized = [this](int width, int height) { save_size(width, height); };
+    treemap_.on_canvas = [this](double area) {
+        if (settings_window_.visible()) {
+            settings_window_.set_canvas_area(area);
+        }
+    };
     treemap_.hits_tray = [this]() { return cursor_on_tray(); };
     treemap_.is_companion = [this](HWND other) {
-        return other == settings_.hwnd() || (settings_.hwnd() != nullptr && IsChild(settings_.hwnd(), other));
+        return other == settings_window_.hwnd() || (settings_window_.hwnd() != nullptr && IsChild(settings_window_.hwnd(), other));
     };
-    settings_.on_mode = [this](TreemapMode mode) { set_tray_mode(mode); };
-    settings_.on_startup = [this](bool enabled) { return set_startup(enabled); };
-    settings_.on_updates = [this](bool enabled) {
-        updates_ = enabled;
-        save_updates();
-    };
-    settings_.on_closed = [this]() { note_ui(); };
+    treemap_.apply_layout(settings_, true);
+    settings_window_.on_change = [this](const AppSettings& next) { apply_settings(next); };
+    settings_window_.on_hotkey = [this](const std::optional<HotKeyCombo>& combo) { apply_hotkey(combo); };
+    settings_window_.on_startup = [this](bool enabled) { return set_startup(enabled); };
+    settings_window_.on_closed = [this]() { note_ui(); };
 
-    // Explorer is medium integrity. Without these, TaskbarCreated and the tray
-    // callback never reach an elevated window, so a logon race leaves no icon
-    // and clicks do nothing.
     allow_shell_message(hwnd_, taskbar_message_, L"TaskbarCreated");
     allow_shell_message(hwnd_, kTrayCallback, L"tray-callback");
     allow_shell_message(hwnd_, WM_COMMAND, L"WM_COMMAND");
     allow_shell_message(hwnd_, WM_COPYDATA, L"WM_COPYDATA");
     allow_shell_message(hwnd_, open_message_, L"open");
-    ipc_.start(hwnd_, open_message_);
+    allow_shell_message(hwnd_, settings_message_, L"settings");
+    ipc_.start(hwnd_, open_message_, settings_message_);
     clear_run_key();
+    register_hotkey();
 
-    // Two samples with a short gap so the first tray tooltip already has a CPU percent.
     log_line(L"startup sample begin");
     sampler_.sample();
     collector_.sample();
@@ -147,8 +176,12 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     last_save_ms_ = current_time_ms();
     tick();
     set_timer();
+    schedule_update();
     if (options.open_treemap) {
         show_treemap(options.set_mode && options.cpu ? TreemapMode::Cpu : TreemapMode::Memory);
+    }
+    if (options.open_settings) {
+        show_settings();
     }
 
     MSG message{};
@@ -186,6 +219,11 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         show_treemap(wp == 1 ? TreemapMode::Cpu : TreemapMode::Memory);
         return 0;
     }
+    if (msg == settings_message_ && settings_message_ != 0) {
+        log_line(L"IPC message received settings");
+        show_settings();
+        return 0;
+    }
     if (msg == taskbar_message_ && taskbar_message_ != 0) {
         log_line(L"TaskbarCreated");
         tray_.reset_added();
@@ -210,11 +248,37 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
+    case WM_HOTKEY:
+        if (wp == kHotKeyId) {
+            toggle_treemap();
+            return 0;
+        }
+        break;
+    case kUpdateDone: {
+        auto* status = reinterpret_cast<UpdateStatus*>(lp);
+        const bool manual = wp != 0;
+        if (update_thread_ != nullptr) {
+            CloseHandle(update_thread_);
+            update_thread_ = nullptr;
+        }
+        if (status != nullptr) {
+            if (!quitting_) {
+                finish_update(*status, manual);
+            }
+            delete status;
+        }
+        return 0;
+    }
     case WM_TIMER:
         if (wp == kSampleTimer) {
-            tick();
+            sample_host();
+        } else if (wp == kBurstTimer) {
+            sample_processes();
         } else if (wp == kTrayRetryTimer) {
             refresh_tray();
+        } else if (wp == kUpdateTimer) {
+            KillTimer(hwnd_, kUpdateTimer);
+            begin_update(false);
         }
         return 0;
     case WM_CLOSE:
@@ -238,11 +302,22 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+TrayMark App::tray_mark() const {
+    TrayMark mark;
+    mark.show_cpu = settings_.show_cpu;
+    mark.show_glyph = settings_.show_menu_icon;
+    mark.glyph = settings_.menu_icon;
+    if (settings_.check_for_updates) {
+        mark.update_version = update_version_;
+    }
+    return mark;
+}
+
 void App::refresh_tray() {
     if (hwnd_ == nullptr || quitting_) {
         return;
     }
-    if (tray_.update(latest_, tray_cpu_, icon_dpi())) {
+    if (tray_.update(latest_, tray_mark(), icon_dpi())) {
         tray_retry_ms_ = 500;
         KillTimer(hwnd_, kTrayRetryTimer);
         return;
@@ -253,12 +328,9 @@ void App::refresh_tray() {
     }
 }
 
-void App::tick() {
+void App::sample_host() {
     latest_ = sampler_.sample();
     refresh_tray();
-    if (treemap_.needs_processes()) {
-        treemap_.set_groups(group_processes(collector_.sample()));
-    }
     const std::int64_t now = current_time_ms();
     history_.record(latest_, now);
     if (last_save_ms_ == 0) {
@@ -270,25 +342,37 @@ void App::tick() {
     }
 }
 
+void App::sample_processes() {
+    if (!treemap_.needs_processes()) {
+        return;
+    }
+    treemap_.set_groups(group_processes(collector_.sample()));
+}
+
+void App::tick() {
+    sample_host();
+    sample_processes();
+}
+
 void App::set_timer() {
     if (hwnd_ == nullptr) {
         return;
     }
-    SetTimer(hwnd_, kSampleTimer, treemap_.needs_processes() ? 1000 : 2000, nullptr);
+    const UINT seconds = static_cast<UINT>(std::max(5, settings_.refresh_seconds));
+    SetTimer(hwnd_, kSampleTimer, seconds * 1000u, nullptr);
+    if (treemap_.needs_processes()) {
+        SetTimer(hwnd_, kBurstTimer, 1000, nullptr);
+    } else {
+        KillTimer(hwnd_, kBurstTimer);
+    }
 }
 
 void App::note_ui() {
     set_timer();
-    if (!treemap_.needs_processes() && !settings_.visible()) {
+    if (!treemap_.needs_processes() && !settings_window_.visible()) {
         collector_.release_caches();
         trim_working_set();
     }
-}
-
-void App::set_tray_mode(TreemapMode mode) {
-    tray_cpu_ = mode == TreemapMode::Cpu;
-    save_mode();
-    tray_.update(latest_, tray_cpu_, icon_dpi());
 }
 
 void App::show_treemap(TreemapMode view) {
@@ -298,7 +382,7 @@ void App::show_treemap(TreemapMode view) {
         anchor = {};
     }
     treemap_.show_near(instance_, anchor);
-    tick();
+    sample_processes();
 }
 
 void App::toggle_treemap() {
@@ -314,14 +398,30 @@ void App::show_menu(int x, int y) {
     if (menu == nullptr) {
         return;
     }
+    if (settings_.check_for_updates && !update_version_.empty()) {
+        const std::wstring title = L"Update Available: " + update_version_ + L"...";
+        AppendMenuW(menu, MF_STRING, kUpdate, title.c_str());
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    }
     AppendMenuW(menu, MF_STRING, kOpen, L"Open Treemap");
-    AppendMenuW(menu, MF_STRING, kRefresh, L"Refresh Now");
+    AppendMenuW(menu, MF_STRING, kRefreshNow, L"Refresh Now");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMemory, L"Display: Memory %");
-    AppendMenuW(menu, MF_STRING, kCpu, L"Display: CPU %");
-    CheckMenuRadioItem(menu, kMemory, kCpu, tray_cpu_ ? kCpu : kMemory, MF_BYCOMMAND);
+    AppendMenuW(menu, MF_STRING, kMemory, L"Show: Memory");
+    AppendMenuW(menu, MF_STRING, kMemoryCpu, L"Show: Memory + CPU");
+    CheckMenuRadioItem(menu, kMemory, kMemoryCpu, settings_.show_cpu ? kMemoryCpu : kMemory, MF_BYCOMMAND);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kEvery5, L"Refresh every 5s");
+    AppendMenuW(menu, MF_STRING, kEvery8, L"Refresh every 8s");
+    AppendMenuW(menu, MF_STRING, kEvery10, L"Refresh every 10s");
+    CheckMenuRadioItem(
+        menu,
+        kEvery5,
+        kEvery10,
+        settings_.refresh_seconds == 5 ? kEvery5 : (settings_.refresh_seconds == 10 ? kEvery10 : kEvery8),
+        MF_BYCOMMAND);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kSettings, L"Settings...");
+    AppendMenuW(menu, MF_STRING, kCheckUpdates, L"Check for Updates...");
     AppendMenuW(menu, MF_STRING | (autostart_installed() ? MF_CHECKED : 0), kStartup, L"Start at login");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kAbout, L"About memtree " MEMTREE_VERSION_WSTRING);
@@ -348,20 +448,38 @@ void App::show_menu(int x, int y) {
     case kOpen:
         show_treemap(TreemapMode::Memory);
         break;
-    case kRefresh:
+    case kRefreshNow:
         tick();
         break;
     case kMemory:
-        set_tray_mode(TreemapMode::Memory);
+    case kMemoryCpu: {
+        AppSettings next = settings_;
+        next.show_cpu = command == kMemoryCpu;
+        apply_settings(next);
         break;
-    case kCpu:
-        set_tray_mode(TreemapMode::Cpu);
+    }
+    case kEvery5:
+    case kEvery8:
+    case kEvery10: {
+        AppSettings next = settings_;
+        next.refresh_seconds = command == kEvery5 ? 5 : (command == kEvery10 ? 10 : 8);
+        apply_settings(next);
         break;
+    }
     case kSettings:
         show_settings();
         break;
+    case kCheckUpdates:
+        begin_update(true);
+        break;
+    case kUpdate:
+        open_update();
+        break;
     case kStartup:
         set_startup(!autostart_installed());
+        if (settings_window_.visible()) {
+            settings_window_.set_startup(autostart_installed());
+        }
         break;
     case kAbout:
         MessageBoxW(
@@ -383,16 +501,28 @@ void App::quit() {
         return;
     }
     quitting_ = true;
-    ipc_.stop();
     if (hwnd_ != nullptr) {
+        UnregisterHotKey(hwnd_, kHotKeyId);
         KillTimer(hwnd_, kSampleTimer);
         KillTimer(hwnd_, kTrayRetryTimer);
+        KillTimer(hwnd_, kBurstTimer);
+        KillTimer(hwnd_, kUpdateTimer);
+    }
+    ipc_.stop();
+    if (update_thread_ != nullptr) {
+        WaitForSingleObject(update_thread_, 16000);
+        CloseHandle(update_thread_);
+        update_thread_ = nullptr;
+    }
+    if (hwnd_ != nullptr) {
+        MSG pending{};
+        while (PeekMessageW(&pending, hwnd_, kUpdateDone, kUpdateDone, PM_REMOVE)) {
+            delete reinterpret_cast<UpdateStatus*>(pending.lParam);
+        }
     }
     history_.save();
-    save_mode();
-    save_updates();
     tray_.remove();
-    settings_.destroy();
+    settings_window_.destroy();
     treemap_.destroy();
     if (hwnd_ != nullptr) {
         HWND hwnd = hwnd_;
@@ -426,35 +556,169 @@ bool App::cursor_on_tray() const {
     return PtInRect(&rect, cursor) != FALSE;
 }
 
-void App::load_settings() {
+void App::load_state() {
+    settings_ = load_settings();
+    hotkey_ = load_hotkey();
+    const UpdateRecord record = load_update_record();
+    if (settings_.check_for_updates && newer_than_installed(record.latest)) {
+        update_version_ = record.latest;
+        update_url_ = record.url.empty() ? std::wstring(kReleasesPage) : record.url;
+    }
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kSettingsKey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
         return;
     }
-    const DWORD mode = read_dword(key, L"DisplayMode", 0);
-    tray_cpu_ = mode == 1;
-    updates_ = read_dword(key, L"CheckForUpdates", 1) != 0;
     const int width = static_cast<int>(read_dword(key, L"WindowWidth", 0));
     const int height = static_cast<int>(read_dword(key, L"WindowHeight", 0));
     treemap_.set_initial_size(width, height);
     RegCloseKey(key);
 }
 
-void App::save_mode() const {
-    write_dword(L"DisplayMode", tray_cpu_ ? 1u : 0u);
+void App::apply_settings(const AppSettings& incoming) {
+    const AppSettings next = normalize_settings(incoming);
+    const bool interval_changed = next.refresh_seconds != settings_.refresh_seconds;
+    const bool updates_changed = next.check_for_updates != settings_.check_for_updates;
+    const bool reset_page = next.page_size != settings_.page_size || next.dynamic_page_count != settings_.dynamic_page_count;
+    const bool layout_changed = reset_page || next.page_coefficient != settings_.page_coefficient || next.area_exponent != settings_.area_exponent
+        || next.animate_treemap != settings_.animate_treemap;
+    const bool tray_changed = next.show_cpu != settings_.show_cpu || next.show_menu_icon != settings_.show_menu_icon || next.menu_icon != settings_.menu_icon;
+    settings_ = next;
+    save_settings(settings_);
+    if (tray_changed || updates_changed) {
+        if (!settings_.check_for_updates) {
+            update_version_.clear();
+            update_url_.clear();
+        } else if (update_version_.empty()) {
+            const UpdateRecord record = load_update_record();
+            if (newer_than_installed(record.latest)) {
+                update_version_ = record.latest;
+                update_url_ = record.url.empty() ? std::wstring(kReleasesPage) : record.url;
+            }
+        }
+        refresh_tray();
+    }
+    if (interval_changed) {
+        set_timer();
+    }
+    if (updates_changed) {
+        schedule_update();
+    }
+    if (layout_changed) {
+        treemap_.apply_layout(settings_, reset_page);
+    }
 }
 
-void App::save_updates() const {
-    write_dword(L"CheckForUpdates", updates_ ? 1u : 0u);
+void App::apply_hotkey(const std::optional<HotKeyCombo>& combo) {
+    hotkey_ = combo && combo->active() ? combo : std::nullopt;
+    save_hotkey(hotkey_);
+    register_hotkey();
+}
+
+void App::register_hotkey() {
+    if (hwnd_ != nullptr) {
+        UnregisterHotKey(hwnd_, kHotKeyId);
+    }
+    hotkey_conflict_ = false;
+    if (hotkey_ && hwnd_ != nullptr) {
+        if (RegisterHotKey(hwnd_, kHotKeyId, hotkey_register_modifiers(*hotkey_), hotkey_->key) == FALSE) {
+            hotkey_conflict_ = true;
+            logf(L"RegisterHotKey failed error=%lu", GetLastError());
+        }
+    }
+    if (settings_window_.visible()) {
+        settings_window_.set_hotkey_conflict(hotkey_conflict_);
+    }
+}
+
+void App::schedule_update() {
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    KillTimer(hwnd_, kUpdateTimer);
+    if (!settings_.check_for_updates) {
+        return;
+    }
+    const UpdateRecord record = load_update_record();
+    const unsigned long long now = unix_now();
+    unsigned long long due = now;
+    if (record.last_check > 0 && record.last_check <= now) {
+        due = std::max(due, record.last_check + kUpdateIntervalSec);
+    }
+    if (record.last_attempt > 0 && record.last_attempt <= now) {
+        due = std::max(due, record.last_attempt + kUpdateRetrySec);
+    }
+    unsigned long long delay = due > now ? due - now : 0;
+    if (delay < 60) {
+        delay = 60;
+    }
+    SetTimer(hwnd_, kUpdateTimer, static_cast<UINT>(delay * 1000ull), nullptr);
+}
+
+void App::begin_update(bool manual) {
+    if (update_thread_ != nullptr || hwnd_ == nullptr || quitting_) {
+        return;
+    }
+    if (!manual && !settings_.check_for_updates) {
+        return;
+    }
+    auto* request = new UpdateRequest{hwnd_, manual};
+    update_thread_ = CreateThread(nullptr, 0, update_thread_main, request, 0, nullptr);
+    if (update_thread_ == nullptr) {
+        delete request;
+        if (manual) {
+            MessageBoxW(hwnd_, L"Couldn't check for updates: The check could not be started.", L"Check for Updates", MB_OK | MB_ICONWARNING);
+        }
+    }
+}
+
+void App::finish_update(const UpdateStatus& status, bool manual) {
+    UpdateRecord record = load_update_record();
+    const unsigned long long now = unix_now();
+    record.last_attempt = now;
+    if (status.kind == UpdateKind::Failed) {
+        save_update_record(record);
+    } else {
+        record.last_check = now;
+        if (status.kind == UpdateKind::Available) {
+            record.latest = status.latest;
+            record.url = status.url.empty() ? std::wstring(kReleasesPage) : status.url;
+            update_version_ = record.latest;
+            update_url_ = record.url;
+        } else {
+            record.latest.clear();
+            record.url.clear();
+            update_version_.clear();
+            update_url_.clear();
+        }
+        save_update_record(record);
+    }
+    refresh_tray();
+    if (manual && hwnd_ != nullptr && !quitting_) {
+        if (status.kind == UpdateKind::Available) {
+            open_update();
+        } else {
+            MessageBoxW(hwnd_, update_status_text(status).c_str(), L"Check for Updates", MB_OK | MB_ICONINFORMATION);
+        }
+    }
+    schedule_update();
+}
+
+void App::open_update() const {
+    std::wstring url = update_url_.empty() ? std::wstring(kReleasesPage) : update_url_;
+    if (url.rfind(kTrustedReleasePrefix, 0) != 0 && url != kReleasesPage) {
+        url = kReleasesPage;
+    }
+    ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 void App::show_settings() {
-    settings_.show(
-        instance_,
-        treemap_.visible() ? treemap_.hwnd() : hwnd_,
-        tray_cpu_ ? TreemapMode::Cpu : TreemapMode::Memory,
-        autostart_installed(),
-        updates_);
+    SettingsWindow::State state;
+    state.settings = settings_;
+    state.hotkey = hotkey_;
+    state.hotkey_conflict = hotkey_conflict_;
+    state.startup = autostart_installed();
+    state.canvas_area = treemap_.canvas_area();
+    settings_window_.show(instance_, treemap_.visible() ? treemap_.hwnd() : hwnd_, state);
 }
 
 bool App::set_startup(bool enabled) {

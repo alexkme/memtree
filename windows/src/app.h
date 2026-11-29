@@ -4,6 +4,8 @@
 #include "ipc.h"
 #include "process_collector.h"
 #include "sampler.h"
+#include "settings.h"
+#include "update_check.h"
 #include "settings_window.h"
 #include "tray.h"
 #include "treemap_window.h"
@@ -11,11 +13,13 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <optional>
 
 namespace memtree {
 
 struct LaunchOptions {
     bool open_treemap = false;
+    bool open_settings = false;
     bool set_mode = false;
     bool cpu = false;
 };
@@ -28,9 +32,10 @@ private:
     static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     void tick();
+    void sample_host();
+    void sample_processes();
     void refresh_tray();
     void set_timer();
-    void set_tray_mode(TreemapMode mode);
     void show_treemap(TreemapMode view);
     void toggle_treemap();
     void show_menu(int x, int y);
@@ -38,16 +43,23 @@ private:
     unsigned icon_dpi() const;
     bool cursor_on_tray() const;
     void note_ui();
-    void load_settings();
-    void save_mode() const;
-    void save_updates() const;
+    void load_state();
     void save_size(int width, int height) const;
     void show_settings();
+    void apply_settings(const AppSettings& next);
+    void apply_hotkey(const std::optional<HotKeyCombo>& combo);
+    void register_hotkey();
+    void schedule_update();
+    void begin_update(bool manual);
+    void finish_update(const UpdateStatus& status, bool manual);
+    void open_update() const;
     bool set_startup(bool enabled);
+    TrayMark tray_mark() const;
 
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
     UINT open_message_ = 0;
+    UINT settings_message_ = 0;
     UINT taskbar_message_ = 0;
     IpcServer ipc_;
     HostSampler sampler_;
@@ -55,10 +67,14 @@ private:
     HistoryStore history_;
     TrayIcon tray_;
     TreemapWindow treemap_;
-    SettingsWindow settings_;
+    SettingsWindow settings_window_;
     HostMetrics latest_;
-    bool tray_cpu_ = false;
-    bool updates_ = true;
+    AppSettings settings_{};
+    std::optional<HotKeyCombo> hotkey_;
+    bool hotkey_conflict_ = false;
+    std::wstring update_version_;
+    std::wstring update_url_;
+    HANDLE update_thread_ = nullptr;
     std::int64_t last_save_ms_ = 0;
     bool quitting_ = false;
     unsigned tray_retry_ms_ = 500;

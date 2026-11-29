@@ -1,6 +1,7 @@
 #pragma once
 
 #include "grouping.h"
+#include "settings.h"
 
 #include <windows.h>
 
@@ -32,6 +33,8 @@ public:
     void set_mode(TreemapMode mode);
     TreemapMode mode() const { return mode_; }
     void set_initial_size(int width, int height);
+    void apply_layout(const AppSettings& settings, bool reset_page);
+    double canvas_area() const;
     HWND hwnd() const { return hwnd_; }
 
     std::function<void(TreemapMode)> on_mode;
@@ -39,6 +42,7 @@ public:
     std::function<void()> on_panels;
     std::function<void()> on_settings;
     std::function<void(int, int)> on_resized;
+    std::function<void(double)> on_canvas;
     std::function<bool()> hits_tray;
     std::function<bool(HWND)> is_companion;
 
@@ -64,6 +68,8 @@ private:
     void report_size();
     void begin_motion(std::vector<TileVisual> from, bool back, bool has_anchor, double ax, double ay, double aw, double ah);
     void stop_motion();
+    void sync_page_size();
+    bool motion_allowed() const;
     float dpi_scale() const;
     bool is_family(HWND hwnd) const;
     std::wstring total_label() const;
@@ -80,6 +86,13 @@ private:
     std::vector<TileVisual> tiles_;
     TreemapMode mode_ = TreemapMode::Memory;
     int page_offset_ = 0;
+    int page_size_ = 20;
+    int fixed_page_size_ = 20;
+    bool dynamic_page_ = false;
+    double page_coefficient_ = 0.04;
+    double area_exponent_ = 0.85;
+    bool animate_ = true;
+    double reported_area_ = -1;
     bool search_ = false;
     std::wstring filter_;
     std::wstring pinned_;

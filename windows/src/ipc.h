@@ -19,7 +19,7 @@ public:
     IpcServer(const IpcServer&) = delete;
     IpcServer& operator=(const IpcServer&) = delete;
 
-    void start(HWND hwnd, UINT open_message);
+    void start(HWND hwnd, UINT open_message, UINT settings_message);
     void stop();
 
 private:
@@ -29,6 +29,7 @@ private:
 
     HWND hwnd_ = nullptr;
     UINT open_message_ = 0;
+    UINT settings_message_ = 0;
     HANDLE thread_ = nullptr;
     std::atomic<bool> stop_{false};
 };

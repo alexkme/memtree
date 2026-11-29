@@ -8,6 +8,13 @@
 
 namespace memtree {
 
+struct TrayMark {
+    bool show_cpu = false;
+    bool show_glyph = true;
+    std::wstring glyph = L"memorychip";
+    std::wstring update_version;
+};
+
 class TrayIcon {
 public:
     TrayIcon() = default;
@@ -18,7 +25,7 @@ public:
 
     void attach(HWND window, UINT callback);
     // False when the icon is not registered. The caller retries with backoff.
-    bool update(const HostMetrics& metrics, bool cpu_mode, unsigned dpi);
+    bool update(const HostMetrics& metrics, const TrayMark& mark, unsigned dpi);
     void reset_added();
     void remove();
     bool icon_rect(RECT& out) const;

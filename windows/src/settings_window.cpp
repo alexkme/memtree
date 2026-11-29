@@ -1,19 +1,82 @@
 #include "settings_window.h"
 
 #include "com_ptr.h"
+#include "glyphs.h"
+#include "resource.h"
 #include "window_chrome.h"
 
+#include <commctrl.h>
 #include <d2d1.h>
 #include <dwrite.h>
+#include <objidl.h>
+#include <shellapi.h>
+#include <wincodec.h>
 #include <windowsx.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
 
 namespace memtree {
 namespace {
 
 constexpr wchar_t kClass[] = L"MemtreeSettings";
+constexpr float kWidth = 460.f;
+constexpr float kMargin = 20.f;
+constexpr float kLabelW = 72.f;
+constexpr float kControlX = kMargin + kLabelW + 12.f;
+constexpr float kNoteW = 320.f;
+
+constexpr wchar_t kAreaNote[] =
+    L"Shown sizes and percents stay the same. Lower values shrink large tiles and grow small ones.";
+constexpr wchar_t kShortcutNote[] =
+    L"Opens the treemap, like a menu bar click. No shortcut until you set one. Delete or Clear turns it off.";
+constexpr wchar_t kAnimationNote[] =
+    L"A quarter-second move when drilling, going back, or refreshing. Off when Reduce Motion is on. Switching Memory and CPU does not move.";
+constexpr wchar_t kUpdateNote[] = L"Asks GitHub for the latest release. Nothing is downloaded or installed.";
+constexpr wchar_t kLoginNote[] = L"Registers a logon task that runs elevated, with no UAC prompt.";
+constexpr wchar_t kConflictNote[] = L"That shortcut is already in use.";
 
 bool inside(const D2D1_RECT_F& rect, float x, float y) {
     return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+}
+
+D2D1_RECT_F union_rect(const D2D1_RECT_F* rects, int count) {
+    D2D1_RECT_F all = rects[0];
+    for (int index = 1; index < count; ++index) {
+        all.left = std::min(all.left, rects[index].left);
+        all.top = std::min(all.top, rects[index].top);
+        all.right = std::max(all.right, rects[index].right);
+        all.bottom = std::max(all.bottom, rects[index].bottom);
+    }
+    return all;
+}
+
+double snap_value(double value, double minimum, double maximum) {
+    value = std::min(maximum, std::max(minimum, value));
+    const double snapped = std::round(value * 100.0) / 100.0;
+    return std::min(maximum, std::max(minimum, snapped));
+}
+
+bool modifier_key(unsigned short key) {
+    switch (key) {
+    case VK_SHIFT:
+    case VK_LSHIFT:
+    case VK_RSHIFT:
+    case VK_CONTROL:
+    case VK_LCONTROL:
+    case VK_RCONTROL:
+    case VK_MENU:
+    case VK_LMENU:
+    case VK_RMENU:
+    case VK_LWIN:
+    case VK_RWIN:
+        return true;
+    default:
+        return false;
+    }
 }
 
 }  // namespace
@@ -24,14 +87,43 @@ struct SettingsWindow::Gfx {
     ComPtr<ID2D1HwndRenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<IDWriteTextFormat> heading;
-    ComPtr<IDWriteTextFormat> body;
+    ComPtr<IDWriteTextFormat> label;
+    ComPtr<IDWriteTextFormat> text;
+    ComPtr<IDWriteTextFormat> note;
     ComPtr<IDWriteTextFormat> button;
-    D2D1_RECT_F memory{};
-    D2D1_RECT_F cpu{};
-    D2D1_RECT_F startup{};
+    ComPtr<IDWriteTextFormat> value;
+    ComPtr<IDWriteTextFormat> field;
+    ComPtr<IDWriteTextFormat> center;
+    ComPtr<ID2D1Bitmap> coffee;
+    ComPtr<IWICImagingFactory> imaging;
+
+    D2D1_RECT_F show[2]{};
+    D2D1_RECT_F refresh[3]{};
+    D2D1_RECT_F tiles[5]{};
+    D2D1_RECT_F icons[12]{};
+    D2D1_RECT_F icon_toggle{};
+    D2D1_RECT_F dynamic{};
+    D2D1_RECT_F animation{};
     D2D1_RECT_F updates{};
-    float width = 1;
-    float height = 1;
+    D2D1_RECT_F startup{};
+    D2D1_RECT_F factor{};
+    D2D1_RECT_F area{};
+    D2D1_RECT_F factor_value{};
+    D2D1_RECT_F area_value{};
+    D2D1_RECT_F shortcut{};
+    D2D1_RECT_F clear{};
+    D2D1_RECT_F coffee_button{};
+    D2D1_RECT_F thumb{};
+    float content_height = 0;
+    float view_w = kWidth;
+    float view_h = 640;
+    float note_area = 32;
+    float note_shortcut = 48;
+    float note_animation = 48;
+    float note_updates = 32;
+    float note_login = 32;
+    float coffee_height = 40;
+    bool scrollbar = false;
 };
 
 SettingsWindow::SettingsWindow() = default;
@@ -42,6 +134,17 @@ SettingsWindow::~SettingsWindow() {
 
 bool SettingsWindow::visible() const {
     return hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE;
+}
+
+float SettingsWindow::scale() const {
+    const UINT dpi = hwnd_ != nullptr ? GetDpiForWindow(hwnd_) : 96;
+    return std::max(1.f, static_cast<float>(dpi == 0 ? 96 : dpi) / 96.f);
+}
+
+void SettingsWindow::invalidate() {
+    if (hwnd_ != nullptr) {
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
 }
 
 void SettingsWindow::ensure_created(HINSTANCE instance) {
@@ -67,7 +170,7 @@ void SettingsWindow::ensure_created(HINSTANCE instance) {
         CW_USEDEFAULT,
         CW_USEDEFAULT,
         460,
-        360,
+        720,
         nullptr,
         nullptr,
         instance,
@@ -90,29 +193,27 @@ void SettingsWindow::ensure_device() {
     if (!gfx_->write && gfx_->factory) {
         DWriteCreateFactory(
             DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(gfx_->write.put()));
-        auto make = [&](ComPtr<IDWriteTextFormat>& format, float size, DWRITE_FONT_WEIGHT weight, bool center) {
+        auto make = [&](ComPtr<IDWriteTextFormat>& format, const wchar_t* family, float size, DWRITE_FONT_WEIGHT weight, DWRITE_TEXT_ALIGNMENT align, DWRITE_PARAGRAPH_ALIGNMENT paragraph, bool wrap) {
             if (!gfx_->write) {
                 return;
             }
             gfx_->write->CreateTextFormat(
-                L"Segoe UI",
-                nullptr,
-                weight,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                size,
-                L"en-us",
-                format.put());
+                family, nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", format.put());
             if (!format) {
                 return;
             }
-            format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
-            format->SetTextAlignment(center ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_LEADING);
-            format->SetParagraphAlignment(center ? DWRITE_PARAGRAPH_ALIGNMENT_CENTER : DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            format->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+            format->SetTextAlignment(align);
+            format->SetParagraphAlignment(paragraph);
         };
-        make(gfx_->heading, 13.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, false);
-        make(gfx_->body, 12.f, DWRITE_FONT_WEIGHT_REGULAR, false);
-        make(gfx_->button, 12.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, true);
+        make(gfx_->heading, L"Segoe UI", 13.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
+        make(gfx_->label, L"Segoe UI", 13.f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        make(gfx_->text, L"Segoe UI", 13.f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        make(gfx_->note, L"Segoe UI", 12.f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, true);
+        make(gfx_->button, L"Segoe UI", 12.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        make(gfx_->value, L"Consolas", 12.f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        make(gfx_->field, L"Segoe UI", 12.f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        make(gfx_->center, L"Segoe UI", 12.f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
     }
     if (gfx_->target || !gfx_->factory) {
         return;
@@ -138,215 +239,1122 @@ void SettingsWindow::ensure_device() {
 }
 
 void SettingsWindow::release_device() {
+    if (tooltip_ != nullptr) {
+        DestroyWindow(tooltip_);
+        tooltip_ = nullptr;
+        tooltip_text_.clear();
+    }
+    coffee_tried_ = false;
     if (!gfx_) {
         return;
     }
+    gfx_->coffee.reset();
+    gfx_->imaging.reset();
     gfx_->brush.reset();
     gfx_->target.reset();
+    gfx_->center.reset();
+    gfx_->field.reset();
+    gfx_->value.reset();
     gfx_->button.reset();
-    gfx_->body.reset();
+    gfx_->note.reset();
+    gfx_->text.reset();
+    gfx_->label.reset();
     gfx_->heading.reset();
     gfx_->write.reset();
     gfx_->factory.reset();
 }
 
-void SettingsWindow::fit_dpi(UINT dpi) {
+void SettingsWindow::load_coffee() {
+    if (coffee_tried_ || !gfx_ || !gfx_->target || instance_ == nullptr) {
+        return;
+    }
+    coffee_tried_ = true;
+    HRSRC resource = FindResourceW(instance_, MAKEINTRESOURCEW(IDR_BMC_BUTTON), RT_RCDATA);
+    if (resource == nullptr) {
+        return;
+    }
+    HGLOBAL loaded = LoadResource(instance_, resource);
+    const DWORD size = SizeofResource(instance_, resource);
+    const void* bytes = loaded != nullptr ? LockResource(loaded) : nullptr;
+    if (bytes == nullptr || size == 0) {
+        return;
+    }
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
+    if (memory == nullptr) {
+        return;
+    }
+    void* dest = GlobalLock(memory);
+    if (dest == nullptr) {
+        GlobalFree(memory);
+        return;
+    }
+    std::memcpy(dest, bytes, size);
+    GlobalUnlock(memory);
+    IStream* stream = nullptr;
+    if (FAILED(CreateStreamOnHGlobal(memory, TRUE, &stream))) {
+        GlobalFree(memory);
+        return;
+    }
+    IWICImagingFactory* factory = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) {
+        stream->Release();
+        return;
+    }
+    gfx_->imaging.adopt(factory);
+    IWICBitmapDecoder* decoder = nullptr;
+    const HRESULT decoded = factory->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnLoad, &decoder);
+    stream->Release();
+    if (FAILED(decoded) || decoder == nullptr) {
+        return;
+    }
+    IWICBitmapFrameDecode* frame = nullptr;
+    decoder->GetFrame(0, &frame);
+    decoder->Release();
+    if (frame == nullptr) {
+        return;
+    }
+    IWICFormatConverter* converter = nullptr;
+    if (FAILED(factory->CreateFormatConverter(&converter)) || converter == nullptr) {
+        frame->Release();
+        return;
+    }
+    converter->Initialize(frame, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.f, WICBitmapPaletteTypeCustom);
+    frame->Release();
+    UINT width = 0;
+    UINT height = 0;
+    converter->GetSize(&width, &height);
+    if (width > 0 && height > 0) {
+        gfx_->coffee_height = 188.f * static_cast<float>(height) / static_cast<float>(width);
+    }
+    ID2D1Bitmap* bitmap = nullptr;
+    gfx_->target->CreateBitmapFromWicBitmap(converter, nullptr, &bitmap);
+    converter->Release();
+    if (bitmap != nullptr) {
+        gfx_->coffee.adopt(bitmap);
+    }
+}
+
+float text_width(IDWriteFactory* write, IDWriteTextFormat* format, const wchar_t* text) {
+    if (write == nullptr || format == nullptr || text == nullptr) {
+        return 40.f;
+    }
+    ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(write->CreateTextLayout(text, static_cast<UINT32>(wcslen(text)), format, 1000.f, 40.f, layout.put()))) {
+        return 40.f;
+    }
+    DWRITE_TEXT_METRICS metrics{};
+    layout->GetMetrics(&metrics);
+    return metrics.widthIncludingTrailingWhitespace;
+}
+
+float text_height(IDWriteFactory* write, IDWriteTextFormat* format, const wchar_t* text, float width, float fallback) {
+    if (write == nullptr || format == nullptr || text == nullptr) {
+        return fallback;
+    }
+    ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(write->CreateTextLayout(text, static_cast<UINT32>(wcslen(text)), format, width, 400.f, layout.put()))) {
+        return fallback;
+    }
+    DWRITE_TEXT_METRICS metrics{};
+    layout->GetMetrics(&metrics);
+    return std::max(16.f, metrics.height);
+}
+
+void SettingsWindow::layout() {
+    ensure_device();
+    if (!gfx_ || !gfx_->write) {
+        return;
+    }
+    RECT client{};
+    if (hwnd_ != nullptr) {
+        GetClientRect(hwnd_, &client);
+    }
+    const float dip = scale();
+    gfx_->view_w = std::max(kWidth, client.right > 0 ? static_cast<float>(client.right) / dip : kWidth);
+    gfx_->view_h = std::max(120.f, client.bottom > 0 ? static_cast<float>(client.bottom) / dip : 640.f);
+    load_coffee();
+    gfx_->note_area = text_height(gfx_->write.get(), gfx_->note.get(), kAreaNote, kNoteW, 34.f);
+    gfx_->note_shortcut = text_height(gfx_->write.get(), gfx_->note.get(), kShortcutNote, kNoteW, 48.f);
+    gfx_->note_animation = text_height(gfx_->write.get(), gfx_->note.get(), kAnimationNote, kNoteW, 50.f);
+    gfx_->note_updates = text_height(gfx_->write.get(), gfx_->note.get(), kUpdateNote, kNoteW, 34.f);
+    gfx_->note_login = text_height(gfx_->write.get(), gfx_->note.get(), kLoginNote, kNoteW, 34.f);
+
+    auto segments = [&](D2D1_RECT_F* rects, int count, const wchar_t* const* labels, float y, float height) {
+        float x = kControlX;
+        for (int index = 0; index < count; ++index) {
+            const float width = std::max(36.f, text_width(gfx_->write.get(), gfx_->button.get(), labels[index]) + 18.f);
+            rects[index] = D2D1::RectF(x, y, x + width, y + height);
+            x += width;
+        }
+    };
+    const wchar_t* show_labels[] = {L"Memory", L"Memory + CPU"};
+    const wchar_t* refresh_labels[] = {L"5s", L"8s", L"10s"};
+    const wchar_t* tile_labels[] = {L"20", L"40", L"60", L"80", L"100"};
+
+    float y = 18.f;
+    y += 22.f;
+    y += 8.f;
+    segments(gfx_->show, 2, show_labels, y, 26.f);
+    y += 26.f + 10.f;
+    segments(gfx_->refresh, 3, refresh_labels, y, 26.f);
+    y += 26.f + 10.f;
+    gfx_->icon_toggle = D2D1::RectF(kControlX, y, kControlX + 120.f, y + 24.f);
+    y += 24.f + 8.f;
+    for (int index = 0; index < 12; ++index) {
+        const int column = index % 6;
+        const int row = index / 6;
+        const float left = kControlX + static_cast<float>(column) * 40.f;
+        const float top = y + static_cast<float>(row) * 30.f;
+        gfx_->icons[index] = D2D1::RectF(left, top, left + 36.f, top + 26.f);
+    }
+    y += 60.f + 12.f;
+    y += 12.f;
+    y += 22.f + 8.f;
+    segments(gfx_->tiles, 5, tile_labels, y, 26.f);
+    y += 26.f + 10.f;
+    gfx_->dynamic = D2D1::RectF(kControlX, y, kControlX + 180.f, y + 24.f);
+    y += 24.f + 10.f;
+    gfx_->factor = D2D1::RectF(kControlX, y, kControlX + 220.f, y + 26.f);
+    gfx_->factor_value = D2D1::RectF(kControlX + 228.f, y, kControlX + 284.f, y + 26.f);
+    y += 26.f + 4.f;
+    y += 20.f + 8.f;
+    gfx_->area = D2D1::RectF(kControlX, y, kControlX + 220.f, y + 26.f);
+    gfx_->area_value = D2D1::RectF(kControlX + 228.f, y, kControlX + 284.f, y + 26.f);
+    y += 26.f + 4.f;
+    y += gfx_->note_area + 10.f;
+    gfx_->shortcut = D2D1::RectF(kControlX, y, kControlX + 168.f, y + 26.f);
+    const float clear_w = std::max(52.f, text_width(gfx_->write.get(), gfx_->button.get(), L"Clear") + 18.f);
+    gfx_->clear = D2D1::RectF(gfx_->shortcut.right + 8.f, y, gfx_->shortcut.right + 8.f + clear_w, y + 26.f);
+    y += 26.f + 4.f;
+    if (hotkey_conflict_) {
+        y += 18.f;
+    }
+    y += gfx_->note_shortcut + 10.f;
+    gfx_->animation = D2D1::RectF(kControlX, y, kControlX + 80.f, y + 24.f);
+    y += 24.f + 4.f;
+    y += gfx_->note_animation + 12.f;
+    y += 12.f;
+    y += 22.f + 8.f;
+    gfx_->updates = D2D1::RectF(kControlX, y, kControlX + 160.f, y + 24.f);
+    y += 24.f + 4.f;
+    y += gfx_->note_updates + 12.f;
+    y += 12.f;
+    y += 22.f + 8.f;
+    gfx_->startup = D2D1::RectF(kControlX, y, kControlX + 180.f, y + 24.f);
+    y += 24.f + 4.f;
+    y += gfx_->note_login + 16.f;
+    y += 12.f;
+    y += 18.f;
+    y += 12.f;
+    const float coffee_w = 188.f;
+    const float coffee_h = gfx_->coffee ? gfx_->coffee_height : 40.f;
+    gfx_->coffee_height = coffee_h;
+    const float coffee_x = (kWidth - coffee_w) / 2.f;
+    gfx_->coffee_button = D2D1::RectF(coffee_x, y, coffee_x + coffee_w, y + coffee_h);
+    y += coffee_h + 18.f;
+    gfx_->content_height = y;
+    clamp_scroll();
+}
+
+void SettingsWindow::clamp_scroll() {
+    if (!gfx_) {
+        scroll_ = 0;
+        return;
+    }
+    const float max_scroll = std::max(0.f, gfx_->content_height - gfx_->view_h);
+    scroll_ = std::min(max_scroll, std::max(0.f, scroll_));
+    gfx_->scrollbar = max_scroll > 1.f;
+    if (!gfx_->scrollbar) {
+        gfx_->thumb = {};
+        return;
+    }
+    const float track_h = std::max(1.f, gfx_->view_h - 8.f);
+    const float thumb_h = std::max(28.f, track_h * gfx_->view_h / gfx_->content_height);
+    const float travel = std::max(1.f, track_h - thumb_h);
+    const float top = 4.f + (scroll_ / max_scroll) * travel;
+    gfx_->thumb = D2D1::RectF(gfx_->view_w - 10.f, top, gfx_->view_w - 4.f, top + thumb_h);
+}
+
+void SettingsWindow::fit_window(UINT dpi, bool place, HWND anchor) {
     if (hwnd_ == nullptr) {
         return;
     }
     if (dpi < 96) {
         dpi = 96;
     }
+    if (!gfx_) {
+        return;
+    }
+    const int client_w = MulDiv(static_cast<int>(kWidth), static_cast<int>(dpi), 96);
+    int client_h = MulDiv(static_cast<int>(std::ceil(gfx_->content_height)), static_cast<int>(dpi), 96);
+    HMONITOR monitor = nullptr;
+    if (anchor != nullptr) {
+        monitor = MonitorFromWindow(anchor, MONITOR_DEFAULTTONEAREST);
+    }
+    if (monitor == nullptr) {
+        monitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+    }
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    GetMonitorInfoW(monitor, &info);
+    const int max_h = std::max(200, static_cast<int>(info.rcWork.bottom - info.rcWork.top - 24));
+    if (client_h > max_h) {
+        client_h = max_h;
+    }
     const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE));
     const DWORD extended = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_EXSTYLE));
-    RECT rect{0, 0, MulDiv(480, static_cast<int>(dpi), 96), MulDiv(360, static_cast<int>(dpi), 96)};
+    RECT rect{0, 0, client_w, client_h};
     AdjustWindowRectExForDpi(&rect, style, FALSE, extended, dpi);
-    SetWindowPos(
-        hwnd_,
-        nullptr,
-        0,
-        0,
-        rect.right - rect.left,
-        rect.bottom - rect.top,
-        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    const int width = rect.right - rect.left;
+    const int height = rect.bottom - rect.top;
+    int x = 0;
+    int y = 0;
+    UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+    if (!place) {
+        flags |= SWP_NOMOVE;
+    } else {
+        RECT frame{};
+        GetWindowRect(hwnd_, &frame);
+        x = info.rcWork.left + (info.rcWork.right - info.rcWork.left - width) / 2;
+        y = info.rcWork.top + (info.rcWork.bottom - info.rcWork.top - height) / 3;
+        RECT anchor_rect{};
+        if (anchor != nullptr && GetWindowRect(anchor, &anchor_rect) && anchor_rect.right > anchor_rect.left) {
+            x = anchor_rect.left + ((anchor_rect.right - anchor_rect.left) - width) / 2;
+            y = anchor_rect.top + MulDiv(48, static_cast<int>(dpi), 96);
+        }
+        if (x < info.rcWork.left) {
+            x = info.rcWork.left;
+        }
+        if (y < info.rcWork.top) {
+            y = info.rcWork.top;
+        }
+        if (x + width > info.rcWork.right) {
+            x = info.rcWork.right - width;
+        }
+        if (y + height > info.rcWork.bottom) {
+            y = info.rcWork.bottom - height;
+        }
+        (void)frame;
+    }
+    SetWindowPos(hwnd_, nullptr, x, y, width, height, flags);
 }
 
-void SettingsWindow::show(HINSTANCE instance, HWND anchor, TreemapMode mode, bool startup, bool updates) {
+void SettingsWindow::show(HINSTANCE instance, HWND anchor, const State& state) {
     ensure_created(instance);
     if (hwnd_ == nullptr) {
         return;
     }
-    UINT dpi = anchor != nullptr ? GetDpiForWindow(anchor) : GetDpiForSystem();
+    applying_ = true;
+    settings_ = normalize_settings(state.settings);
+    hotkey_ = state.hotkey;
+    hotkey_conflict_ = state.hotkey_conflict;
+    startup_ = state.startup;
+    canvas_area_ = state.canvas_area;
+    recording_ = false;
+    applying_ = false;
+    const bool was_visible = visible();
+    if (!was_visible) {
+        scroll_ = 0;
+        focus_ = kNone;
+    }
+    UINT dpi = anchor != nullptr ? GetDpiForWindow(anchor) : GetDpiForWindow(hwnd_);
     if (dpi == 0) {
         dpi = GetDpiForSystem();
     }
-    fit_dpi(dpi);
-    mode_ = mode;
-    startup_ = startup;
-    updates_ = updates;
-    if (!IsWindowVisible(hwnd_)) {
-        RECT frame{};
-        GetWindowRect(hwnd_, &frame);
-        const int width = frame.right - frame.left;
-        const int height = frame.bottom - frame.top;
-        RECT anchor_rect{};
-        if (anchor != nullptr && GetWindowRect(anchor, &anchor_rect)) {
-            int x = anchor_rect.left + ((anchor_rect.right - anchor_rect.left) - width) / 2;
-            int y = anchor_rect.top + 48;
-            HMONITOR monitor = MonitorFromWindow(anchor, MONITOR_DEFAULTTONEAREST);
-            MONITORINFO info{};
-            info.cbSize = sizeof(info);
-            if (GetMonitorInfoW(monitor, &info)) {
-                const RECT& work = info.rcWork;
-                if (x < work.left) {
-                    x = work.left;
-                }
-                if (y < work.top) {
-                    y = work.top;
-                }
-                if (x + width > work.right) {
-                    x = work.right - width;
-                }
-                if (y + height > work.bottom) {
-                    y = work.bottom - height;
-                }
-            }
-            SetWindowPos(hwnd_, HWND_TOP, x, y, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
-        } else {
-            ShowWindow(hwnd_, SW_SHOW);
-        }
+    ensure_device();
+    layout();
+    fit_window(dpi, !was_visible, anchor);
+    if (!was_visible) {
+        ShowWindow(hwnd_, SW_SHOW);
     }
     SetForegroundWindow(hwnd_);
-    ensure_device();
-    InvalidateRect(hwnd_, nullptr, FALSE);
+    SetFocus(hwnd_);
+    invalidate();
+}
+
+void SettingsWindow::set_canvas_area(double area) {
+    if (std::abs(canvas_area_ - area) < 0.5) {
+        return;
+    }
+    canvas_area_ = area;
+    invalidate();
+}
+
+void SettingsWindow::set_hotkey_conflict(bool conflict) {
+    if (hotkey_conflict_ == conflict) {
+        return;
+    }
+    hotkey_conflict_ = conflict;
+    if (visible()) {
+        layout();
+        UINT dpi = GetDpiForWindow(hwnd_);
+        fit_window(dpi == 0 ? 96 : dpi, false, nullptr);
+        invalidate();
+    }
+}
+
+void SettingsWindow::set_startup(bool enabled) {
+    startup_ = enabled;
+    invalidate();
+}
+
+bool SettingsWindow::enabled(Control control) const {
+    switch (control) {
+    case kTiles:
+        return !settings_.dynamic_page_count;
+    case kFactor:
+        return settings_.dynamic_page_count;
+    case kIcon:
+        return settings_.show_menu_icon;
+    default:
+        return true;
+    }
+}
+
+std::wstring SettingsWindow::preview_text() const {
+    if (settings_.dynamic_page_count && canvas_area_ > 0) {
+        const int count = dynamic_tile_count(canvas_area_, settings_.page_coefficient);
+        wchar_t buffer[160];
+        swprintf_s(buffer, L"%d tiles in this window \u00B7 \u221Aarea \u00D7 factor", count);
+        return buffer;
+    }
+    if (settings_.dynamic_page_count) {
+        return L"Tile count is \u221Aarea \u00D7 factor when the window opens.";
+    }
+    return L"Fixed " + std::to_wstring(settings_.page_size);
+}
+
+void SettingsWindow::emit() {
+    if (applying_ || !on_change) {
+        return;
+    }
+    on_change(settings_);
+}
+
+void SettingsWindow::emit_hotkey() {
+    if (applying_ || !on_hotkey) {
+        return;
+    }
+    on_hotkey(hotkey_);
 }
 
 void SettingsWindow::paint() {
     ensure_device();
-    if (!gfx_ || !gfx_->target || !gfx_->brush || !gfx_->body || !gfx_->heading || !gfx_->button) {
+    if (!gfx_ || !gfx_->target || !gfx_->brush || !gfx_->heading || !gfx_->label || !gfx_->note || !gfx_->button
+        || !gfx_->text || !gfx_->field || !gfx_->center || !gfx_->value) {
         return;
     }
-    RECT client{};
-    GetClientRect(hwnd_, &client);
-    const float scale = std::max(1.f, static_cast<float>(GetDpiForWindow(hwnd_)) / 96.f);
-    gfx_->width = std::max(1.f, static_cast<float>(client.right) / scale);
-    gfx_->height = std::max(1.f, static_cast<float>(client.bottom) / scale);
-    const float right = gfx_->width - 24.f;
-    gfx_->memory = D2D1::RectF(128.f, 56.f, 216.f, 88.f);
-    gfx_->cpu = D2D1::RectF(224.f, 56.f, 292.f, 88.f);
-    gfx_->startup = D2D1::RectF(24.f, 112.f, right, 204.f);
-    gfx_->updates = D2D1::RectF(24.f, 216.f, right, 308.f);
-
+    if (gfx_->content_height < 1.f) {
+        layout();
+    }
+    load_coffee();
     ID2D1HwndRenderTarget* target = gfx_->target.get();
     target->BeginDraw();
+    target->SetTransform(D2D1::Matrix3x2F::Identity());
     gfx_->brush->SetColor(D2D1::ColorF(0.11f, 0.11f, 0.12f));
-    target->FillRectangle(D2D1::RectF(0, 0, gfx_->width, gfx_->height), gfx_->brush.get());
+    target->FillRectangle(D2D1::RectF(0, 0, gfx_->view_w, gfx_->view_h), gfx_->brush.get());
+    target->SetTransform(D2D1::Matrix3x2F::Translation(0, -scroll_));
 
-    auto text = [&](IDWriteTextFormat* format, const std::wstring& value, const D2D1_RECT_F& rect, D2D1_COLOR_F color) {
-        gfx_->brush->SetColor(color);
-        target->DrawText(
-            value.c_str(),
-            static_cast<UINT32>(value.size()),
-            format,
-            rect,
-            gfx_->brush.get(),
-            D2D1_DRAW_TEXT_OPTIONS_CLIP);
-    };
     const D2D1_COLOR_F primary = D2D1::ColorF(0.95f, 0.95f, 0.96f);
     const D2D1_COLOR_F secondary = D2D1::ColorF(0.62f, 0.63f, 0.66f);
-    text(gfx_->heading.get(), L"Tray", D2D1::RectF(24.f, 18.f, gfx_->width - 24.f, 44.f), primary);
-    text(gfx_->body.get(), L"Display", D2D1::RectF(24.f, 64.f, 120.f, 88.f), secondary);
-
-    auto segment = [&](const D2D1_RECT_F& rect, const wchar_t* label, bool active) {
-        D2D1_ROUNDED_RECT rounded{rect, 6.f, 6.f};
-        if (active) {
-            gfx_->brush->SetColor(D2D1::ColorF(0.04f, 0.52f, 1.f));
-            target->FillRoundedRectangle(rounded, gfx_->brush.get());
-            gfx_->brush->SetColor(D2D1::ColorF(1.f, 1.f, 1.f));
-        } else {
-            gfx_->brush->SetColor(D2D1::ColorF(0.75f, 0.76f, 0.78f));
-        }
-        target->DrawText(
-            label, static_cast<UINT32>(wcslen(label)), gfx_->button.get(), rect, gfx_->brush.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    const D2D1_COLOR_F tertiary = D2D1::ColorF(0.42f, 0.43f, 0.46f);
+    const D2D1_COLOR_F accent = D2D1::ColorF(0.00f, 0.48f, 1.0f);
+    const D2D1_COLOR_F track = D2D1::ColorF(0.20f, 0.20f, 0.22f);
+    auto text = [&](IDWriteTextFormat* format, const std::wstring& value, const D2D1_RECT_F& rect, D2D1_COLOR_F color) {
+        gfx_->brush->SetColor(color);
+        target->DrawText(value.c_str(), static_cast<UINT32>(value.size()), format, rect, gfx_->brush.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     };
-    segment(gfx_->memory, L"Memory", mode_ == TreemapMode::Memory);
-    segment(gfx_->cpu, L"CPU", mode_ == TreemapMode::Cpu);
-
-    auto checkbox = [&](const D2D1_RECT_F& rect, const wchar_t* title, const wchar_t* note, bool on) {
-        D2D1_RECT_F box{rect.left, rect.top + 2.f, rect.left + 16.f, rect.top + 18.f};
-        D2D1_ROUNDED_RECT rounded{box, 3.f, 3.f};
-        gfx_->brush->SetColor(on ? D2D1::ColorF(0.04f, 0.52f, 1.f) : D2D1::ColorF(0.25f, 0.26f, 0.28f));
-        target->FillRoundedRectangle(rounded, gfx_->brush.get());
+    auto heading_at = [&](const wchar_t* title, float top) {
+        text(gfx_->heading.get(), title, D2D1::RectF(kMargin, top, kWidth - kMargin, top + 20.f), primary);
+    };
+    auto row_label = [&](const wchar_t* title, float top, float height) {
+        text(gfx_->label.get(), title, D2D1::RectF(kMargin, top, kMargin + kLabelW, top + height), primary);
+    };
+    auto separator_at = [&](float top) {
+        gfx_->brush->SetColor(D2D1::ColorF(0.28f, 0.28f, 0.30f));
+        target->DrawLine(D2D1::Point2F(kMargin, top), D2D1::Point2F(kWidth - kMargin, top), gfx_->brush.get(), 1.f);
+    };
+    auto segments = [&](const D2D1_RECT_F* rects, int count, const wchar_t* const* labels, int selected, bool on) {
+        const D2D1_RECT_F all = union_rect(rects, count);
+        D2D1_ROUNDED_RECT background{all, 7.f, 7.f};
+        gfx_->brush->SetColor(track);
+        target->FillRoundedRectangle(background, gfx_->brush.get());
+        if (on && selected >= 0 && selected < count) {
+            D2D1_RECT_F pill = rects[selected];
+            pill.left += 2.f;
+            pill.top += 2.f;
+            pill.right -= 2.f;
+            pill.bottom -= 2.f;
+            gfx_->brush->SetColor(accent);
+            target->FillRoundedRectangle(D2D1::RoundedRect(pill, 5.f, 5.f), gfx_->brush.get());
+        }
+        for (int index = 0; index < count; ++index) {
+            const bool chosen = on && index == selected;
+            text(gfx_->button.get(), labels[index], rects[index], chosen ? D2D1::ColorF(1.f, 1.f, 1.f) : (on ? secondary : tertiary));
+        }
+    };
+    auto checkbox = [&](const D2D1_RECT_F& rect, const wchar_t* title, bool on) {
+        D2D1_RECT_F box{rect.left, rect.top + 4.f, rect.left + 16.f, rect.top + 20.f};
+        gfx_->brush->SetColor(on ? accent : D2D1::ColorF(0.23f, 0.24f, 0.26f));
+        target->FillRoundedRectangle(D2D1::RoundedRect(box, 3.f, 3.f), gfx_->brush.get());
         if (on) {
             gfx_->brush->SetColor(D2D1::ColorF(1.f, 1.f, 1.f));
-            target->DrawLine(D2D1::Point2F(box.left + 3.f, box.top + 8.f), D2D1::Point2F(box.left + 6.f, box.top + 12.f), gfx_->brush.get(), 1.6f);
-            target->DrawLine(D2D1::Point2F(box.left + 6.f, box.top + 12.f), D2D1::Point2F(box.left + 13.f, box.top + 4.f), gfx_->brush.get(), 1.6f);
+            target->DrawLine(D2D1::Point2F(box.left + 3.f, box.top + 8.f), D2D1::Point2F(box.left + 6.5f, box.top + 12.f), gfx_->brush.get(), 1.6f);
+            target->DrawLine(D2D1::Point2F(box.left + 6.5f, box.top + 12.f), D2D1::Point2F(box.left + 13.f, box.top + 4.f), gfx_->brush.get(), 1.6f);
         }
-        text(gfx_->body.get(), title, D2D1::RectF(rect.left + 24.f, rect.top, rect.right, rect.top + 20.f), primary);
-        text(
-            gfx_->body.get(),
-            note,
-            D2D1::RectF(rect.left + 24.f, rect.top + 22.f, rect.right, rect.bottom),
-            secondary);
+        text(gfx_->text.get(), title, D2D1::RectF(rect.left + 22.f, rect.top, rect.right, rect.bottom), primary);
     };
-    checkbox(
-        gfx_->startup,
-        L"Start at login",
-        L"Registers a logon task that runs elevated, with no UAC prompt.",
-        startup_);
-    checkbox(
-        gfx_->updates,
-        L"Check for updates",
-        L"Placeholder. Nothing is downloaded or contacted.",
-        updates_);
+    auto slider = [&](const D2D1_RECT_F& rect, const D2D1_RECT_F& value_rect, double value, double minimum, double maximum, bool on) {
+        const float mid = (rect.top + rect.bottom) / 2.f;
+        D2D1_RECT_F bar{rect.left, mid - 2.f, rect.right, mid + 2.f};
+        gfx_->brush->SetColor(on ? D2D1::ColorF(0.30f, 0.31f, 0.34f) : D2D1::ColorF(0.22f, 0.22f, 0.24f));
+        target->FillRoundedRectangle(D2D1::RoundedRect(bar, 2.f, 2.f), gfx_->brush.get());
+        const double span = std::max(0.0001, maximum - minimum);
+        const float t = static_cast<float>((value - minimum) / span);
+        const float thumb = rect.left + t * (rect.right - rect.left);
+        if (on) {
+            gfx_->brush->SetColor(accent);
+            target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rect.left, mid - 2.f, thumb, mid + 2.f), 2.f, 2.f), gfx_->brush.get());
+        }
+        gfx_->brush->SetColor(on ? D2D1::ColorF(0.93f, 0.93f, 0.95f) : tertiary);
+        const D2D1_ELLIPSE knob{D2D1::Point2F(thumb, mid), 7.f, 7.f};
+        target->FillEllipse(knob, gfx_->brush.get());
+        wchar_t buffer[16];
+        swprintf_s(buffer, L"%.2f", value);
+        text(gfx_->value.get(), buffer, value_rect, on ? primary : tertiary);
+    };
+    auto ring = [&](const D2D1_RECT_F& rect) {
+        D2D1_RECT_F outer{rect.left - 3.f, rect.top - 3.f, rect.right + 3.f, rect.bottom + 3.f};
+        gfx_->brush->SetColor(accent);
+        target->DrawRoundedRectangle(D2D1::RoundedRect(outer, 6.f, 6.f), gfx_->brush.get(), 1.5f);
+    };
 
+    float y = 18.f;
+    heading_at(L"Menu Bar", y);
+    y += 30.f;
+    row_label(L"Show", gfx_->show[0].top, 26.f);
+    const wchar_t* show_labels[] = {L"Memory", L"Memory + CPU"};
+    segments(gfx_->show, 2, show_labels, settings_.show_cpu ? 1 : 0, true);
+    if (focus_ == kShow) {
+        ring(union_rect(gfx_->show, 2));
+    }
+    row_label(L"Refresh", gfx_->refresh[0].top, 26.f);
+    const wchar_t* refresh_labels[] = {L"5s", L"8s", L"10s"};
+    int refresh_index = 1;
+    for (int index = 0; index < 3; ++index) {
+        if (kRefreshChoices[index] == settings_.refresh_seconds) {
+            refresh_index = index;
+        }
+    }
+    segments(gfx_->refresh, 3, refresh_labels, refresh_index, true);
+    if (focus_ == kRefresh) {
+        ring(union_rect(gfx_->refresh, 3));
+    }
+    row_label(L"Icon", gfx_->icon_toggle.top, 24.f);
+    checkbox(gfx_->icon_toggle, L"Show", settings_.show_menu_icon);
+    if (focus_ == kIconToggle) {
+        ring(gfx_->icon_toggle);
+    }
+    const std::wstring selected_icon = resolve_menu_icon(settings_.menu_icon);
+    for (int index = 0; index < kMenuIconChoiceCount; ++index) {
+        const bool on = settings_.show_menu_icon && selected_icon == kMenuIconChoices[index].id;
+        D2D1_RECT_F rect = gfx_->icons[index];
+        gfx_->brush->SetColor(on ? D2D1::ColorF(0.10f, 0.28f, 0.48f) : D2D1::ColorF(0.17f, 0.17f, 0.19f));
+        target->FillRoundedRectangle(D2D1::RoundedRect(rect, 5.f, 5.f), gfx_->brush.get());
+        gfx_->brush->SetColor(on ? accent : (settings_.show_menu_icon ? secondary : tertiary));
+        D2D1_RECT_F glyph{rect.left + 8.f, rect.top + 4.f, rect.right - 8.f, rect.bottom - 4.f};
+        draw_menu_glyph(target, gfx_->brush.get(), glyph, kMenuIconChoices[index].id);
+        if (focus_ == kIcon && focus_index_ == index) {
+            ring(rect);
+        }
+    }
+
+    const float tiles_top = gfx_->tiles[0].top;
+    separator_at(tiles_top - 36.f);
+    heading_at(L"Treemap", tiles_top - 26.f);
+    row_label(L"Tiles", tiles_top, 26.f);
+    const wchar_t* tile_labels[] = {L"20", L"40", L"60", L"80", L"100"};
+    int tile_index = 0;
+    for (int index = 0; index < 5; ++index) {
+        if (kPageSizeChoices[index] == settings_.page_size) {
+            tile_index = index;
+        }
+    }
+    segments(gfx_->tiles, 5, tile_labels, tile_index, !settings_.dynamic_page_count);
+    if (focus_ == kTiles) {
+        ring(union_rect(gfx_->tiles, 5));
+    }
+    row_label(L"Dynamic", gfx_->dynamic.top, 24.f);
+    checkbox(gfx_->dynamic, L"Fit to window", settings_.dynamic_page_count);
+    if (focus_ == kDynamic) {
+        ring(gfx_->dynamic);
+    }
+    row_label(L"Factor", gfx_->factor.top, 26.f);
+    slider(gfx_->factor, gfx_->factor_value, settings_.page_coefficient, kPageCoefficientMin, kPageCoefficientMax, settings_.dynamic_page_count);
+    if (focus_ == kFactor) {
+        ring(gfx_->factor);
+    }
+    text(gfx_->note.get(), preview_text(), D2D1::RectF(kControlX, gfx_->factor.bottom + 4.f, kControlX + kNoteW, gfx_->area.top - 4.f), secondary);
+    row_label(L"Area", gfx_->area.top, 26.f);
+    slider(gfx_->area, gfx_->area_value, settings_.area_exponent, kAreaExponentMin, kAreaExponentMax, true);
+    if (focus_ == kArea) {
+        ring(gfx_->area);
+    }
+    text(gfx_->note.get(), kAreaNote, D2D1::RectF(kControlX, gfx_->area.bottom + 4.f, kControlX + kNoteW, gfx_->shortcut.top - 6.f), secondary);
+    row_label(L"Shortcut", gfx_->shortcut.top, 26.f);
+    gfx_->brush->SetColor(D2D1::ColorF(0.16f, 0.16f, 0.18f));
+    target->FillRoundedRectangle(D2D1::RoundedRect(gfx_->shortcut, 5.f, 5.f), gfx_->brush.get());
+    gfx_->brush->SetColor(hotkey_conflict_ ? D2D1::ColorF(0.95f, 0.55f, 0.28f) : (recording_ ? accent : D2D1::ColorF(0.35f, 0.36f, 0.40f)));
+    target->DrawRoundedRectangle(D2D1::RoundedRect(gfx_->shortcut, 5.f, 5.f), gfx_->brush.get(), recording_ ? 2.f : 1.f);
+    std::wstring shortcut_text = L"None";
+    if (recording_ && !hotkey_) {
+        shortcut_text = L"Type a shortcut";
+    } else if (hotkey_ && hotkey_->active()) {
+        shortcut_text = hotkey_display(*hotkey_);
+    }
+    text(gfx_->field.get(), shortcut_text, gfx_->shortcut, hotkey_ ? primary : secondary);
+    gfx_->brush->SetColor(track);
+    target->FillRoundedRectangle(D2D1::RoundedRect(gfx_->clear, 5.f, 5.f), gfx_->brush.get());
+    text(gfx_->button.get(), L"Clear", gfx_->clear, primary);
+    if (focus_ == kShortcut) {
+        ring(gfx_->shortcut);
+    }
+    if (focus_ == kClear) {
+        ring(gfx_->clear);
+    }
+    float note_top = gfx_->shortcut.bottom + 4.f;
+    if (hotkey_conflict_) {
+        text(gfx_->note.get(), kConflictNote, D2D1::RectF(kControlX, note_top, kControlX + kNoteW, note_top + 18.f), D2D1::ColorF(0.95f, 0.55f, 0.28f));
+        note_top += 18.f;
+    }
+    text(gfx_->note.get(), kShortcutNote, D2D1::RectF(kControlX, note_top, kControlX + kNoteW, gfx_->animation.top - 4.f), secondary);
+    row_label(L"Animation", gfx_->animation.top, 24.f);
+    checkbox(gfx_->animation, L"On", settings_.animate_treemap);
+    if (focus_ == kAnimation) {
+        ring(gfx_->animation);
+    }
+    text(
+        gfx_->note.get(),
+        kAnimationNote,
+        D2D1::RectF(kControlX, gfx_->animation.bottom + 4.f, kControlX + kNoteW, gfx_->updates.top - 28.f),
+        secondary);
+
+    separator_at(gfx_->updates.top - 30.f);
+    heading_at(L"Updates", gfx_->updates.top - 22.f);
+    row_label(L"Check", gfx_->updates.top, 24.f);
+    checkbox(gfx_->updates, L"Once a day", settings_.check_for_updates);
+    if (focus_ == kUpdates) {
+        ring(gfx_->updates);
+    }
+    text(gfx_->note.get(), kUpdateNote, D2D1::RectF(kControlX, gfx_->updates.bottom + 4.f, kControlX + kNoteW, gfx_->startup.top - 28.f), secondary);
+
+    separator_at(gfx_->startup.top - 30.f);
+    heading_at(L"Login", gfx_->startup.top - 22.f);
+    row_label(L"Start", gfx_->startup.top, 24.f);
+    checkbox(gfx_->startup, L"Start at login", startup_);
+    if (focus_ == kStartup) {
+        ring(gfx_->startup);
+    }
+    text(gfx_->note.get(), kLoginNote, D2D1::RectF(kControlX, gfx_->startup.bottom + 4.f, kControlX + kNoteW, gfx_->coffee_button.top - 36.f), secondary);
+
+    text(
+        gfx_->center.get(),
+        L"If memtree helps, buy me a coffee :)",
+        D2D1::RectF(kMargin, gfx_->coffee_button.top - 30.f, kWidth - kMargin, gfx_->coffee_button.top - 8.f),
+        secondary);
+    if (gfx_->coffee) {
+        target->DrawBitmap(gfx_->coffee.get(), gfx_->coffee_button, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    } else {
+        gfx_->brush->SetColor(D2D1::ColorF(1.0f, 0.87f, 0.0f));
+        target->FillRoundedRectangle(D2D1::RoundedRect(gfx_->coffee_button, 8.f, 8.f), gfx_->brush.get());
+        text(gfx_->button.get(), L"Buy me a coffee", gfx_->coffee_button, D2D1::ColorF(0.12f, 0.10f, 0.08f));
+    }
+    if (focus_ == kCoffee) {
+        ring(gfx_->coffee_button);
+    }
+
+    target->SetTransform(D2D1::Matrix3x2F::Identity());
+    if (gfx_->scrollbar) {
+        gfx_->brush->SetColor(D2D1::ColorF(0.40f, 0.42f, 0.46f, 0.85f));
+        target->FillRoundedRectangle(D2D1::RoundedRect(gfx_->thumb, 3.f, 3.f), gfx_->brush.get());
+    }
     const HRESULT result = target->EndDraw();
     if (result == D2DERR_RECREATE_TARGET) {
         gfx_->brush.reset();
         gfx_->target.reset();
+        gfx_->coffee.reset();
+        coffee_tried_ = false;
     }
 }
 
-void SettingsWindow::click(float x, float y) {
+SettingsWindow::Control SettingsWindow::pick(float view_x, float view_y, int& index) const {
+    index = 0;
+    if (!gfx_) {
+        return kNone;
+    }
+    const float y = view_y + scroll_;
+    for (int segment = 0; segment < 2; ++segment) {
+        if (inside(gfx_->show[segment], view_x, y)) {
+            index = segment;
+            return kShow;
+        }
+    }
+    for (int segment = 0; segment < 3; ++segment) {
+        if (inside(gfx_->refresh[segment], view_x, y)) {
+            index = segment;
+            return kRefresh;
+        }
+    }
+    if (inside(gfx_->icon_toggle, view_x, y)) {
+        return kIconToggle;
+    }
+    for (int icon = 0; icon < kMenuIconChoiceCount; ++icon) {
+        if (inside(gfx_->icons[icon], view_x, y)) {
+            index = icon;
+            return kIcon;
+        }
+    }
+    for (int segment = 0; segment < 5; ++segment) {
+        if (inside(gfx_->tiles[segment], view_x, y)) {
+            index = segment;
+            return kTiles;
+        }
+    }
+    if (inside(gfx_->dynamic, view_x, y)) {
+        return kDynamic;
+    }
+    if (inside(gfx_->factor, view_x, y)) {
+        return kFactor;
+    }
+    if (inside(gfx_->area, view_x, y)) {
+        return kArea;
+    }
+    if (inside(gfx_->shortcut, view_x, y)) {
+        return kShortcut;
+    }
+    if (inside(gfx_->clear, view_x, y)) {
+        return kClear;
+    }
+    if (inside(gfx_->animation, view_x, y)) {
+        return kAnimation;
+    }
+    if (inside(gfx_->updates, view_x, y)) {
+        return kUpdates;
+    }
+    if (inside(gfx_->startup, view_x, y)) {
+        return kStartup;
+    }
+    if (inside(gfx_->coffee_button, view_x, y)) {
+        return kCoffee;
+    }
+    return kNone;
+}
+
+void SettingsWindow::set_focus(Control control, int index) {
+    if (!enabled(control) && control != kNone) {
+        return;
+    }
+    focus_ = control;
+    focus_index_ = index;
+    recording_ = control == kShortcut;
+    reveal_focus();
+    invalidate();
+}
+
+void SettingsWindow::reveal_focus() {
+    if (!gfx_ || focus_ == kNone) {
+        return;
+    }
+    D2D1_RECT_F rect{};
+    switch (focus_) {
+    case kShow:
+        rect = union_rect(gfx_->show, 2);
+        break;
+    case kRefresh:
+        rect = union_rect(gfx_->refresh, 3);
+        break;
+    case kIconToggle:
+        rect = gfx_->icon_toggle;
+        break;
+    case kIcon:
+        rect = gfx_->icons[std::clamp(focus_index_, 0, kMenuIconChoiceCount - 1)];
+        break;
+    case kTiles:
+        rect = union_rect(gfx_->tiles, 5);
+        break;
+    case kDynamic:
+        rect = gfx_->dynamic;
+        break;
+    case kFactor:
+        rect = gfx_->factor;
+        break;
+    case kArea:
+        rect = gfx_->area;
+        break;
+    case kShortcut:
+        rect = gfx_->shortcut;
+        break;
+    case kClear:
+        rect = gfx_->clear;
+        break;
+    case kAnimation:
+        rect = gfx_->animation;
+        break;
+    case kUpdates:
+        rect = gfx_->updates;
+        break;
+    case kStartup:
+        rect = gfx_->startup;
+        break;
+    case kCoffee:
+        rect = gfx_->coffee_button;
+        break;
+    case kNone:
+        return;
+    }
+    if (rect.top - 8.f < scroll_) {
+        scroll_ = std::max(0.f, rect.top - 8.f);
+    }
+    if (rect.bottom + 8.f > scroll_ + gfx_->view_h) {
+        scroll_ = rect.bottom + 8.f - gfx_->view_h;
+    }
+    clamp_scroll();
+}
+
+void SettingsWindow::move_focus(int direction) {
+    struct Stop {
+        Control control;
+        int index;
+    };
+    Stop stops[32];
+    int count = 0;
+    auto add = [&](Control control, int index) {
+        if (count < 32 && enabled(control)) {
+            stops[count++] = {control, index};
+        }
+    };
+    add(kShow, 0);
+    add(kRefresh, 0);
+    add(kIconToggle, 0);
+    for (int index = 0; index < kMenuIconChoiceCount; ++index) {
+        add(kIcon, index);
+    }
+    add(kTiles, 0);
+    add(kDynamic, 0);
+    add(kFactor, 0);
+    add(kArea, 0);
+    add(kShortcut, 0);
+    add(kClear, 0);
+    add(kAnimation, 0);
+    add(kUpdates, 0);
+    add(kStartup, 0);
+    add(kCoffee, 0);
+    if (count == 0) {
+        return;
+    }
+    int current = -1;
+    for (int index = 0; index < count; ++index) {
+        if (stops[index].control == focus_ && (focus_ != kIcon || stops[index].index == focus_index_)) {
+            current = index;
+            break;
+        }
+    }
+    int next = current < 0 ? (direction > 0 ? 0 : count - 1) : (current + direction + count) % count;
+    set_focus(stops[next].control, stops[next].index);
+}
+
+void SettingsWindow::change_segment(int delta) {
+    if (delta == 0) {
+        return;
+    }
+    if (focus_ == kShow) {
+        const int index = std::clamp((settings_.show_cpu ? 1 : 0) + delta, 0, 1);
+        settings_.show_cpu = index == 1;
+        emit();
+    } else if (focus_ == kRefresh) {
+        int index = 1;
+        for (int choice = 0; choice < 3; ++choice) {
+            if (kRefreshChoices[choice] == settings_.refresh_seconds) {
+                index = choice;
+            }
+        }
+        index = std::clamp(index + delta, 0, 2);
+        settings_.refresh_seconds = kRefreshChoices[index];
+        emit();
+    } else if (focus_ == kTiles && enabled(kTiles)) {
+        int index = 0;
+        for (int choice = 0; choice < 5; ++choice) {
+            if (kPageSizeChoices[choice] == settings_.page_size) {
+                index = choice;
+            }
+        }
+        index = std::clamp(index + delta, 0, 4);
+        settings_.page_size = kPageSizeChoices[index];
+        emit();
+    } else if (focus_ == kIcon && enabled(kIcon)) {
+        int index = focus_index_;
+        const int column = index % 6;
+        if (delta < 0 && column > 0) {
+            index -= 1;
+        } else if (delta > 0 && column < 5) {
+            index += 1;
+        }
+        focus_index_ = index;
+        settings_.menu_icon = kMenuIconChoices[index].id;
+        emit();
+    }
+    invalidate();
+}
+
+void SettingsWindow::change_slider(double delta) {
+    if (focus_ == kFactor && enabled(kFactor)) {
+        settings_.page_coefficient = snap_value(settings_.page_coefficient + delta, kPageCoefficientMin, kPageCoefficientMax);
+        emit();
+    } else if (focus_ == kArea) {
+        settings_.area_exponent = snap_value(settings_.area_exponent + delta, kAreaExponentMin, kAreaExponentMax);
+        emit();
+    }
+    invalidate();
+}
+
+void SettingsWindow::drag_slider(float x) {
     if (!gfx_) {
         return;
     }
-    if (inside(gfx_->memory, x, y)) {
-        if (mode_ != TreemapMode::Memory) {
-            mode_ = TreemapMode::Memory;
-            if (on_mode) {
-                on_mode(mode_);
-            }
+    const D2D1_RECT_F& rect = dragging_ && focus_ == kFactor ? gfx_->factor : gfx_->area;
+    const float width = std::max(1.f, rect.right - rect.left);
+    const double t = std::min(1.0, std::max(0.0, static_cast<double>(x - rect.left) / width));
+    if (focus_ == kFactor && enabled(kFactor)) {
+        settings_.page_coefficient = snap_value(kPageCoefficientMin + t * (kPageCoefficientMax - kPageCoefficientMin), kPageCoefficientMin, kPageCoefficientMax);
+        emit();
+    } else if (focus_ == kArea) {
+        settings_.area_exponent = snap_value(kAreaExponentMin + t * (kAreaExponentMax - kAreaExponentMin), kAreaExponentMin, kAreaExponentMax);
+        emit();
+    }
+    invalidate();
+}
+
+void SettingsWindow::activate_focus() {
+    switch (focus_) {
+    case kIconToggle:
+        settings_.show_menu_icon = !settings_.show_menu_icon;
+        if (!settings_.show_menu_icon && focus_ == kIcon) {
+            focus_ = kIconToggle;
         }
-    } else if (inside(gfx_->cpu, x, y)) {
-        if (mode_ != TreemapMode::Cpu) {
-            mode_ = TreemapMode::Cpu;
-            if (on_mode) {
-                on_mode(mode_);
-            }
+        emit();
+        break;
+    case kIcon:
+        if (enabled(kIcon)) {
+            settings_.menu_icon = kMenuIconChoices[std::clamp(focus_index_, 0, kMenuIconChoiceCount - 1)].id;
+            emit();
         }
-    } else if (inside(gfx_->startup, x, y)) {
+        break;
+    case kDynamic:
+        settings_.dynamic_page_count = !settings_.dynamic_page_count;
+        if (!enabled(focus_)) {
+            focus_ = kDynamic;
+        }
+        emit();
+        break;
+    case kAnimation:
+        settings_.animate_treemap = !settings_.animate_treemap;
+        emit();
+        break;
+    case kUpdates:
+        settings_.check_for_updates = !settings_.check_for_updates;
+        emit();
+        break;
+    case kStartup: {
         const bool next = !startup_;
         if (!on_startup || on_startup(next)) {
             startup_ = next;
         }
-    } else if (inside(gfx_->updates, x, y)) {
-        updates_ = !updates_;
-        if (on_updates) {
-            on_updates(updates_);
+        break;
+    }
+    case kClear:
+        hotkey_.reset();
+        hotkey_conflict_ = false;
+        recording_ = false;
+        emit_hotkey();
+        if (visible()) {
+            layout();
+            const UINT dpi = hwnd_ != nullptr ? GetDpiForWindow(hwnd_) : 96;
+            fit_window(dpi == 0 ? 96 : dpi, false, nullptr);
         }
-    } else {
+        break;
+    case kCoffee:
+        open_coffee();
+        break;
+    case kShortcut:
+        recording_ = true;
+        break;
+    default:
+        break;
+    }
+    invalidate();
+}
+
+void SettingsWindow::capture_shortcut(unsigned short key) {
+    if (key == VK_BACK || key == VK_DELETE) {
+        hotkey_.reset();
+        hotkey_conflict_ = false;
+        emit_hotkey();
+        invalidate();
         return;
     }
-    if (hwnd_ != nullptr) {
-        InvalidateRect(hwnd_, nullptr, FALSE);
+    if (modifier_key(key)) {
+        return;
+    }
+    unsigned modifiers = 0;
+    if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+        modifiers |= kHotKeyControl;
+    }
+    if ((GetKeyState(VK_MENU) & 0x8000) != 0) {
+        modifiers |= kHotKeyOption;
+    }
+    if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) {
+        modifiers |= kHotKeyShift;
+    }
+    if ((GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0) {
+        modifiers |= kHotKeyCommand;
+    }
+    if (modifiers == 0) {
+        return;
+    }
+    HotKeyCombo combo;
+    combo.key = key;
+    combo.modifiers = modifiers;
+    hotkey_ = combo;
+    emit_hotkey();
+    invalidate();
+}
+
+void SettingsWindow::click(float x, float y, bool press) {
+    int index = 0;
+    const Control control = pick(x, y, index);
+    if (!press) {
+        if (pressed_ != kNone && pressed_ == control && pressed_index_ == index && !dragging_ && !scroll_drag_) {
+            set_focus(control, index);
+            if (control == kShow) {
+                settings_.show_cpu = index == 1;
+                emit();
+            } else if (control == kRefresh) {
+                settings_.refresh_seconds = kRefreshChoices[std::clamp(index, 0, 2)];
+                emit();
+            } else if (control == kTiles && enabled(kTiles)) {
+                settings_.page_size = kPageSizeChoices[std::clamp(index, 0, 4)];
+                emit();
+            } else if (control != kFactor && control != kArea) {
+                activate_focus();
+            }
+        }
+        pressed_ = kNone;
+        dragging_ = false;
+        scroll_drag_ = false;
+        if (GetCapture() == hwnd_) {
+            ReleaseCapture();
+        }
+        invalidate();
+        return;
+    }
+    if (gfx_ && gfx_->scrollbar && inside(gfx_->thumb, x, y)) {
+        scroll_drag_ = true;
+        scroll_anchor_y_ = y;
+        scroll_anchor_ = scroll_;
+        SetCapture(hwnd_);
+        return;
+    }
+    if (gfx_ && gfx_->scrollbar && x >= gfx_->view_w - 14.f) {
+        scroll_ += y < gfx_->thumb.top ? -gfx_->view_h * 0.8f : gfx_->view_h * 0.8f;
+        clamp_scroll();
+        invalidate();
+        return;
+    }
+    pressed_ = control;
+    pressed_index_ = index;
+    if (control == kNone) {
+        if (recording_) {
+            recording_ = false;
+            invalidate();
+        }
+        return;
+    }
+    if (!enabled(control)) {
+        pressed_ = kNone;
+        return;
+    }
+    set_focus(control, index);
+    if (control == kFactor || control == kArea) {
+        dragging_ = true;
+        SetCapture(hwnd_);
+        drag_slider(x);
+    }
+}
+
+void SettingsWindow::open_coffee() const {
+    ShellExecuteW(nullptr, L"open", kCoffeeUrl, nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void SettingsWindow::track_tooltip(float view_x, float view_y) {
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    int index = 0;
+    const Control control = pick(view_x, view_y, index);
+    std::wstring text;
+    if (control == kIcon) {
+        text = kMenuIconChoices[std::clamp(index, 0, kMenuIconChoiceCount - 1)].label;
+    } else if (control == kCoffee) {
+        text = L"Buy me a coffee";
+    }
+    if (text == tooltip_text_) {
+        return;
+    }
+    tooltip_text_ = text;
+    if (tooltip_ == nullptr) {
+        tooltip_ = CreateWindowExW(
+            WS_EX_TOPMOST,
+            TOOLTIPS_CLASS,
+            nullptr,
+            WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            hwnd_,
+            nullptr,
+            instance_,
+            nullptr);
+        if (tooltip_ == nullptr) {
+            return;
+        }
+        TOOLINFOW info{};
+        info.cbSize = sizeof(info);
+        info.uFlags = TTF_TRACK | TTF_ABSOLUTE | TTF_IDISHWND;
+        info.hwnd = hwnd_;
+        info.uId = reinterpret_cast<UINT_PTR>(hwnd_);
+        info.lpszText = const_cast<wchar_t*>(L"");
+        SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&info));
+    }
+    TOOLINFOW info{};
+    info.cbSize = sizeof(info);
+    info.uFlags = TTF_TRACK | TTF_ABSOLUTE | TTF_IDISHWND;
+    info.hwnd = hwnd_;
+    info.uId = reinterpret_cast<UINT_PTR>(hwnd_);
+    info.lpszText = tooltip_text_.empty() ? const_cast<wchar_t*>(L"") : tooltip_text_.data();
+    SendMessageW(tooltip_, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&info));
+    SendMessageW(tooltip_, TTM_TRACKACTIVATE, tooltip_text_.empty() ? FALSE : TRUE, reinterpret_cast<LPARAM>(&info));
+    if (!tooltip_text_.empty()) {
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        SendMessageW(tooltip_, TTM_TRACKPOSITION, 0, MAKELPARAM(cursor.x + 12, cursor.y + 18));
     }
 }
 
 void SettingsWindow::destroy() {
+    on_change = nullptr;
+    on_hotkey = nullptr;
     on_startup = nullptr;
-    on_mode = nullptr;
-    on_updates = nullptr;
     on_closed = nullptr;
     if (hwnd_ != nullptr) {
         closing_ = true;
@@ -386,30 +1394,153 @@ LRESULT SettingsWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         ValidateRect(hwnd, nullptr);
         return 0;
     case WM_DPICHANGED: {
-        const UINT dpi = HIWORD(wp) != 0 ? HIWORD(wp) : LOWORD(wp);
-        fit_dpi(dpi);
         release_device();
-        InvalidateRect(hwnd, nullptr, FALSE);
+        const auto* suggested = reinterpret_cast<const RECT*>(lp);
+        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, suggested->right - suggested->left, suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        ensure_device();
+        layout();
+        const UINT dpi = HIWORD(wp) != 0 ? HIWORD(wp) : LOWORD(wp);
+        fit_window(dpi == 0 ? 96 : dpi, false, nullptr);
+        invalidate();
         return 0;
     }
     case WM_SIZE:
         if (gfx_ && gfx_->target && LOWORD(lp) > 0 && HIWORD(lp) > 0) {
             gfx_->target->Resize(D2D1::SizeU(LOWORD(lp), HIWORD(lp)));
         }
-        InvalidateRect(hwnd, nullptr, FALSE);
+        layout();
+        invalidate();
         return 0;
-    case WM_LBUTTONUP:
-        if (gfx_) {
-            const float scale = std::max(1.f, static_cast<float>(GetDpiForWindow(hwnd)) / 96.f);
-            click(static_cast<float>(GET_X_LPARAM(lp)) / scale, static_cast<float>(GET_Y_LPARAM(lp)) / scale);
+    case WM_MOUSEMOVE: {
+        const float dip = scale();
+        const float x = static_cast<float>(GET_X_LPARAM(lp)) / dip;
+        const float y = static_cast<float>(GET_Y_LPARAM(lp)) / dip;
+        if (scroll_drag_ && gfx_) {
+            const float max_scroll = std::max(0.f, gfx_->content_height - gfx_->view_h);
+            const float thumb_h = std::max(28.f, (gfx_->view_h - 8.f) * gfx_->view_h / std::max(1.f, gfx_->content_height));
+            const float travel = std::max(1.f, gfx_->view_h - 8.f - thumb_h);
+            scroll_ = scroll_anchor_ + (y - scroll_anchor_y_) * max_scroll / travel;
+            clamp_scroll();
+            invalidate();
+        } else if (dragging_) {
+            drag_slider(x);
+        } else {
+            track_tooltip(x, y);
         }
         return 0;
-    case WM_KEYDOWN:
-        if (wp == VK_ESCAPE || ((GetKeyState(VK_CONTROL) & 0x8000) && (wp == 'W' || wp == 'w'))) {
-            SendMessageW(hwnd, WM_CLOSE, 0, 0);
+    }
+    case WM_LBUTTONDOWN: {
+        const float dip = scale();
+        SetFocus(hwnd);
+        click(static_cast<float>(GET_X_LPARAM(lp)) / dip, static_cast<float>(GET_Y_LPARAM(lp)) / dip, true);
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        const float dip = scale();
+        click(static_cast<float>(GET_X_LPARAM(lp)) / dip, static_cast<float>(GET_Y_LPARAM(lp)) / dip, false);
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        const int delta = GET_WHEEL_DELTA_WPARAM(wp);
+        scroll_ -= static_cast<float>(delta) / 120.f * 48.f;
+        clamp_scroll();
+        invalidate();
+        return 0;
+    }
+    case WM_GETDLGCODE:
+        return DLGC_WANTALLKEYS;
+    case WM_SYSCHAR:
+        if (recording_) {
             return 0;
         }
         break;
+    case WM_SYSKEYDOWN:
+    case WM_KEYDOWN: {
+        const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        if (recording_ || focus_ == kShortcut) {
+            if (wp == VK_TAB) {
+                move_focus(shift ? -1 : 1);
+                return 0;
+            }
+            if (wp == VK_ESCAPE) {
+                recording_ = false;
+                focus_ = kNone;
+                invalidate();
+                return 0;
+            }
+            capture_shortcut(static_cast<unsigned short>(wp));
+            return 0;
+        }
+        if (wp == VK_TAB) {
+            move_focus(shift ? -1 : 1);
+            return 0;
+        }
+        if (wp == VK_ESCAPE || ((GetKeyState(VK_CONTROL) & 0x8000) != 0 && (wp == 'W'))) {
+            SendMessageW(hwnd, WM_CLOSE, 0, 0);
+            return 0;
+        }
+        if (wp == VK_LEFT) {
+            if (focus_ == kIcon) {
+                change_segment(-1);
+            } else if (focus_ == kFactor || focus_ == kArea) {
+                change_slider(-0.01);
+            } else {
+                change_segment(-1);
+            }
+            return 0;
+        }
+        if (wp == VK_RIGHT) {
+            if (focus_ == kIcon) {
+                change_segment(1);
+            } else if (focus_ == kFactor || focus_ == kArea) {
+                change_slider(0.01);
+            } else {
+                change_segment(1);
+            }
+            return 0;
+        }
+        if (wp == VK_UP) {
+            if (focus_ == kIcon && focus_index_ >= 6) {
+                focus_index_ -= 6;
+                reveal_focus();
+                invalidate();
+            } else if (focus_ == kFactor || focus_ == kArea) {
+                change_slider(0.01);
+            } else {
+                move_focus(-1);
+            }
+            return 0;
+        }
+        if (wp == VK_DOWN) {
+            if (focus_ == kIcon && focus_index_ + 6 < kMenuIconChoiceCount) {
+                focus_index_ += 6;
+                reveal_focus();
+                invalidate();
+            } else if (focus_ == kFactor || focus_ == kArea) {
+                change_slider(-0.01);
+            } else {
+                move_focus(1);
+            }
+            return 0;
+        }
+        if (wp == VK_PRIOR) {
+            scroll_ -= gfx_ ? gfx_->view_h * 0.85f : 80.f;
+            clamp_scroll();
+            invalidate();
+            return 0;
+        }
+        if (wp == VK_NEXT) {
+            scroll_ += gfx_ ? gfx_->view_h * 0.85f : 80.f;
+            clamp_scroll();
+            invalidate();
+            return 0;
+        }
+        if (wp == VK_SPACE || wp == VK_RETURN) {
+            activate_focus();
+            return 0;
+        }
+        break;
+    }
     case WM_CLOSE:
         ShowWindow(hwnd, SW_HIDE);
         release_device();
@@ -427,3 +1558,4 @@ LRESULT SettingsWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 }  // namespace memtree
+

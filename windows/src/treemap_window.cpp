@@ -4,6 +4,7 @@
 #include "format.h"
 #include "inspector.h"
 #include "process_list.h"
+#include "settings.h"
 #include "squarify.h"
 #include "window_chrome.h"
 
@@ -20,9 +21,8 @@ namespace memtree {
 namespace {
 
 constexpr UINT_PTR kMotionTimer = 7;
-constexpr unsigned kMotionMs = 200;
+constexpr unsigned kMotionMs = 250;
 constexpr float kToolbar = 44.f;
-constexpr float kAreaExponent = 0.85f;
 
 struct Rgb {
     float r;
@@ -74,13 +74,6 @@ Rgb color_for(ProcessCategory category) {
 
 bool dark_label(ProcessCategory category) {
     return category == ProcessCategory::System || category == ProcessCategory::Other;
-}
-
-double area_weight(double value) {
-    if (value <= 0 || !std::isfinite(value)) {
-        return 0;
-    }
-    return std::pow(value, static_cast<double>(kAreaExponent));
 }
 
 }  // namespace
@@ -523,6 +516,7 @@ void TreemapWindow::destroy() {
     on_panels = nullptr;
     on_settings = nullptr;
     on_resized = nullptr;
+    on_canvas = nullptr;
     hits_tray = nullptr;
     is_companion = nullptr;
     stop_motion();
@@ -597,9 +591,75 @@ void TreemapWindow::begin_motion(
     invalidate();
 }
 
+void TreemapWindow::apply_layout(const AppSettings& settings, bool reset_page) {
+    animate_ = settings.animate_treemap;
+    area_exponent_ = clamp_exponent(settings.area_exponent);
+    dynamic_page_ = settings.dynamic_page_count;
+    page_coefficient_ = clamp_coefficient(settings.page_coefficient);
+    fixed_page_size_ = normalized_page_size(settings.page_size);
+    if (reset_page) {
+        page_offset_ = 0;
+    }
+    if (!animate_) {
+        stop_motion();
+    }
+    sync_page_size();
+    if (visible()) {
+        stop_motion();
+        rebuild();
+        invalidate();
+    }
+}
+
+double TreemapWindow::canvas_area() const {
+    if (!visible() || hwnd_ == nullptr) {
+        return 0;
+    }
+    if (gfx_ != nullptr && gfx_->width > 1.f && gfx_->height > gfx_->body_top) {
+        return static_cast<double>(gfx_->width) * static_cast<double>(gfx_->height - gfx_->body_top);
+    }
+    RECT client{};
+    GetClientRect(hwnd_, &client);
+    const double dip = static_cast<double>(dpi_scale());
+    if (dip <= 0 || client.right <= 0 || client.bottom <= 0) {
+        return 0;
+    }
+    const double width = static_cast<double>(client.right) / dip;
+    const double height = static_cast<double>(client.bottom) / dip - static_cast<double>(kToolbar);
+    if (width <= 0 || height <= 0) {
+        return 0;
+    }
+    return width * height;
+}
+
+void TreemapWindow::sync_page_size() {
+    int next = fixed_page_size_;
+    if (dynamic_page_) {
+        next = dynamic_tile_count(canvas_area(), page_coefficient_);
+    }
+    if (next < 1) {
+        next = 20;
+    }
+    if (next != page_size_) {
+        page_offset_ = (page_offset_ / next) * next;
+        page_size_ = next;
+    }
+}
+
+bool TreemapWindow::motion_allowed() const {
+    if (!animate_) {
+        return false;
+    }
+    BOOL enabled = TRUE;
+    if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && enabled == FALSE) {
+        return false;
+    }
+    return true;
+}
+
 void TreemapWindow::go_back() {
-    if (page_offset_ >= kTreemapPageSize) {
-        set_page(page_offset_ - kTreemapPageSize, false);
+    if (page_offset_ >= page_size_) {
+        set_page(page_offset_ - page_size_, false);
     }
 }
 
@@ -611,7 +671,8 @@ void TreemapWindow::set_page(int offset, bool forward) {
     page_offset_ = offset;
     stop_motion();
     tiles_ = layout_tiles();
-    if (from.empty() || tiles_.empty()) {
+    if (from.empty() || tiles_.empty() || !motion_allowed()) {
+        rebuild();
         invalidate();
         return;
     }
@@ -738,7 +799,8 @@ std::vector<TreemapWindow::TileVisual> TreemapWindow::layout_tiles() {
     for (const TreemapItem& item : ranked) {
         total += item.value;
     }
-    const std::vector<TreemapItem> page = page_items(ranked, page_offset_, kTreemapPageSize);
+    sync_page_size();
+    const std::vector<TreemapItem> page = page_items(ranked, page_offset_, page_size_);
     const float body_height = gfx_->height - gfx_->body_top;
     if (body_height < 8.f || page.empty()) {
         return tiles;
@@ -746,7 +808,7 @@ std::vector<TreemapWindow::TileVisual> TreemapWindow::layout_tiles() {
     std::vector<std::pair<std::wstring, double>> weights;
     weights.reserve(page.size());
     for (const TreemapItem& item : page) {
-        weights.emplace_back(item.id, area_weight(item.value));
+        weights.emplace_back(item.id, area_weight(item.value, area_exponent_));
     }
     const TreemapRect bounds{
         0,
@@ -823,7 +885,7 @@ void TreemapWindow::rebuild() {
     gfx_->crumbs.push_back(Gfx::Crumb{L"All apps", 0, {}, false});
     if (page_offset_ > 0) {
         const int start = page_offset_ + 1;
-        const int end = page_offset_ + kTreemapPageSize;
+        const int end = page_offset_ + page_size_;
         gfx_->crumbs.push_back(
             Gfx::Crumb{L"Other (" + std::to_wstring(start) + L"-" + std::to_wstring(end) + L")", 1, {}, false});
     }
@@ -862,6 +924,15 @@ void TreemapWindow::rebuild() {
 
     if (!motion_) {
         tiles_ = layout_tiles();
+    }
+    if (visible()) {
+        const double area = canvas_area();
+        if (std::abs(area - reported_area_) > 0.5) {
+            reported_area_ = area;
+            if (on_canvas) {
+                on_canvas(area);
+            }
+        }
     }
 }
 
@@ -1337,7 +1408,7 @@ LRESULT TreemapWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     pinned_ = it->id;
                     invalidate();
                 } else if (it->is_other) {
-                    set_page(page_offset_ + kTreemapPageSize, true);
+                    set_page(page_offset_ + page_size_, true);
                 } else if (!motion_) {
                     open_group(it->id);
                 }

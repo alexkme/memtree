@@ -80,7 +80,7 @@ std::wstring snapshot_status(bool json) {
     return json ? status_json(metrics) : status_text(metrics);
 }
 
-std::wstring handle_command(HWND hwnd, UINT open_message, const std::wstring& command) {
+std::wstring handle_command(HWND hwnd, UINT open_message, UINT settings_message, const std::wstring& command) {
     logf(L"IPC pipe received: %s", command.c_str());
     if (command == L"ping") {
         return L"OK";
@@ -94,6 +94,12 @@ std::wstring handle_command(HWND hwnd, UINT open_message, const std::wstring& co
     if (command == L"open cpu") {
         if (hwnd != nullptr && open_message != 0) {
             PostMessageW(hwnd, open_message, 1, 0);
+        }
+        return L"OK";
+    }
+    if (command == L"open settings") {
+        if (hwnd != nullptr && settings_message != 0) {
+            PostMessageW(hwnd, settings_message, 0, 0);
         }
         return L"OK";
     }
@@ -125,12 +131,13 @@ IpcServer::~IpcServer() {
     stop();
 }
 
-void IpcServer::start(HWND hwnd, UINT open_message) {
+void IpcServer::start(HWND hwnd, UINT open_message, UINT settings_message) {
     if (thread_ != nullptr) {
         return;
     }
     hwnd_ = hwnd;
     open_message_ = open_message;
+    settings_message_ = settings_message;
     stop_ = false;
     thread_ = CreateThread(nullptr, 0, &IpcServer::thread_main, this, 0, nullptr);
     if (thread_ == nullptr) {
@@ -199,7 +206,7 @@ void IpcServer::serve(HANDLE pipe) {
     if (command.empty() || stop_) {
         return;
     }
-    std::wstring response = handle_command(hwnd_, open_message_, command);
+    std::wstring response = handle_command(hwnd_, open_message_, settings_message_, command);
     if (response.empty() || response.back() != L'\n') {
         response.push_back(L'\n');
     }

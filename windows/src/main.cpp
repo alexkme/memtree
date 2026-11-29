@@ -7,6 +7,7 @@
 #include "privilege.h"
 #include "process_collector.h"
 #include "sampler.h"
+#include "update_check.h"
 #include "version.h"
 
 #include <objbase.h>
@@ -23,7 +24,7 @@ constexpr wchar_t kWindowTitle[] = L"memtree";
 constexpr wchar_t kMutexName[] = L"Local\\memtree-single-instance";
 
 struct Cli {
-    enum class Action { Gui, Version, Help, Status, Top, Open, Start, InstallAutostart, UninstallAutostart, Error };
+    enum class Action { Gui, Version, Help, Status, Top, Open, OpenSettings, Start, UpdateCheck, InstallAutostart, UninstallAutostart, Error };
     Action action = Action::Gui;
     bool json = false;
     bool mode_set = false;
@@ -31,7 +32,7 @@ struct Cli {
     std::wstring error;
 };
 
-bool write_stdout(std::wstring_view text) {
+bool write_stream(std::wstring_view text, bool error) {
     std::wstring data(text);
     if (data.empty() || data.back() != L'\n') {
         data.push_back(L'\n');
@@ -43,7 +44,7 @@ bool write_stdout(std::wstring_view text) {
             && WriteFile(handle, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) != FALSE;
     };
 
-    HANDLE handle = GetStdHandle(STD_OUTPUT_HANDLE);
+    HANDLE handle = GetStdHandle(error ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE);
     if (handle != nullptr && handle != INVALID_HANDLE_VALUE) {
         const DWORD type = GetFileType(handle);
         if (type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK) {
@@ -91,6 +92,14 @@ bool write_stdout(std::wstring_view text) {
     return ok != FALSE;
 }
 
+bool write_stdout(std::wstring_view text) {
+    return write_stream(text, false);
+}
+
+bool write_stderr(std::wstring_view text) {
+    return write_stream(text, true);
+}
+
 const wchar_t* help_text() {
     return L"memtree " MEMTREE_VERSION_WSTRING
            L" - a small Windows memory and CPU monitor\n"
@@ -101,6 +110,8 @@ const wchar_t* help_text() {
            L"  memtree top [--mem|--cpu]   Top 20 process groups\n"
            L"  memtree open treemap [mem|cpu]\n"
            L"                              Open the treemap in the running instance, or start the app.\n"
+           L"  memtree open settings       Open Settings in the running instance, or start the app.\n"
+           L"  memtree update-check        Compare this build with the latest GitHub release.\n"
            L"  memtree start               Run the logon task when it is installed and memtree is not running.\n"
            L"  memtree install-autostart   Register an elevated logon task named memtree.\n"
            L"  memtree uninstall-autostart Remove that task.\n"
@@ -152,12 +163,20 @@ Cli parse(int argc, wchar_t** argv) {
         cli.action = Cli::Action::Top;
         return cli;
     }
+    if (words[0] == L"update-check" && words.size() == 1) {
+        cli.action = Cli::Action::UpdateCheck;
+        return cli;
+    }
     if (words[0] == L"start" && words.size() == 1) {
         cli.action = Cli::Action::Start;
         return cli;
     }
     if ((words[0] == L"install-autostart" || words[0] == L"uninstall-autostart") && words.size() == 1) {
         cli.action = words[0] == L"install-autostart" ? Cli::Action::InstallAutostart : Cli::Action::UninstallAutostart;
+        return cli;
+    }
+    if (words[0] == L"open" && words.size() == 2 && words[1] == L"settings") {
+        cli.action = Cli::Action::OpenSettings;
         return cli;
     }
     if (words[0] == L"open" && words.size() >= 2 && words[1] == L"treemap" && words.size() <= 3) {
@@ -194,6 +213,17 @@ int run_status(bool json) {
     const memtree::HostMetrics metrics = sampler.sample();
     write_stdout(json ? memtree::status_json(metrics) : memtree::status_text(metrics));
     return 0;
+}
+
+int run_update_check(bool json) {
+    const memtree::UpdateStatus status = memtree::check_for_update();
+    const std::wstring text = json ? memtree::update_status_json(status) : memtree::update_status_text(status);
+    if (status.kind == memtree::UpdateKind::Failed) {
+        write_stderr(text);
+    } else {
+        write_stdout(text);
+    }
+    return memtree::update_exit_code(status);
 }
 
 int run_top(bool cpu) {
@@ -275,6 +305,26 @@ int open_running(const Cli& cli) {
     return 0;
 }
 
+int open_settings() {
+    std::wstring response;
+    if (memtree::ipc_request(L"open settings", response)) {
+        if (response.rfind(L"OK", 0) == 0) {
+            write_stdout(L"Opened Settings.");
+            return 0;
+        }
+        write_stdout(response.empty() ? L"The running memtree did not open Settings." : response);
+        return 1;
+    }
+    const UINT message = RegisterWindowMessageW(L"memtree.OpenSettings.v1");
+    HWND hwnd = FindWindowW(kWindowClass, kWindowTitle);
+    if (hwnd == nullptr || message == 0 || PostMessageW(hwnd, message, 0, 0) == FALSE) {
+        write_stdout(L"memtree is running, but Settings could not be opened.");
+        return 1;
+    }
+    write_stdout(L"Opened Settings.");
+    return 0;
+}
+
 int run_command(const Cli& cli) {
     switch (cli.action) {
     case Cli::Action::Version:
@@ -290,6 +340,8 @@ int run_command(const Cli& cli) {
         return run_status(cli.json);
     case Cli::Action::Top:
         return run_top(cli.cpu);
+    case Cli::Action::UpdateCheck:
+        return run_update_check(cli.json);
     case Cli::Action::InstallAutostart:
     case Cli::Action::UninstallAutostart: {
         std::wstring error;
@@ -306,6 +358,7 @@ int run_command(const Cli& cli) {
     }
     case Cli::Action::Gui:
     case Cli::Action::Open:
+    case Cli::Action::OpenSettings:
     case Cli::Action::Start:
         break;
     }
@@ -333,7 +386,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (argv != nullptr) {
         LocalFree(argv);
     }
-    if (cli.action != Cli::Action::Gui && cli.action != Cli::Action::Open && cli.action != Cli::Action::Start) {
+    if (cli.action != Cli::Action::Gui && cli.action != Cli::Action::Open && cli.action != Cli::Action::OpenSettings
+        && cli.action != Cli::Action::Start) {
         return run_command(cli);
     }
     if (cli.action == Cli::Action::Start) {
@@ -355,6 +409,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (cli.action == Cli::Action::Open && instance_running()) {
         return open_running(cli);
     }
+    if (cli.action == Cli::Action::OpenSettings && instance_running()) {
+        return open_settings();
+    }
 
     HANDLE mutex = create_instance_mutex();
     if (mutex == nullptr) {
@@ -366,15 +423,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             write_stdout(L"memtree is already running.");
             return 0;
         }
+        if (cli.action == Cli::Action::OpenSettings) {
+            return open_settings();
+        }
         return open_running(cli);
     }
     if (cli.action == Cli::Action::Open) {
         write_stdout(L"Opened the treemap.");
     }
+    if (cli.action == Cli::Action::OpenSettings) {
+        write_stdout(L"Opened Settings.");
+    }
 
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     memtree::LaunchOptions options;
     options.open_treemap = cli.action == Cli::Action::Open;
+    options.open_settings = cli.action == Cli::Action::OpenSettings;
     options.set_mode = cli.action == Cli::Action::Open && cli.mode_set;
     options.cpu = cli.cpu;
     memtree::App app;

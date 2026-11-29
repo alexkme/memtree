@@ -1,5 +1,6 @@
 #include "tray.h"
 
+#include "glyphs.h"
 #include "log.h"
 
 #include <shellapi.h>
@@ -58,7 +59,7 @@ HBITMAP make_dib(int size, void** bits) {
     return CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, bits, nullptr, 0);
 }
 
-HICON make_usage_icon(const wchar_t* text, int size) {
+HICON make_usage_icon(const wchar_t* text, const wchar_t* secondary, const wchar_t* glyph, int size) {
     if (text == nullptr || size < 8) {
         return nullptr;
     }
@@ -88,12 +89,14 @@ HICON make_usage_icon(const wchar_t* text, int size) {
     auto* text_pixels = static_cast<Pixel*>(mask_bits);
     std::fill(text_pixels, text_pixels + static_cast<size_t>(size) * static_cast<size_t>(size), Pixel{0, 0, 0, 255});
 
+    const bool has_glyph = glyph != nullptr && glyph[0] != L'\0';
+    const int glyph_w = has_glyph ? std::max(8, size * 42 / 100) : 0;
+    RECT text_bounds{glyph_w, 0, size, size};
     HDC dc = CreateCompatibleDC(nullptr);
     HGDIOBJ previous_bitmap = SelectObject(dc, mask);
     int font_px = std::max(8, size * 3 / 5);
-    const size_t length = wcslen(text);
-    if (length >= 3) {
-        font_px = std::max(7, size / 2);
+    if (secondary != nullptr || has_glyph || wcslen(text) >= 3) {
+        font_px = std::max(7, secondary != nullptr ? size * 2 / 5 : size / 2);
     }
     HFONT font = CreateFontW(
         -font_px,
@@ -113,8 +116,16 @@ HICON make_usage_icon(const wchar_t* text, int size) {
     HGDIOBJ previous_font = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
-    RECT bounds{0, 0, size, size};
-    DrawTextW(dc, text, -1, &bounds, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    if (secondary == nullptr) {
+        DrawTextW(dc, text, -1, &text_bounds, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    } else {
+        RECT top = text_bounds;
+        top.bottom = text_bounds.top + (text_bounds.bottom - text_bounds.top) / 2;
+        RECT bottom = text_bounds;
+        bottom.top = top.bottom;
+        DrawTextW(dc, text, -1, &top, DT_CENTER | DT_BOTTOM | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextW(dc, secondary, -1, &bottom, DT_CENTER | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+    }
     SelectObject(dc, previous_font);
     SelectObject(dc, previous_bitmap);
     DeleteObject(font);
@@ -130,6 +141,15 @@ HICON make_usage_icon(const wchar_t* text, int size) {
         pixels[index].g = static_cast<unsigned char>(coverage + pixels[index].g * inverse / 255);
         pixels[index].r = static_cast<unsigned char>(coverage + pixels[index].r * inverse / 255);
         pixels[index].a = static_cast<unsigned char>(coverage + pixels[index].a * inverse / 255);
+    }
+
+    if (has_glyph) {
+        HDC glyph_dc = CreateCompatibleDC(nullptr);
+        HGDIOBJ previous = SelectObject(glyph_dc, color);
+        RECT glyph_rect{1, 1, glyph_w - 1, size - 1};
+        draw_menu_glyph(glyph_dc, glyph_rect, glyph, RGB(255, 255, 255));
+        SelectObject(glyph_dc, previous);
+        DeleteDC(glyph_dc);
     }
 
     HBITMAP mono = CreateBitmap(size, size, 1, 1, nullptr);
@@ -197,14 +217,34 @@ bool notify(DWORD message, NOTIFYICONDATAW& data) {
     return ok != FALSE;
 }
 
-std::wstring icon_label(const HostMetrics& metrics, bool cpu_mode) {
-    if (cpu_mode) {
-        if (!metrics.cpu_known) {
-            return L"--";
-        }
-        return std::to_wstring(static_cast<int>(std::lround(metrics.cpu_percent)));
+std::wstring icon_key(const HostMetrics& metrics, const TrayMark& mark, int size) {
+    std::wstring key = std::to_wstring(metrics.mem_percent);
+    key += mark.show_cpu ? L"/c" : L"/m";
+    if (mark.show_cpu) {
+        key += metrics.cpu_known ? std::to_wstring(static_cast<int>(std::lround(metrics.cpu_percent))) : L"-";
     }
-    return std::to_wstring(metrics.mem_percent);
+    key += L"|";
+    key += mark.show_glyph ? mark.glyph : L"";
+    key += L"|";
+    key += std::to_wstring(size);
+    return key;
+}
+
+std::wstring with_update_tip(const HostMetrics& metrics, const std::wstring& version) {
+    std::wstring tip = tooltip_text(metrics);
+    if (version.empty()) {
+        return tip;
+    }
+    const std::wstring extra = L"\nUpdate available: " + version;
+    if (tip.size() + extra.size() <= 127) {
+        tip += extra;
+        return tip;
+    }
+    if (extra.size() < 127) {
+        tip.resize(127 - extra.size());
+        tip += extra;
+    }
+    return tip;
 }
 
 }  // namespace
@@ -280,7 +320,7 @@ bool TrayIcon::register_icon(HICON icon, const std::wstring& tip) {
     return true;
 }
 
-bool TrayIcon::update(const HostMetrics& metrics, bool cpu_mode, unsigned dpi) {
+bool TrayIcon::update(const HostMetrics& metrics, const TrayMark& mark, unsigned dpi) {
     if (window_ == nullptr) {
         return false;
     }
@@ -292,13 +332,20 @@ bool TrayIcon::update(const HostMetrics& metrics, bool cpu_mode, unsigned dpi) {
         added_ = false;
         return false;
     }
-    const std::wstring label = icon_label(metrics, cpu_mode);
-    const std::wstring tip = tooltip_text(metrics);
     const int size = std::max(16, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+    const std::wstring label = icon_key(metrics, mark, size);
+    const std::wstring tip = with_update_tip(metrics, mark.update_version);
     const bool label_changed = label != label_ || dpi != dpi_;
     HICON next = nullptr;
     if (!added_ || label_changed) {
-        next = make_usage_icon(label.c_str(), size);
+        const std::wstring memory = std::to_wstring(metrics.mem_percent);
+        std::wstring cpu;
+        const wchar_t* secondary = nullptr;
+        if (mark.show_cpu) {
+            cpu = metrics.cpu_known ? std::to_wstring(static_cast<int>(std::lround(metrics.cpu_percent))) : L"\u2013";
+            secondary = cpu.c_str();
+        }
+        next = make_usage_icon(memory.c_str(), secondary, mark.show_glyph ? mark.glyph.c_str() : nullptr, size);
         if (next == nullptr && icon_ == nullptr) {
             return false;
         }
