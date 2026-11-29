@@ -28,6 +28,13 @@ cmake --build build
 
 The executable is `windows\build\memtree.exe`. The build uses the static CRT, Unicode, `/W4 /permissive- /utf-8`, and a per-monitor DPI v2 manifest.
 
+## Installer
+
+`build-installer.cmd` builds `memtree.exe` and packages it with [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`) using `installer\memtree.iss`. The result is `build\installer\memtree-0.1.2-setup.exe`. Stop a running source build first (`schtasks /End /TN memtree`) so the exe is not locked.
+
+The setup installs to `Program Files\memtree` (admin, x64, Windows 10 or later) and adds a Start menu shortcut. Two tasks are checked by default: **Start memtree at login**, which runs `memtree install-autostart` so the elevated logon task points at the installed exe (unchecking it removes any older task), and **Add memtree to PATH** for the CLI in new terminals. The finish page can launch it with `memtree start`. Setup and uninstall stop a running memtree first (`schtasks /End`, then `taskkill`). Uninstall also runs `uninstall-autostart` and removes the PATH entry. Settings in `HKCU\Software\memtree` and history in `%LOCALAPPDATA%\memtree` are kept. Upgrades reuse the same AppId.
+
+Silent install: `memtree-0.1.2-setup.exe /VERYSILENT /SUPPRESSMSGBOXES`. Silent uninstall: `"%ProgramFiles%\memtree\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES`.
 ## Usage
 
 Launch `memtree.exe` with no arguments to run the tray app. A second launch opens the treemap in the instance that is already running.
