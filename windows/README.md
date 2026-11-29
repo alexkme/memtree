@@ -34,7 +34,7 @@ Launch `memtree.exe` with no arguments to run the tray app. A second launch open
 
 Windows 11 hides new tray icons. If the icon does not appear, turn it on under Settings, Personalization, Taskbar, Other system tray icons, memtree.
 
-Left-click the tray icon to toggle the treemap. It always opens in Memory mode. **Show** (Memory, or Memory + CPU) only changes the number on the tray icon. The optional menu-bar glyph is drawn in that same icon; hiding it leaves the number, so the icon stays clickable. Right-click for Update Available (when a newer release was found), Open Treemap, Refresh Now, Show: Memory or Memory + CPU, Refresh every 5s / 8s / 10s, Settings, Check for Updates, Start at login, About, and Quit. The treemap is a borderless popup anchored to the tray icon. It closes on Esc or when it loses focus. Double-click an app tile for its process list. Double-click **Other** for the next page. Backspace, the mouse back button, or the breadcrumb goes up. That page change animates for a quarter second when Animation is on and Windows client-area animation is enabled. `M` and `C` switch the metric without animating. Ctrl+F filters by name or PID. Double-click a process row for its details. Quit asks, then closes the process's windows (or terminates it). Force Quit terminates it immediately. A global shortcut, set in Settings, toggles the treemap the same way a tray click does.
+Left-click the tray icon to toggle the treemap. It always opens in Memory mode. **Show** (Memory, or Memory + CPU) only changes the number on the tray icon. The optional tray glyph is drawn in that same icon; hiding it leaves the number, so the icon stays clickable. Right-click for Update Available (when a newer release was found), Open Treemap, Refresh Now, Show: Memory or Memory + CPU, Refresh every 5s / 8s / 10s, Settings, Check for Updates, Start at login, About, and Quit. The treemap is a borderless popup anchored to the tray icon. It closes on Esc or when it loses focus. Double-click an app tile for its process list. Double-click **Other** for the next page. Backspace, the mouse back button, or the breadcrumb goes up. That page change animates for a quarter second when Animation is on and Windows client-area animation is enabled. `M` and `C` switch the metric without animating. Ctrl+F filters by name or PID. Double-click a process row for its details. Quit asks, then closes the process's windows (or terminates it). Force Quit terminates it immediately. A global shortcut, set in Settings, toggles the treemap the same way a tray click does.
 
 ```bat
 memtree --version
@@ -63,7 +63,7 @@ The task is named `memtree`, runs as the current user at logon with highest priv
 
 `memtree update-check` asks GitHub for `alexkme/memtree` `releases/latest` and prints the result. Exit 0 means this build is current or no release exists, 1 means a newer release exists, and 3 means the check failed (the reason goes to stderr). Nothing is downloaded. `--json update-check` prints the same result as JSON.
 
-Settings are stored in `HKCU\Software\memtree` and applied as they change. The window matches the macOS layout: Menu Bar (Show, Refresh, Icon), Treemap (page size, Fit to window, page coefficient, area exponent, shortcut, animation), Updates, then a Windows-only Login row, then the coffee note. Window size is stored there too. History samples are stored in `%LOCALAPPDATA%\memtree\history.bin`.
+Settings are stored in `HKCU\Software\memtree` and applied as they change. The window follows the macOS layout: Tray (Show, Refresh, Icon), Treemap (page size, Fit to window, page coefficient, area exponent, shortcut, animation), Updates, then a Windows-only Login row, then the coffee note. Window size is stored there too. History samples are stored in `%LOCALAPPDATA%\memtree\history.bin`.
 
 The refresh interval (5, 8, or 10 seconds, default 8) is the tray and history timer. History still keeps about one sample a minute. While the treemap is visible it refreshes process groups once a second, and those extra samples are not written into history. While the treemap, process list, inspector, and settings are all closed, the app releases the Direct2D devices and process caches. Closing Settings releases its Direct2D, WIC, and tooltip resources. The window stays hidden so it can open again.
 
@@ -77,7 +77,7 @@ The elevated window allows `TaskbarCreated`, the tray callback, `WM_COMMAND`, `W
 
 ## What works
 
-- Tray icon with the memory percent, an optional second CPU line, and the selected menu glyph, redrawn for the current small-icon DPI, and restored after Explorer restarts. A newer release appends `Update available` to the tooltip
+- Tray icon with the memory percent, an optional second CPU line, and the selected tray glyph, redrawn for the current small-icon DPI, and restored after Explorer restarts. A newer release appends `Update available` to the tooltip
 - Tooltip: `Memory 12.3 / 31.6 GB (39%)  CPU 4%  Commit 18.0 / 36.0 GB`
 - Squarified treemap of the top page of groups plus Other, colored like the macOS categories, with hover, tooltips, and a 250 ms page animation. Tile area uses the area exponent. Page size is 20, 40, 60, 80, or 100, or Fit to window (`round(sqrt(area) * coefficient)`, clamped to 8...200)
 - Process list (Name, PID, User, Memory, CPU, Elapsed) with header sorting, Quit, and Force Quit

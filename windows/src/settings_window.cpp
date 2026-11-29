@@ -32,9 +32,9 @@ constexpr float kNoteW = 320.f;
 constexpr wchar_t kAreaNote[] =
     L"Shown sizes and percents stay the same. Lower values shrink large tiles and grow small ones.";
 constexpr wchar_t kShortcutNote[] =
-    L"Opens the treemap, like a menu bar click. No shortcut until you set one. Delete or Clear turns it off.";
+    L"Opens the treemap, like a tray icon click. No shortcut until you set one. Delete or Clear turns it off.";
 constexpr wchar_t kAnimationNote[] =
-    L"A quarter-second move when drilling, going back, or refreshing. Off when Reduce Motion is on. Switching Memory and CPU does not move.";
+    L"A quarter-second move when drilling, going back, or refreshing. Off when animations are turned off in Windows. Switching Memory and CPU does not move.";
 constexpr wchar_t kUpdateNote[] = L"Asks GitHub for the latest release. Nothing is downloaded or installed.";
 constexpr wchar_t kLoginNote[] = L"Registers a logon task that runs elevated, with no UAC prompt.";
 constexpr wchar_t kConflictNote[] = L"That shortcut is already in use.";
@@ -730,7 +730,7 @@ void SettingsWindow::paint() {
     };
 
     float y = 18.f;
-    heading_at(L"Menu Bar", y);
+    heading_at(L"Tray", y);
     y += 30.f;
     row_label(L"Show", gfx_->show[0].top, 26.f);
     const wchar_t* show_labels[] = {L"Memory", L"Memory + CPU"};
