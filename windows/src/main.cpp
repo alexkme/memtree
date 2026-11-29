@@ -2,6 +2,7 @@
 #include "autostart.h"
 #include "format.h"
 #include "grouping.h"
+#include "ipc.h"
 #include "log.h"
 #include "privilege.h"
 #include "process_collector.h"
@@ -99,8 +100,8 @@ const wchar_t* help_text() {
            L"  memtree status              Memory, CPU, and commit charge\n"
            L"  memtree top [--mem|--cpu]   Top 20 process groups\n"
            L"  memtree open treemap [mem|cpu]\n"
-           L"                              Open the treemap. Starts the app if it is not running.\n"
-           L"  memtree start               Run the logon task when it is installed, otherwise start normally.\n"
+           L"                              Open the treemap in the running instance, or start the app.\n"
+           L"  memtree start               Run the logon task when it is installed and memtree is not running.\n"
            L"  memtree install-autostart   Register an elevated logon task named memtree.\n"
            L"  memtree uninstall-autostart Remove that task.\n"
            L"  memtree --json status       Machine-readable status\n"
@@ -182,6 +183,11 @@ Cli parse(int argc, wchar_t** argv) {
 }
 
 int run_status(bool json) {
+    std::wstring remote;
+    if (memtree::ipc_request(json ? L"status json" : L"status", remote) && remote.rfind(L"ERR", 0) != 0) {
+        write_stdout(remote);
+        return 0;
+    }
     memtree::HostSampler sampler;
     sampler.sample();
     Sleep(250);
@@ -191,6 +197,11 @@ int run_status(bool json) {
 }
 
 int run_top(bool cpu) {
+    std::wstring remote;
+    if (memtree::ipc_request(cpu ? L"top cpu" : L"top mem", remote) && remote.rfind(L"ERR", 0) != 0) {
+        write_stdout(remote);
+        return 0;
+    }
     memtree::ProcessCollector collector;
     collector.sample();
     Sleep(300);
@@ -199,7 +210,16 @@ int run_top(bool cpu) {
     return 0;
 }
 
-void signal_existing(WPARAM mode) {
+bool instance_running() {
+    HANDLE existing = OpenMutexW(SYNCHRONIZE, FALSE, kMutexName);
+    if (existing == nullptr) {
+        return false;
+    }
+    CloseHandle(existing);
+    return true;
+}
+
+bool signal_existing(WPARAM mode) {
     const UINT message = RegisterWindowMessageW(kOpenMessage);
     HWND hwnd = nullptr;
     for (int attempt = 0; attempt < 40 && hwnd == nullptr; ++attempt) {
@@ -210,7 +230,7 @@ void signal_existing(WPARAM mode) {
     }
     if (hwnd == nullptr) {
         memtree::log_line(L"IPC send failed: MemtreeTrayWindow was not found");
-        return;
+        return false;
     }
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
@@ -226,6 +246,33 @@ void signal_existing(WPARAM mode) {
         static_cast<unsigned long long>(mode),
         posted ? 1 : 0,
         error);
+    return posted != FALSE;
+}
+
+int open_running(const Cli& cli) {
+    std::wstring command = L"open";
+    if (cli.mode_set) {
+        command = cli.cpu ? L"open cpu" : L"open mem";
+    }
+    std::wstring response;
+    if (memtree::ipc_request(command, response)) {
+        if (response.rfind(L"OK", 0) == 0) {
+            write_stdout(L"Opened the treemap.");
+            return 0;
+        }
+        write_stdout(response.empty() ? L"The running memtree did not open the treemap." : response);
+        return 1;
+    }
+    WPARAM mode = 2;
+    if (cli.mode_set) {
+        mode = cli.cpu ? 1 : 0;
+    }
+    if (!signal_existing(mode)) {
+        write_stdout(L"memtree is running, but the treemap could not be opened.");
+        return 1;
+    }
+    write_stdout(L"Opened the treemap.");
+    return 0;
 }
 
 int run_command(const Cli& cli) {
@@ -290,21 +337,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         return run_command(cli);
     }
     if (cli.action == Cli::Action::Start) {
-        HANDLE existing = OpenMutexW(SYNCHRONIZE, FALSE, kMutexName);
-        if (existing != nullptr) {
-            signal_existing(2);
-            CloseHandle(existing);
+        if (instance_running()) {
             write_stdout(L"memtree is already running.");
             return 0;
         }
         if (memtree::autostart_installed()) {
             std::wstring error;
-            if (memtree::autostart_run(error)) {
-                write_stdout(L"Started memtree.");
-                return 0;
+            if (!memtree::autostart_run(error)) {
+                write_stdout(error.empty() ? L"Couldn't start the memtree logon task." : error);
+                return 1;
             }
-            write_stdout(error);
+            write_stdout(L"Started memtree.");
+            return 0;
         }
+        write_stdout(L"Started memtree.");
+    }
+    if (cli.action == Cli::Action::Open && instance_running()) {
+        return open_running(cli);
     }
 
     HANDLE mutex = create_instance_mutex();
@@ -312,13 +361,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         return 1;
     }
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        WPARAM mode = 2;
-        if (cli.action == Cli::Action::Open && cli.mode_set) {
-            mode = cli.cpu ? 1 : 0;
-        }
-        signal_existing(mode);
         CloseHandle(mutex);
-        return 0;
+        if (cli.action == Cli::Action::Start) {
+            write_stdout(L"memtree is already running.");
+            return 0;
+        }
+        return open_running(cli);
+    }
+    if (cli.action == Cli::Action::Open) {
+        write_stdout(L"Opened the treemap.");
     }
 
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);

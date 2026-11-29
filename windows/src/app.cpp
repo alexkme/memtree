@@ -2,6 +2,7 @@
 
 #include "autostart.h"
 #include "grouping.h"
+#include "ipc.h"
 #include "log.h"
 #include "version.h"
 #include "window_chrome.h"
@@ -139,6 +140,7 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     allow_shell_message(hwnd_, WM_COMMAND, L"WM_COMMAND");
     allow_shell_message(hwnd_, WM_COPYDATA, L"WM_COPYDATA");
     allow_shell_message(hwnd_, open_message_, L"open");
+    ipc_.start(hwnd_, open_message_);
     clear_run_key();
 
     // Two samples with a short gap so the first tray tooltip already has a CPU percent.
@@ -391,8 +393,10 @@ void App::quit() {
         return;
     }
     quitting_ = true;
+    ipc_.stop();
     if (hwnd_ != nullptr) {
         KillTimer(hwnd_, kSampleTimer);
+        KillTimer(hwnd_, kTrayRetryTimer);
     }
     history_.save();
     save_mode();

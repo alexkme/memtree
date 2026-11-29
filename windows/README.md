@@ -56,7 +56,7 @@ To read those processes, install a logon task from an elevated terminal:
 memtree install-autostart
 ```
 
-The task is named `memtree`, runs as the current user at logon with highest privileges, and does not show a UAC prompt at login. `memtree start` runs that task when it exists, so the tray starts elevated without a prompt. Otherwise `start` launches this copy normally. **Start at login** in the tray menu toggles the same task. Any old `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\memtree` value is removed. Creating or deleting the task requires an elevated terminal. If it is not elevated, the command prints the failure and exits 1.
+The task is named `memtree`, runs as the current user at logon with highest privileges, and does not show a UAC prompt at login. `memtree start` runs that task when it exists and memtree is not already running, and prints `Started memtree.` or the failure. If memtree is already running it prints `memtree is already running.` and does not open a window. Otherwise `start` launches this copy normally. `memtree open treemap` asks the running instance over a pipe (`\\.\pipe\memtree-ipc`, NULL DACL) and prints whether the treemap opened. `top` and `status` use that same pipe when an elevated instance is running, so they see the processes the treemap sees. **Start at login** in the tray menu toggles the same task. Any old `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\memtree` value is removed. Creating or deleting the task requires an elevated terminal. If it is not elevated, the command prints the failure and exits 1.
 
 Settings (display mode, window size, and the update-check placeholder) are stored in `HKCU\Software\memtree`. History samples are stored in `%LOCALAPPDATA%\memtree\history.bin`.
 

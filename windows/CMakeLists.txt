@@ -27,6 +27,7 @@ add_executable(memtree WIN32
     src/inspector.cpp
     src/settings_window.cpp
     src/log.cpp
+    src/ipc.cpp
     res/memtree.rc
 )
 

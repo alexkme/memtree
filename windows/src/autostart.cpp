@@ -315,10 +315,35 @@ bool autostart_run(std::wstring& error) {
     release(task);
     release(folder);
     release(service);
-    if (FAILED(hr)) {
-        error = hresult_message(L"Starting the logon task", hr);
+    if (SUCCEEDED(hr)) {
+        return true;
+    }
+    error = hresult_message(L"Starting the logon task", hr);
+
+    wchar_t system_dir[MAX_PATH]{};
+    const UINT system_len = GetSystemDirectoryW(system_dir, MAX_PATH);
+    if (system_len == 0 || system_len >= MAX_PATH) {
         return false;
     }
+    const std::wstring exe = std::wstring(system_dir) + L"\\schtasks.exe";
+    std::wstring command = L"\"" + exe + L"\" /Run /TN memtree";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESHOWWINDOW;
+    startup.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
+        return false;
+    }
+    WaitForSingleObject(process.hProcess, 15000);
+    DWORD code = 1;
+    GetExitCodeProcess(process.hProcess, &code);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    if (code != 0) {
+        return false;
+    }
+    error.clear();
     return true;
 }
 

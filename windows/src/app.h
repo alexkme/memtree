@@ -1,6 +1,7 @@
 #pragma once
 
 #include "history.h"
+#include "ipc.h"
 #include "process_collector.h"
 #include "sampler.h"
 #include "settings_window.h"
@@ -48,6 +49,7 @@ private:
     HWND hwnd_ = nullptr;
     UINT open_message_ = 0;
     UINT taskbar_message_ = 0;
+    IpcServer ipc_;
     HostSampler sampler_;
     ProcessCollector collector_;
     HistoryStore history_;
