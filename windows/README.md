@@ -34,7 +34,7 @@ Launch `memtree.exe` with no arguments to run the tray app. A second launch open
 
 Windows 11 hides new tray icons. If the icon does not appear, turn it on under Settings, Personalization, Taskbar, Other system tray icons, memtree.
 
-Left-click the tray icon to toggle the treemap. It always opens in Memory mode. The Display setting, in the tray menu and in Settings, only changes the number drawn on the tray icon. Right-click for Open Treemap, Refresh Now, Display: Memory % or CPU %, Settings, Start at login, About, and Quit. The treemap is a borderless popup anchored to the tray icon. It closes on Esc or when it loses focus. Double-click an app tile for its process list. Double-click **Other** for the next page of 20. Backspace, the mouse back button, or the breadcrumb goes up, with a short zoom. `M` and `C` switch the metric. Ctrl+F filters by name or PID. Double-click a process row for its details. Quit asks, then closes the process's windows (or terminates it). Force Quit terminates it immediately.
+Left-click the tray icon to toggle the treemap. It always opens in Memory mode. **Show** (Memory, or Memory + CPU) only changes the number on the tray icon. The optional menu-bar glyph is drawn in that same icon; hiding it leaves the number, so the icon stays clickable. Right-click for Update Available (when a newer release was found), Open Treemap, Refresh Now, Show: Memory or Memory + CPU, Refresh every 5s / 8s / 10s, Settings, Check for Updates, Start at login, About, and Quit. The treemap is a borderless popup anchored to the tray icon. It closes on Esc or when it loses focus. Double-click an app tile for its process list. Double-click **Other** for the next page. Backspace, the mouse back button, or the breadcrumb goes up. That page change animates for a quarter second when Animation is on and Windows client-area animation is enabled. `M` and `C` switch the metric without animating. Ctrl+F filters by name or PID. Double-click a process row for its details. Quit asks, then closes the process's windows (or terminates it). Force Quit terminates it immediately. A global shortcut, set in Settings, toggles the treemap the same way a tray click does.
 
 ```bat
 memtree --version
@@ -42,6 +42,9 @@ memtree status
 memtree --json status
 memtree top [--mem|--cpu]
 memtree open treemap [mem|cpu]
+memtree open settings
+memtree update-check
+memtree --json update-check
 memtree start
 memtree install-autostart
 memtree uninstall-autostart
@@ -56,11 +59,13 @@ To read those processes, install a logon task from an elevated terminal:
 memtree install-autostart
 ```
 
-The task is named `memtree`, runs as the current user at logon with highest privileges, and does not show a UAC prompt at login. `memtree start` runs that task when it exists and memtree is not already running, and prints `Started memtree.` or the failure. If memtree is already running it prints `memtree is already running.` and does not open a window. Otherwise `start` launches this copy normally. `memtree open treemap` asks the running instance over a pipe (`\\.\pipe\memtree-ipc`, NULL DACL) and prints whether the treemap opened. `top` and `status` use that same pipe when an elevated instance is running, so they see the processes the treemap sees. **Start at login** in the tray menu toggles the same task. Any old `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\memtree` value is removed. Creating or deleting the task requires an elevated terminal. If it is not elevated, the command prints the failure and exits 1.
+The task is named `memtree`, runs as the current user at logon with highest privileges, and does not show a UAC prompt at login. `memtree start` runs that task when it exists and memtree is not already running, and prints `Started memtree.` or the failure. If memtree is already running it prints `memtree is already running.` and does not open a window. Otherwise `start` launches this copy normally. `memtree open treemap` and `memtree open settings` ask the running instance over a pipe (`\\.\pipe\memtree-ipc`, NULL DACL), so a normal terminal can open either window on the elevated task. `top` and `status` use that same pipe when an elevated instance is running, so they see the processes the treemap sees. **Start at login** in the tray menu toggles the same task. Any old `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\memtree` value is removed. Creating or deleting the task requires an elevated terminal. If it is not elevated, the command prints the failure and exits 1.
 
-Settings (display mode, window size, and the update-check placeholder) are stored in `HKCU\Software\memtree`. History samples are stored in `%LOCALAPPDATA%\memtree\history.bin`.
+`memtree update-check` asks GitHub for `alexkme/memtree` `releases/latest` and prints the result. Exit 0 means this build is current or no release exists, 1 means a newer release exists, and 3 means the check failed (the reason goes to stderr). Nothing is downloaded. `--json update-check` prints the same result as JSON.
 
-While the treemap, process list, inspector, and settings are all closed, the app samples system memory and CPU every 2 seconds and releases the Direct2D devices and process caches. Opening any of those windows refreshes processes every second.
+Settings are stored in `HKCU\Software\memtree` and applied as they change. The window matches the macOS layout: Menu Bar (Show, Refresh, Icon), Treemap (page size, Fit to window, page coefficient, area exponent, shortcut, animation), Updates, then a Windows-only Login row, then the coffee note. Window size is stored there too. History samples are stored in `%LOCALAPPDATA%\memtree\history.bin`.
+
+The refresh interval (5, 8, or 10 seconds, default 8) is the tray and history timer. History still keeps about one sample a minute. While the treemap is visible it refreshes process groups once a second, and those extra samples are not written into history. While the treemap, process list, inspector, and settings are all closed, the app releases the Direct2D devices and process caches. Closing Settings releases its Direct2D, WIC, and tooltip resources. The window stays hidden so it can open again.
 
 ## Troubleshooting
 
@@ -68,32 +73,31 @@ While the treemap, process list, inspector, and settings are all closed, the app
 
 An elevated logon task can end up with a live `MemtreeTrayWindow` and no tray icon. Explorer runs at medium integrity. After it recreates the notification area (common at the end of logon), it broadcasts `TaskbarCreated`. User Interface Privilege Isolation drops that message, and the tray callback, on the way into the high-integrity window. The first `NIM_ADD` may already have succeeded, so the app keeps calling `NIM_MODIFY` against an icon Explorer no longer has, and the icon stays gone. A fresh `schtasks /Run` after the taskbar is up adds the icon in a few milliseconds; `Shell_NotifyIconGetRect` then returns a rectangle inside the overflow flyout. Windows 11 leaves a new icon in that flyout until it is turned on under Settings, Personalization, Taskbar, Other system tray icons.
 
-The elevated window allows `TaskbarCreated`, the tray callback, `WM_COMMAND`, `WM_COPYDATA`, and `memtree.OpenTreemap.v1` with `ChangeWindowMessageFilterEx`. If `NIM_ADD` fails, the app deletes a stale icon with the same window and id, then retries. If `NIM_MODIFY` fails, it deletes and adds the icon again. While the shell tray is missing, or an add still fails, a timer retries from 500 ms out to 8 s. `NOTIFYICON_VERSION_4` puts the click in the low word of `lParam` and the anchor point in `wParam`. A fixed `NIF_GUID` is not used: the plain id already registers, and a GUID stays tied to the executable path that first created it.
+The elevated window allows `TaskbarCreated`, the tray callback, `WM_COMMAND`, `WM_COPYDATA`, `memtree.OpenTreemap.v1`, and `memtree.OpenSettings.v1` with `ChangeWindowMessageFilterEx`. If `NIM_ADD` fails, the app deletes a stale icon with the same window and id, then retries. If `NIM_MODIFY` fails, it deletes and adds the icon again. While the shell tray is missing, or an add still fails, a timer retries from 500 ms out to 8 s. `NOTIFYICON_VERSION_4` puts the click in the low word of `lParam` and the anchor point in `wParam`. A fixed `NIF_GUID` is not used: the plain id already registers, and a GUID stays tied to the executable path that first created it.
 
 ## What works
 
-- Tray icon with the memory or CPU percent, redrawn for the current small-icon DPI, and restored after Explorer restarts
+- Tray icon with the memory percent, an optional second CPU line, and the selected menu glyph, redrawn for the current small-icon DPI, and restored after Explorer restarts. A newer release appends `Update available` to the tooltip
 - Tooltip: `Memory 12.3 / 31.6 GB (39%)  CPU 4%  Commit 18.0 / 36.0 GB`
-- Squarified treemap of the top 20 groups plus Other, colored like the macOS categories, with hover, tooltips, and a 200 ms drill animation
+- Squarified treemap of the top page of groups plus Other, colored like the macOS categories, with hover, tooltips, and a 250 ms page animation. Tile area uses the area exponent. Page size is 20, 40, 60, 80, or 100, or Fit to window (`round(sqrt(area) * coefficient)`, clamped to 8...200)
 - Process list (Name, PID, User, Memory, CPU, Elapsed) with header sorting, Quit, and Force Quit
 - Inspector for one process: general details and a memory tab
-- Settings for the display mode, the logon task, and an update-check placeholder
+- Settings with the macOS controls: show mode, refresh interval, tray glyph, page size, Fit to window, page coefficient, area exponent, global hotkey, animation, daily update check, start at login, and the coffee button. `RegisterHotKey` uses the shortcut; a conflict stays saved and shows "That shortcut is already in use."
+- Daily update check against `https://api.github.com/repos/alexkme/memtree/releases/latest` (User-Agent `memtree/0.1.2`), at most once per 24 hours after a success and again after 6 hours after a failure. A newer version adds **Update Available** to the tray menu and opens the release page. Check for Updates always runs when chosen from the menu
 - Private working set (`PrivateWorkingSetSize`, then `PrivateUsage`, then working set) and CPU from `GetProcessTimes` divided by the logical processor count
 - `SeDebugPrivilege` when the process is allowed to enable it, so an elevated tray can read nearly every process
 - Groups merged by executable name, labeled with the version-info FileDescription when it is available
 - In-memory history: 1,440 one-minute samples and 2,016 five-minute averages, saved every 10 minutes and on exit
 - Single-instance mutex `Local\memtree-single-instance`, visible across medium and high integrity
-- CLI status, top 20, JSON status, version, `open treemap`, `start`, and the autostart task commands
+- CLI status, top 20, JSON status, version, `open treemap`, `open settings`, `update-check`, `start`, and the autostart task commands
 
 ## Gaps compared with macOS
 
 - The process list is flat. It does not indent child processes or show an aggregate such as `727 MB (6.4 GB)`
 - The inspector has General and Memory only. There is no Statistics tab, open-files list, or Sample button. Command lines for 32-bit processes are empty
-- Settings is the display mode, the logon task, and an update-check placeholder. There is no tile editor, area curve, shortcut, or animation toggle
-- No `tree`, `history`, `stop`, or `top --group` commands. `update-check` is a saved checkbox and does not contact the network
+- No `tree`, `history`, `stop`, or `top --group` commands
 - No history chart. Samples are recorded, but nothing draws them
 - No memory pressure or swap. Commit charge is shown instead of Activity Monitor's app, wired, and compressed split
-- No global hotkey or dynamic page size
 - Grouping is by executable name, with a category for browsers, developer tools, VMs, and system processes. It is not an app-bundle or helper-process grouping
 - Search matches the display name and PID only
 - Per-process memory is the private working set, not `phys_footprint`. The treemap total is that sum, so it can sit below the system "used" figure, which includes cache
