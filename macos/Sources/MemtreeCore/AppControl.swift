@@ -62,57 +62,80 @@ public struct AppControl: Sendable {
         }
     )
 
-    public func start(json: Bool) -> CLIResult {
+    public func start(json: Bool, toolVersion: String = AppVersion.current, now: Date = Date()) -> CLIResult {
         let running = runningPIDs()
         if let pid = running.first {
-            return Self.result(json: json, status: "already_running", pid: pid,
-                               text: "memtree is already running (pid \(pid)).", code: 0)
+            return Self.result(json: json, command: "start", status: "already_running", pid: pid,
+                               text: "memtree is already running (pid \(pid)).", code: 0,
+                               toolVersion: toolVersion, now: now)
         }
         guard let app = findApp() else {
-            return Self.failure(json: json, text: AppLocator.notFoundMessage)
+            return Self.failure(json: json, command: "start", codeName: CLIJSON.unavailable,
+                                text: AppLocator.notFoundMessage, toolVersion: toolVersion, now: now)
         }
         guard launch(app) else {
-            return Self.failure(json: json, text: "Couldn't start \(app.path).")
+            return Self.failure(json: json, command: "start", codeName: CLIJSON.io,
+                                text: "Couldn't start \(app.path).", toolVersion: toolVersion, now: now)
         }
         if wait(5, { !runningPIDs().isEmpty }), let pid = runningPIDs().first {
-            return Self.result(json: json, status: "started", pid: pid,
-                               text: "Started memtree (pid \(pid)) from \(app.path).", code: 0)
+            return Self.result(json: json, command: "start", status: "started", pid: pid,
+                               text: "Started memtree (pid \(pid)) from \(app.path).", code: 0,
+                               toolVersion: toolVersion, now: now)
         }
-        return Self.failure(json: json, text: "Started \(app.path), but memtree did not appear to be running after 5 seconds.")
+        return Self.failure(
+            json: json, command: "start", codeName: CLIJSON.io,
+            text: "Started \(app.path), but memtree did not appear to be running after 5 seconds.",
+            toolVersion: toolVersion, now: now
+        )
     }
 
-    public func stop(json: Bool) -> CLIResult {
+    public func stop(json: Bool, toolVersion: String = AppVersion.current, now: Date = Date()) -> CLIResult {
         let running = runningPIDs()
         guard !running.isEmpty else {
-            return Self.result(json: json, status: "not_running", pid: nil, text: "memtree is not running.", code: 0)
+            return Self.result(json: json, command: "stop", status: "not_running", pid: nil,
+                               text: "memtree is not running.", code: 0, toolVersion: toolVersion, now: now)
         }
         terminate()
         if wait(5, { runningPIDs().isEmpty }) {
-            return Self.result(json: json, status: "stopped", pid: nil, text: "Stopped memtree.", code: 0)
+            return Self.result(json: json, command: "stop", status: "stopped", pid: nil,
+                               text: "Stopped memtree.", code: 0, toolVersion: toolVersion, now: now)
         }
-        return Self.failure(json: json, text: "memtree is still running after 5 seconds.")
+        return Self.failure(json: json, command: "stop", codeName: CLIJSON.io,
+                            text: "memtree is still running after 5 seconds.", toolVersion: toolVersion, now: now)
     }
 
-    private static func result(json: Bool, status: String, pid: Int32?, text: String, code: Int32) -> CLIResult {
+    private static func result(
+        json: Bool,
+        command: String,
+        status: String,
+        pid: Int32?,
+        text: String,
+        code: Int32,
+        toolVersion: String,
+        now: Date
+    ) -> CLIResult {
         if json {
-            var object: [String: Any] = ["status": status]
-            if let pid { object["pid"] = Int(pid) }
-            return CLIResult(stdout: encode(object) + "\n", stderr: "", code: code)
+            var data: [String: Any] = ["status": status]
+            if let pid { data["pid"] = Int(pid) }
+            let body = CLIJSON.success(command: command, data: data, toolVersion: toolVersion, now: now)
+            return CLIResult(stdout: body + "\n", stderr: "", code: code)
         }
         return CLIResult(stdout: text + "\n", stderr: "", code: code)
     }
 
-    private static func failure(json: Bool, text: String) -> CLIResult {
+    private static func failure(
+        json: Bool,
+        command: String,
+        codeName: String,
+        text: String,
+        toolVersion: String,
+        now: Date
+    ) -> CLIResult {
         if json {
-            return CLIResult(stdout: encode(["status": "error", "error": text]) + "\n", stderr: "", code: 1)
+            let body = CLIJSON.failure(command: command, code: codeName, message: text, toolVersion: toolVersion, now: now)
+            return CLIResult(stdout: body + "\n", stderr: "", code: 1)
         }
         return CLIResult(stdout: "", stderr: text + "\n", code: 1)
-    }
-
-    private static func encode(_ object: [String: Any]) -> String {
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-              let text = String(data: data, encoding: .utf8) else { return "{}" }
-        return text
     }
 }
 

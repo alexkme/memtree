@@ -97,11 +97,28 @@ final class AppControlTests: XCTestCase {
         XCTAssertEqual(system.control.stop(json: false).code, 1)
     }
 
-    func testJSONOutput() {
+    func testJSONOutput() throws {
         let system = FakeSystem()
         system.pids = [5]
-        XCTAssertEqual(system.control.start(json: true).stdout, "{\"pid\":5,\"status\":\"already_running\"}\n")
-        XCTAssertEqual(FakeSystem().control.stop(json: true).stdout, "{\"status\":\"not_running\"}\n")
+        let started = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(system.control.start(json: true, toolVersion: "0.1.2").stdout.utf8)) as? [String: Any])
+        XCTAssertEqual(started["ok"] as? Bool, true)
+        XCTAssertEqual(started["command"] as? String, "start")
+        XCTAssertEqual(started["schema_version"] as? Int, 1)
+        XCTAssertEqual(started["platform"] as? String, "macos")
+        let startedData = try XCTUnwrap(started["data"] as? [String: Any])
+        XCTAssertEqual(startedData["status"] as? String, "already_running")
+        XCTAssertEqual(startedData["pid"] as? Int, 5)
+        let stopped = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(FakeSystem().control.stop(json: true, toolVersion: "0.1.2").stdout.utf8)) as? [String: Any])
+        XCTAssertEqual(stopped["command"] as? String, "stop")
+        XCTAssertEqual((stopped["data"] as? [String: Any])?["status"] as? String, "not_running")
+        let missing = FakeSystem()
+        missing.app = nil
+        let failed = missing.control.start(json: true, toolVersion: "0.1.2")
+        XCTAssertEqual(failed.code, 1)
+        let errorObject = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(failed.stdout.utf8)) as? [String: Any])
+        XCTAssertEqual(errorObject["ok"] as? Bool, false)
+        XCTAssertNil(errorObject["data"])
+        XCTAssertEqual((errorObject["error"] as? [String: Any])?["code"] as? String, "unavailable")
     }
 
     func testRunnerUsesInjectedControl() {

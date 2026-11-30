@@ -15,21 +15,21 @@ if CLIParser.isGUILaunch(guiArguments) {
 
 enum CLIMain {
     static func run(_ arguments: [String]) -> Int32 {
+        let result: CLIResult
         do {
             let invocation = try CLIParser.parse(arguments)
-            let result = CLIRunner.execute(invocation)
-            if !result.stdout.isEmpty { print(result.stdout, terminator: result.stdout.hasSuffix("\n") ? "" : "\n") }
-            if !result.stderr.isEmpty { fputs(result.stderr, stderr) }
-            if let path = result.openURL {
-                NSWorkspace.shared.open(URL(fileURLWithPath: path))
-            }
-            return result.code
+            result = CLIRunner.execute(invocation)
         } catch let error as CLIParseError {
-            fputs("\(error.description)\n\n\(CLIHelp.text)\n", stderr)
-            return 2
+            result = CLIErrors.parseFailure(arguments: arguments, error: error)
         } catch {
             fputs("\(error)\n", stderr)
             return 2
         }
+        if !result.stdout.isEmpty { print(result.stdout, terminator: result.stdout.hasSuffix("\n") ? "" : "\n") }
+        if !result.stderr.isEmpty { fputs(result.stderr, stderr) }
+        if let path = result.openURL {
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        }
+        return result.code
     }
 }

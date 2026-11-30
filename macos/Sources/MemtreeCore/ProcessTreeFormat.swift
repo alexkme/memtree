@@ -69,14 +69,18 @@ public enum ProcessTreeFormat {
         return aligned(rows, color: color)
     }
 
-    public static func json(_ nodes: [ProcessTreeNode], sort: ProcessTreeSort) -> String {
-        let object: [String: Any] = [
+    public static func json(
+        _ nodes: [ProcessTreeNode],
+        sort: ProcessTreeSort,
+        toolVersion: String = AppVersion.current,
+        now: Date = Date()
+    ) -> String {
+        let data: [String: Any] = [
+            "memoryMetric": CLIJSON.memoryMetric,
             "processes": nodes.map(row),
             "sort": sort.rawValue
         ]
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-              let text = String(data: data, encoding: .utf8) else { return "{}" }
-        return text
+        return CLIJSON.success(command: "tree", data: data, toolVersion: toolVersion, now: now)
     }
 
     private struct TreeColumns {
@@ -128,12 +132,12 @@ public enum ProcessTreeFormat {
         [
             "children": node.children.map(row),
             "cpuPercent": decimal(node.member.cpuPercent),
-            "footprint": number(node.member.footprint),
+            "memoryBytes": number(node.member.footprint),
             "name": node.member.name,
             "pid": node.member.pid,
             "ppid": node.member.ppid,
             "totalCPU": decimal(node.totalCPU),
-            "totalFootprint": number(node.totalFootprint)
+            "totalMemoryBytes": number(node.totalFootprint)
         ]
     }
 
@@ -242,7 +246,9 @@ public enum ProcessTreeReport {
         depth: Int?,
         minimumMemory: UInt64?,
         json: Bool,
-        color: Bool
+        color: Bool,
+        toolVersion: String = AppVersion.current,
+        now: Date = Date()
     ) -> ProcessTreeRender {
         let built = ProcessTree.build(members, sort: MemberSort(order: .memory, ascending: false))
         let chosen: [ProcessTreeNode]
@@ -259,7 +265,7 @@ public enum ProcessTreeReport {
             minimumMemory: minimumMemory
         )
         if json {
-            return .text(ProcessTreeFormat.json(viewed, sort: sort))
+            return .text(ProcessTreeFormat.json(viewed, sort: sort, toolVersion: toolVersion, now: now))
         }
         return .text(ProcessTreeFormat.text(viewed, color: color))
     }

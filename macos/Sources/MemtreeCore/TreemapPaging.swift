@@ -125,14 +125,99 @@ public enum TreemapPaging {
 }
 
 public enum TopFormat {
-    public static func text(groups: [ProcessGroup], sort: TopSort) -> String {
+    public static func text(groups: [ProcessGroup], sort: TopSort, count: Int = CLIDefaults.topCount) -> String {
         let ranked = ordered(groups, sort: sort)
+        if count == 0 {
+            guard !ranked.isEmpty else { return "No processes to show.\n" }
+            return render(
+                rows: ranked.map { Row(name: $0.name, value: metric($0, sort: sort), childCount: $0.childCount, isOther: false) },
+                total: ranked.reduce(0) { $0 + metric($1, sort: sort) },
+                sort: sort,
+                unreadable: groups.reduce(0) { $0 + $1.unreadableCount }
+            )
+        }
         let items = TreemapPaging.items(groups: ranked, mode: sort == .cpu ? .cpu : .memory)
-        let page = TreemapPaging.page(items: items, offset: 0)
+        let page = TreemapPaging.page(items: items, offset: 0, pageSize: max(count, 1))
         guard !page.isEmpty else { return "No processes to show.\n" }
-        var lines = ["Rank  Name  Value  Share  Processes"]
         let total = items.reduce(0) { $0 + $1.value }
-        for (index, item) in page.enumerated() {
+        return render(
+            rows: page.map { Row(name: $0.name, value: $0.value, childCount: $0.childCount, isOther: $0.isOther) },
+            total: total,
+            sort: sort,
+            unreadable: groups.reduce(0) { $0 + $1.unreadableCount }
+        )
+    }
+
+    public static func json(
+        groups: [ProcessGroup],
+        sort: TopSort,
+        count: Int = CLIDefaults.topCount,
+        includeMembers: Bool = false,
+        toolVersion: String = AppVersion.current,
+        now: Date = Date()
+    ) -> String {
+        let ranked = ordered(groups, sort: sort)
+        let positive = ranked.filter { metric($0, sort: sort) > 0 }
+        let population = count == 0 ? ranked : positive
+        let total = population.reduce(0.0) { $0 + metric($1, sort: sort) }
+        var rows: [[String: Any]] = []
+        let shown: [ProcessGroup]
+        let remainder: ArraySlice<ProcessGroup>
+        if count == 0 {
+            shown = ranked
+            remainder = []
+        } else {
+            shown = Array(positive.prefix(count))
+            remainder = positive.dropFirst(shown.count)
+        }
+        for (index, group) in shown.enumerated() {
+            rows.append(groupRow(
+                group: group,
+                rank: index + 1,
+                share: share(metric(group, sort: sort), total: total),
+                includeMembers: includeMembers,
+                sort: sort
+            ))
+        }
+        if !remainder.isEmpty {
+            let memory = remainder.reduce(UInt64(0)) { $0 + $1.footprint }
+            let cpuValues = remainder.compactMap(\.cpuPercent)
+            let cpu = cpuValues.isEmpty ? nil : cpuValues.reduce(0, +)
+            let children = remainder.reduce(0) { $0 + $1.childCount }
+            let value = sort == .cpu ? (cpu ?? 0) : Double(memory)
+            rows.append([
+                "category": "other",
+                "childCount": children,
+                "cpuPercent": CLIJSON.decimal(cpu),
+                "id": "other",
+                "isOther": true,
+                "memoryBytes": memory,
+                "name": "Other",
+                "rank": shown.count + 1,
+                "sharePercent": share(value, total: total)
+            ])
+        }
+        let data: [String: Any] = [
+            "count": count,
+            "groups": rows,
+            "memoryMetric": CLIJSON.memoryMetric,
+            "sort": sort.rawValue,
+            "totalGroups": groups.count,
+            "unreadableCount": groups.reduce(0) { $0 + $1.unreadableCount }
+        ]
+        return CLIJSON.success(command: "top", data: data, toolVersion: toolVersion, now: now)
+    }
+
+    private struct Row {
+        var name: String
+        var value: Double
+        var childCount: Int
+        var isOther: Bool
+    }
+
+    private static func render(rows: [Row], total: Double, sort: TopSort, unreadable: Int) -> String {
+        var lines = ["Rank  Name  Value  Share  Processes"]
+        for (index, item) in rows.enumerated() {
             let share = total > 0 ? item.value / total * 100 : 0
             let value = sort == .cpu
                 ? String(format: "%.1f%%", item.value)
@@ -140,31 +225,46 @@ public enum TopFormat {
             let rank = item.isOther ? "Other" : "\(index + 1)"
             lines.append("\(rank)  \(item.name)  \(value)  \(Int(share.rounded()))%  \(item.childCount)")
         }
-        let unreadable = groups.reduce(0) { $0 + $1.unreadableCount }
         if unreadable > 0 {
             lines.append("\(unreadable) unreadable processes were counted as 0.")
         }
         return lines.joined(separator: "\n")
     }
 
-    public static func json(groups: [ProcessGroup], sort: TopSort) -> String {
-        let ranked = ordered(groups, sort: sort)
-        let rows: [[String: Any]] = ranked.map { group in
-            [
-                "category": group.category.rawValue,
-                "childCount": group.childCount,
-                "cpuPercent": group.cpuPercent.map { NSDecimalNumber(string: String(format: "%.1f", $0)) } ?? NSNull(),
-                "footprint": group.footprint,
-                "id": group.id,
-                "members": GroupDetail.memberRows(group.members, sort: sort),
-                "name": group.name,
-                "unreadableCount": group.unreadableCount
-            ]
+    private static func groupRow(
+        group: ProcessGroup,
+        rank: Int,
+        share: Any,
+        includeMembers: Bool,
+        sort: TopSort
+    ) -> [String: Any] {
+        var row: [String: Any] = [
+            "category": group.category.rawValue,
+            "childCount": group.childCount,
+            "cpuPercent": CLIJSON.decimal(group.cpuPercent),
+            "id": group.id,
+            "isOther": false,
+            "memoryBytes": group.footprint,
+            "name": group.name,
+            "rank": rank,
+            "sharePercent": share
+        ]
+        if includeMembers {
+            row["members"] = GroupDetail.memberRows(group.members, sort: sort)
         }
-        let object: [String: Any] = ["count": ranked.count, "groups": rows, "sort": sort.rawValue]
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-              let text = String(data: data, encoding: .utf8) else { return "{}" }
-        return text
+        return row
+    }
+
+    private static func metric(_ group: ProcessGroup, sort: TopSort) -> Double {
+        switch sort {
+        case .memory: return Double(group.footprint)
+        case .cpu: return group.cpuPercent ?? 0
+        }
+    }
+
+    private static func share(_ value: Double, total: Double) -> Any {
+        let percent = total > 0 ? value / total * 100 : 0
+        return CLIJSON.decimal(percent)
     }
 
     private static func ordered(_ groups: [ProcessGroup], sort: TopSort) -> [ProcessGroup] {
@@ -285,8 +385,8 @@ public enum GroupDetail {
         }
     }
 
-    public static func text(group: ProcessGroup, sort: TopSort) -> String {
-        let rows = presented(group.members, sort: sort)
+    public static func text(group: ProcessGroup, sort: TopSort, count: Int? = nil) -> String {
+        let rows = detailedMembers(group.members, sort: sort, count: count)
         let total = sort == .cpu
             ? String(format: "%.1f%%", group.cpuPercent ?? 0)
             : ByteFormat.string(group.footprint)
@@ -307,31 +407,53 @@ public enum GroupDetail {
         return lines.joined(separator: "\n")
     }
 
-    public static func json(group: ProcessGroup, sort: TopSort) -> String {
-        let object: [String: Any] = [
-            "cpuPercent": group.cpuPercent.map { NSDecimalNumber(string: String(format: "%.1f", $0)) } ?? NSNull(),
-            "footprint": group.footprint,
+    public static func json(
+        group: ProcessGroup,
+        sort: TopSort,
+        count: Int? = nil,
+        toolVersion: String = AppVersion.current,
+        now: Date = Date()
+    ) -> String {
+        let requested = (count ?? 0) > 0 ? count! : 0
+        let members = detailedMembers(group.members, sort: sort, count: count)
+        let data: [String: Any] = [
+            "category": group.category.rawValue,
+            "childCount": group.childCount,
+            "count": requested,
+            "cpuPercent": CLIJSON.decimal(group.cpuPercent),
             "id": group.id,
-            "members": memberRows(presented(group.members, sort: sort), sort: sort),
+            "memoryBytes": group.footprint,
+            "memoryMetric": CLIJSON.memoryMetric,
+            "members": memberRows(members, sort: sort),
             "name": group.name,
             "sort": sort.rawValue,
             "unreadableCount": group.unreadableCount
         ]
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-              let text = String(data: data, encoding: .utf8) else { return "{}" }
-        return text
+        return CLIJSON.success(command: "group", data: data, toolVersion: toolVersion, now: now)
+    }
+
+    /// `count` nil or 0 keeps every member. A positive count keeps the first rows in sort order.
+    static func detailedMembers(_ members: [GroupMember], sort: TopSort, count: Int?) -> [GroupMember] {
+        let orderedMembers = ordered(members, sort: sort)
+        let limited: [GroupMember]
+        if let count, count > 0 {
+            limited = Array(orderedMembers.prefix(count))
+        } else {
+            limited = orderedMembers
+        }
+        return presented(limited, sort: sort)
     }
 
     static func memberRows(_ members: [GroupMember], sort: TopSort) -> [[String: Any]] {
         ordered(members, sort: sort).map { member in
             var row: [String: Any] = [
-                "cpuPercent": member.cpuPercent.map { NSDecimalNumber(string: String(format: "%.1f", $0)) } ?? NSNull(),
-                "footprint": member.footprint.map { NSNumber(value: $0) } ?? NSNull(),
+                "cpuPercent": CLIJSON.decimal(member.cpuPercent),
+                "memoryBytes": CLIJSON.bytes(member.footprint),
                 "name": member.name,
                 "path": member.path,
                 "pid": member.pid,
                 "ppid": member.ppid,
-                "startedAt": member.startedAt.map { NSNumber(value: $0.timeIntervalSince1970) } ?? NSNull(),
+                "startedAt": member.startedAt.map { CLIJSON.iso($0) } ?? NSNull(),
                 "uid": member.uid,
                 "user": AccountName.display(uid: member.uid)
             ]

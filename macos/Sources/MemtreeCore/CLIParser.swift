@@ -13,15 +13,34 @@ public enum HistoryBucket: String, Equatable, Sendable {
 public enum CLICommand: Equatable, Sendable {
     case help
     case status
-    case top(sort: TopSort, group: String?)
+    case top(sort: TopSort, group: String?, count: Int?, includeMembers: Bool)
     case tree(selector: ProcessTreeSelector?, depth: Int?, minimumMemory: UInt64?, sort: ProcessTreeSort)
     case treeImage(png: String, openAfterWrite: Bool, cpu: Bool)
-    case history(bucket: HistoryBucket)
+    case history(bucket: HistoryBucket, count: Int?, since: Date?)
     case version
     case updateCheck
     case start
     case stop
     case open(AppLink)
+    case find(query: String, count: Int?, sort: TopSort, since: Date?)
+    case pressure(since: Date?)
+
+    public var jsonName: String {
+        switch self {
+        case .help: return "help"
+        case .status: return "status"
+        case .top(_, let group, _, _): return group == nil ? "top" : "group"
+        case .tree, .treeImage: return "tree"
+        case .history: return "history"
+        case .version: return "version"
+        case .updateCheck: return "update-check"
+        case .start: return "start"
+        case .stop: return "stop"
+        case .open: return "open"
+        case .find: return "find"
+        case .pressure: return "pressure"
+        }
+    }
 }
 
 public struct CLIInvocation: Equatable, Sendable {
@@ -43,6 +62,11 @@ public enum CLIParseError: Error, Equatable, Sendable {
     case invalidTreeSort(String)
     case invalidSize(String)
     case invalidPID(String)
+    case invalidCount(String)
+    case invalidSince(String)
+    case rejectedFlag(String)
+    case optionNotAllowed(String)
+    case missingFindQuery
     case treeImageExcludesFilters
     case openRequiresPNG
     case optionOnlyForTree(String)
@@ -56,7 +80,19 @@ public enum CLIParser {
         arguments.count <= 1
     }
 
-    public static func parse(_ arguments: [String]) throws -> CLIInvocation {
+    /// Command name for a JSON error when parsing failed. `top --group` is `group`.
+    public static func jsonCommandName(_ arguments: [String]) -> String {
+        let tokens = arguments.dropFirst().filter { $0 != "--json" }
+        let known = [
+            "status", "top", "tree", "history", "version", "update-check",
+            "start", "stop", "open", "find", "pressure", "help"
+        ]
+        let command = tokens.first { known.contains($0) }
+        if command == "top", tokens.contains("--group") { return "group" }
+        return command ?? "unknown"
+    }
+
+    public static func parse(_ arguments: [String], now: Date = Date()) throws -> CLIInvocation {
         let tokens = Array(arguments.dropFirst())
         var json = false
         var command: String?
@@ -70,16 +106,25 @@ public enum CLIParser {
         var expectDepth = false
         var expectMinMem = false
         var expectSort = false
+        var expectCount = false
+        var expectSince = false
         var depth: Int?
         var minimumMemory: UInt64?
         var treeSort: ProcessTreeSort?
         var explicitTreeSort = false
         var processToken: String?
+        var findQuery: String?
         var treeOnlyFlag: String?
         var openTarget: String?
         var openArgument: String?
+        var count: Int?
+        var since: Date?
+        var includeMembers = false
 
         for token in tokens {
+            if isRejectedFlag(token) {
+                throw CLIParseError.rejectedFlag(token)
+            }
             if expectPNG {
                 png = token
                 expectPNG = false
@@ -112,6 +157,22 @@ public enum CLIParser {
                 }
                 treeSort = parsed
                 expectSort = false
+                continue
+            }
+            if expectCount {
+                guard token.allSatisfy(isASCIIDigit), let value = Int(token), value >= 0 else {
+                    throw CLIParseError.invalidCount(token)
+                }
+                count = value
+                expectCount = false
+                continue
+            }
+            if expectSince {
+                guard let parsed = parseSince(token, now: now) else {
+                    throw CLIParseError.invalidSince(token)
+                }
+                since = parsed
+                expectSince = false
                 continue
             }
             switch token {
@@ -147,6 +208,12 @@ public enum CLIParser {
                 bucket = .oneMinute
             case "--5m":
                 bucket = .fiveMinute
+            case "--count":
+                expectCount = true
+            case "--since":
+                expectSince = true
+            case "--include-members":
+                includeMembers = true
             default:
                 if token.hasPrefix("-") {
                     throw CLIParseError.unknownCommand(token)
@@ -155,6 +222,8 @@ public enum CLIParser {
                     command = token
                 } else if command == "tree", processToken == nil {
                     processToken = token
+                } else if command == "find", findQuery == nil {
+                    findQuery = token
                 } else if command == "open", openTarget == nil {
                     openTarget = token
                 } else if command == "open", openArgument == nil {
@@ -164,23 +233,27 @@ public enum CLIParser {
                 }
             }
         }
-        if expectPNG {
-            throw CLIParseError.missingPNGPath
-        }
-        if expectGroup {
-            throw CLIParseError.missingGroupName
-        }
-        if expectDepth {
-            throw CLIParseError.missingOptionValue("--depth")
-        }
-        if expectMinMem {
-            throw CLIParseError.missingOptionValue("--min-mem")
-        }
-        if expectSort {
-            throw CLIParseError.missingOptionValue("--sort")
-        }
+        if expectPNG { throw CLIParseError.missingPNGPath }
+        if expectGroup { throw CLIParseError.missingGroupName }
+        if expectDepth { throw CLIParseError.missingOptionValue("--depth") }
+        if expectMinMem { throw CLIParseError.missingOptionValue("--min-mem") }
+        if expectSort { throw CLIParseError.missingOptionValue("--sort") }
+        if expectCount { throw CLIParseError.missingOptionValue("--count") }
+        if expectSince { throw CLIParseError.missingOptionValue("--since") }
         if let treeOnlyFlag, command != "tree" {
             throw CLIParseError.optionOnlyForTree(treeOnlyFlag)
+        }
+        if count != nil, !allowsCount(command) {
+            throw CLIParseError.optionNotAllowed("--count")
+        }
+        if since != nil, !allowsSince(command) {
+            throw CLIParseError.optionNotAllowed("--since")
+        }
+        if includeMembers, command != "top" {
+            throw CLIParseError.optionNotAllowed("--include-members")
+        }
+        if groupName != nil, command != "top" {
+            throw CLIParseError.optionNotAllowed("--group")
         }
 
         switch command {
@@ -189,7 +262,10 @@ public enum CLIParser {
         case "status":
             return CLIInvocation(json: json, command: .status)
         case "top":
-            return CLIInvocation(json: json, command: .top(sort: sort, group: groupName))
+            return CLIInvocation(
+                json: json,
+                command: .top(sort: sort, group: groupName, count: count, includeMembers: includeMembers)
+            )
         case "tree":
             if openAfterWrite, png == nil {
                 throw CLIParseError.openRequiresPNG
@@ -214,7 +290,7 @@ public enum CLIParser {
             )
         case "history":
             guard let bucket else { throw CLIParseError.missingHistoryBucket }
-            return CLIInvocation(json: json, command: .history(bucket: bucket))
+            return CLIInvocation(json: json, command: .history(bucket: bucket, count: count, since: since))
         case "version":
             return CLIInvocation(json: json, command: .version)
         case "update-check":
@@ -225,9 +301,61 @@ public enum CLIParser {
             return CLIInvocation(json: json, command: .stop)
         case "open":
             return CLIInvocation(json: json, command: .open(try openLink(target: openTarget, argument: openArgument)))
+        case "find":
+            guard let findQuery else { throw CLIParseError.missingFindQuery }
+            if findQuery.allSatisfy(isASCIIDigit) {
+                guard Int32(findQuery) != nil else { throw CLIParseError.invalidPID(findQuery) }
+            }
+            return CLIInvocation(
+                json: json,
+                command: .find(query: findQuery, count: count, sort: sort, since: since)
+            )
+        case "pressure":
+            return CLIInvocation(json: json, command: .pressure(since: since))
         case let name?:
             throw CLIParseError.unknownCommand(name)
         }
+    }
+
+    private static func allowsCount(_ command: String?) -> Bool {
+        command == "top" || command == "history" || command == "find"
+    }
+
+    private static func allowsSince(_ command: String?) -> Bool {
+        command == "history" || command == "find" || command == "pressure"
+    }
+
+    private static func isRejectedFlag(_ token: String) -> Bool {
+        if token == "--limit" || token == "--all" || token == "--top" { return true }
+        if token.hasPrefix("--limit=") || token.hasPrefix("--all=") || token.hasPrefix("--top=") { return true }
+        return false
+    }
+
+    /// ISO 8601, or a whole number plus `m`, `h`, or `d` counted back from `now`.
+    static func parseSince(_ token: String, now: Date) -> Date? {
+        if let seconds = durationSeconds(token) {
+            return now.addingTimeInterval(-seconds)
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        if let date = formatter.date(from: token) { return date }
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: token)
+    }
+
+    private static func durationSeconds(_ token: String) -> TimeInterval? {
+        guard token.count >= 2, let unit = token.last else { return nil }
+        let number = token.dropLast()
+        guard number.allSatisfy(isASCIIDigit), let value = Int(number), value >= 0 else { return nil }
+        let seconds: Int
+        switch unit {
+        case "m": seconds = value * 60
+        case "h": seconds = value * 3_600
+        case "d": seconds = value * 86_400
+        default: return nil
+        }
+        return TimeInterval(seconds)
     }
 
     private static func openLink(target: String?, argument: String?) throws -> AppLink {
@@ -277,27 +405,45 @@ public enum CLIHelp {
       memtree start                 Start the menu bar app in the background (no-op if running)
       memtree stop                  Quit the menu bar app
       memtree status                Memory, pressure, swap, CPU
-      memtree top [--mem|--cpu] [--group <name>]
-                                    Top app groups. --group lists that group's processes
+      memtree top [--mem|--cpu] [--count N] [--group <name>] [--include-members]
+                                    Top app groups. Default --count is 20, plus an Other row.
+                                    --count 0 lists every group and omits Other.
+                                    --group lists that group's processes (all, unless --count is set).
+                                    --include-members adds processes to JSON groups.
+      memtree find <name|pid> [--count N] [--mem|--cpu] [--since <when>]
+                                    Current matches for a name or PID. Trend data is not available yet.
+      memtree pressure [--since <when>]
+                                    Pressure, unused memory, and optional history peaks.
       memtree tree [pid|name] [--depth N] [--min-mem SIZE] [--sort mem|cpu|pid]
                                     Process tree. A number is a PID. Other text matches
                                     the display name or executable. Unreadable values are "-".
       memtree tree --png <file> [--open] [--cpu]
-      memtree history --1m|--5m     Ring buffer summary
+      memtree history --1m|--5m [--count N] [--since <when>]
+                                    Ring buffer summary. Default --count is 60. --count 0 is the whole window.
+                                    --since is applied first. It takes an ISO 8601 time or a duration (30m, 1h, 7d).
       memtree open treemap [mem|cpu]
                                     Open the treemap. mem is the default. Starts the app if it is not running.
       memtree open tree [PID]       Open the process list. A PID is expanded and selected.
       memtree --version             Print the version and build number
       memtree update-check          Ask GitHub for the latest release (exit 1 if newer, 3 on error)
-      memtree --json <command>      Print JSON
+      memtree --json <command>      Print one JSON object (schema_version 1)
       memtree --help
+
+    Exit codes:
+      0  success. update-check is current, or no release is published yet.
+         start is already running, and stop is already stopped, also exit 0.
+      1  the command ran but missed or failed (nothing matched, could not read or open).
+         update-check exits 1 when a newer release exists. That is not a failure: read data.status.
+      2  usage or parse error
+      3  update-check could not reach the server or parse the response
 
     Examples:
       memtree tree
       memtree tree 123
       memtree tree node --depth 2
       memtree tree --min-mem 50M --sort cpu
-      memtree --json tree
+      memtree --json top
+      memtree --json history --1m --since 1h
 
     Install link: ~/.local/bin/memtree
     """
@@ -322,6 +468,24 @@ extension CLIParseError: CustomStringConvertible {
             return "Invalid size: \(token). Example: 50M."
         case let .invalidPID(token):
             return "Invalid PID: \(token)."
+        case let .invalidCount(token):
+            return "Invalid --count: \(token). Use a whole number of 0 or more."
+        case let .invalidSince(token):
+            return "Invalid --since: \(token). Use an ISO 8601 time, or a duration like 30m, 1h, or 7d."
+        case let .rejectedFlag(flag):
+            let name = flag.split(separator: "=").first.map(String.init) ?? flag
+            switch name {
+            case "--all":
+                return "\(flag) is not a memtree option. Use --count 0 to show everything."
+            case "--limit":
+                return "\(flag) is not a memtree option. Use --count N. 0 means all."
+            default:
+                return "\(flag) is not a memtree option. Use top --count N."
+            }
+        case let .optionNotAllowed(flag):
+            return "\(flag) is not valid for this command."
+        case .missingFindQuery:
+            return "find requires a name or PID."
         case .treeImageExcludesFilters:
             return "tree --png doesn't take a process, --depth, --min-mem, or --sort."
         case .openRequiresPNG:

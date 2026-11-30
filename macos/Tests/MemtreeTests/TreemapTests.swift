@@ -30,7 +30,10 @@ final class ProcessGroupingTests: XCTestCase {
         XCTAssertTrue(detail.contains("Google Chrome Helper"))
         XCTAssertTrue(detail.contains("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
         let json = TopFormat.json(groups: groups, sort: .memory)
-        XCTAssertTrue(json.contains("\"members\""))
+        XCTAssertFalse(json.contains("\"members\""))
+        XCTAssertTrue(json.contains("\"memoryBytes\""))
+        XCTAssertFalse(json.contains("\"footprint\""))
+        XCTAssertTrue(TopFormat.json(groups: groups, sort: .memory, includeMembers: true).contains("\"members\""))
         XCTAssertEqual(GroupDetail.lookup(groups, query: "chrome"), .found(chrome!))
         XCTAssertEqual(GroupDetail.lookup(groups, query: "o"), .ambiguous(["Cursor", "Google Chrome"]))
     }

@@ -275,31 +275,43 @@ public enum UpdateFormat {
         }
     }
 
-    public static func json(current: String, status: UpdateStatus, source: InstallSource) -> String {
-        var object: [String: Any] = [
+    public static func json(
+        current: String,
+        status: UpdateStatus,
+        source: InstallSource,
+        toolVersion: String = AppVersion.current,
+        now: Date = Date()
+    ) -> String {
+        if case .failed = status {
+            return CLIJSON.failure(
+                command: "update-check",
+                code: CLIJSON.network,
+                message: text(current: current, status: status, source: source),
+                toolVersion: toolVersion,
+                now: now
+            )
+        }
+        var data: [String: Any] = [
             "current": current,
             "install": source == .homebrew ? "homebrew" : "other"
         ]
         switch status {
         case .upToDate(let latest):
-            object["status"] = "up_to_date"
-            object["latest"] = latest
+            data["status"] = "up_to_date"
+            data["latest"] = latest
         case .noRelease:
-            object["status"] = "no_release"
+            data["status"] = "no_release"
         case .available(let latest, let url):
-            object["status"] = "update_available"
-            object["latest"] = latest
-            object["url"] = url.absoluteString
+            data["status"] = "update_available"
+            data["latest"] = latest
+            data["url"] = url.absoluteString
             if source == .homebrew {
-                object["upgrade"] = UpdateConfig.brewUpgradeCommand
+                data["upgrade"] = UpdateConfig.brewUpgradeCommand
             }
-        case .failed(let reason):
-            object["status"] = "error"
-            object["error"] = reason
+        case .failed:
+            break
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-              let text = String(data: data, encoding: .utf8) else { return "{}" }
-        return text
+        return CLIJSON.success(command: "update-check", data: data, toolVersion: toolVersion, now: now)
     }
 
     /// 0 up to date or nothing published, 1 update available, 3 the check failed.

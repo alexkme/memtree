@@ -164,12 +164,20 @@ final class UpdateCLITests: XCTestCase {
         XCTAssertTrue(CLIHelp.text.contains("update-check"))
     }
 
-    func testVersionOutput() {
+    func testVersionOutput() throws {
         let text = CLIRunner.execute(CLIInvocation(json: false, command: .version), version: "0.1.0", build: "3")
         XCTAssertEqual(text.stdout, "memtree 0.1.0 (3)\n")
         XCTAssertEqual(text.code, 0)
         let json = CLIRunner.execute(CLIInvocation(json: true, command: .version), version: "0.1.0", build: "3")
-        XCTAssertEqual(json.stdout, #"{"build":"3","version":"0.1.0"}"# + "\n")
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.stdout.utf8)) as? [String: Any])
+        XCTAssertEqual(object["ok"] as? Bool, true)
+        XCTAssertEqual(object["command"] as? String, "version")
+        XCTAssertEqual(object["schema_version"] as? Int, 1)
+        XCTAssertEqual(object["tool_version"] as? String, "0.1.0")
+        XCTAssertEqual(object["platform"] as? String, "macos")
+        let data = try XCTUnwrap(object["data"] as? [String: Any])
+        XCTAssertEqual(data["version"] as? String, "0.1.0")
+        XCTAssertEqual(data["build"] as? String, "3")
     }
 
     func testNoReleaseIsClean() {
@@ -219,19 +227,32 @@ final class UpdateCLITests: XCTestCase {
     }
 
     func testJSONStatuses() throws {
-        func run(_ status: Int, _ body: String) throws -> [String: Any] {
+        func run(_ status: Int, _ body: String) throws -> (code: Int32, object: [String: Any]) {
             let result = CLIRunner.execute(
                 CLIInvocation(json: true, command: .updateCheck),
                 version: "0.1.0", installSource: .homebrew, updateFetch: fetch(status, body)
             )
-            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any])
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any])
+            return (result.code, object)
         }
-        XCTAssertEqual(try run(404, "")["status"] as? String, "no_release")
-        XCTAssertEqual(try run(200, #"{"tag_name":"v0.1.0"}"#)["status"] as? String, "up_to_date")
+        let missing = try run(404, "")
+        XCTAssertEqual(missing.code, 0)
+        XCTAssertEqual(missing.object["ok"] as? Bool, true)
+        XCTAssertEqual((missing.object["data"] as? [String: Any])?["status"] as? String, "no_release")
+        let current = try run(200, #"{"tag_name":"v0.1.0"}"#)
+        XCTAssertEqual(current.code, 0)
+        XCTAssertEqual((current.object["data"] as? [String: Any])?["status"] as? String, "up_to_date")
         let available = try run(200, #"{"tag_name":"v0.2.0"}"#)
-        XCTAssertEqual(available["status"] as? String, "update_available")
-        XCTAssertEqual(available["upgrade"] as? String, UpdateConfig.brewUpgradeCommand)
-        XCTAssertEqual(try run(500, "")["status"] as? String, "error")
+        XCTAssertEqual(available.code, 1)
+        XCTAssertEqual(available.object["ok"] as? Bool, true)
+        let availableData = try XCTUnwrap(available.object["data"] as? [String: Any])
+        XCTAssertEqual(availableData["status"] as? String, "update_available")
+        XCTAssertEqual(availableData["upgrade"] as? String, UpdateConfig.brewUpgradeCommand)
+        let failed = try run(500, "")
+        XCTAssertEqual(failed.code, 3)
+        XCTAssertEqual(failed.object["ok"] as? Bool, false)
+        XCTAssertNil(failed.object["data"])
+        XCTAssertEqual((failed.object["error"] as? [String: Any])?["code"] as? String, "network")
     }
 
     func testSettingsKeepUpdateToggle() {

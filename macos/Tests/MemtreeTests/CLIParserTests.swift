@@ -29,13 +29,13 @@ final class CLIParserTests: XCTestCase {
 
     func testTopSortFlags() throws {
         let memory = try CLIParser.parse(["memtree", "top", "--mem"])
-        XCTAssertEqual(memory.command, .top(sort: .memory, group: nil))
+        XCTAssertEqual(memory.command, .top(sort: .memory, group: nil, count: nil, includeMembers: false))
         let cpu = try CLIParser.parse(["memtree", "top", "--cpu"])
-        XCTAssertEqual(cpu.command, .top(sort: .cpu, group: nil))
+        XCTAssertEqual(cpu.command, .top(sort: .cpu, group: nil, count: nil, includeMembers: false))
         let defaultSort = try CLIParser.parse(["memtree", "top"])
-        XCTAssertEqual(defaultSort.command, .top(sort: .memory, group: nil))
+        XCTAssertEqual(defaultSort.command, .top(sort: .memory, group: nil, count: nil, includeMembers: false))
         let grouped = try CLIParser.parse(["memtree", "top", "--group", "Google Chrome"])
-        XCTAssertEqual(grouped.command, .top(sort: .memory, group: "Google Chrome"))
+        XCTAssertEqual(grouped.command, .top(sort: .memory, group: "Google Chrome", count: nil, includeMembers: false))
     }
 
     func testTopGroupRequiresName() {
@@ -110,10 +110,13 @@ final class CLIParserTests: XCTestCase {
 
     func testHistoryBuckets() throws {
         let one = try CLIParser.parse(["memtree", "history", "--1m"])
-        XCTAssertEqual(one.command, .history(bucket: .oneMinute))
+        XCTAssertEqual(one.command, .history(bucket: .oneMinute, count: nil, since: nil))
         let five = try CLIParser.parse(["memtree", "--json", "history", "--5m"])
         XCTAssertTrue(five.json)
-        XCTAssertEqual(five.command, .history(bucket: .fiveMinute))
+        XCTAssertEqual(five.command, .history(bucket: .fiveMinute, count: nil, since: nil))
+        let after = try CLIParser.parse(["memtree", "status", "--json"])
+        XCTAssertTrue(after.json)
+        XCTAssertEqual(after.command, .status)
     }
 
     func testHistoryRequiresBucket() {

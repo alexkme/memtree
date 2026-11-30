@@ -245,17 +245,24 @@ final class ProcessTreeFormatTests: XCTestCase {
         XCTAssertFalse(text.contains("PID"))
         XCTAssertFalse(text.contains("SELF"))
         let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
-        XCTAssertEqual(object?["sort"] as? String, "mem")
-        let processes = object?["processes"] as? [[String: Any]]
+        XCTAssertEqual(object?["schema_version"] as? Int, 1)
+        XCTAssertEqual(object?["ok"] as? Bool, true)
+        XCTAssertEqual(object?["command"] as? String, "tree")
+        let data = object?["data"] as? [String: Any]
+        XCTAssertEqual(data?["sort"] as? String, "mem")
+        XCTAssertEqual(data?["memoryMetric"] as? String, "phys_footprint")
+        let processes = data?["processes"] as? [[String: Any]]
         XCTAssertEqual(processes?.first?["name"] as? String, "alpha")
         XCTAssertEqual(processes?.first?["pid"] as? Int, 1)
-        XCTAssertEqual(processes?.first?["footprint"] as? Int, 1_048_576)
-        XCTAssertEqual(processes?.first?["totalFootprint"] as? Int, 3_145_728)
+        XCTAssertNil(processes?.first?["footprint"])
+        XCTAssertEqual(processes?.first?["memoryBytes"] as? Int, 1_048_576)
+        XCTAssertEqual(processes?.first?["totalMemoryBytes"] as? Int, 3_145_728)
         XCTAssertEqual(processes?.first?["cpuPercent"] as? Double, 1.5)
         let children = processes?.first?["children"] as? [[String: Any]]
         XCTAssertEqual(children?.first?["name"] as? String, "beta")
         XCTAssertTrue(children?.first?["cpuPercent"] is NSNull)
-        XCTAssertEqual(children?.first?["totalFootprint"] as? Int, 2_097_152)
+        XCTAssertNil(children?.first?["totalFootprint"])
+        XCTAssertEqual(children?.first?["totalMemoryBytes"] as? Int, 2_097_152)
     }
 
     private func built(_ members: [GroupMember]) -> [ProcessTreeNode] {
