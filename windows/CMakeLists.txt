@@ -31,6 +31,10 @@ add_executable(memtree WIN32
     src/update_check.cpp
     src/log.cpp
     src/ipc.cpp
+    src/json_write.cpp
+    src/history_codec.cpp
+    src/cli_contract.cpp
+    src/cli_adapt.cpp
     res/memtree.rc
 )
 

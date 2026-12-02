@@ -1,24 +1,27 @@
 #pragma once
 
 #include "format.h"
+#include "history_codec.h"
 
 #include <cstdint>
+#include <mutex>
+#include <string>
 #include <vector>
 
 namespace memtree {
 
-struct HistorySample {
-    std::int64_t timestamp_ms = 0;
-    std::uint64_t used_bytes = 0;
-    int mem_percent = 0;
-    double cpu_percent = 0;
-    bool cpu_known = false;
-};
-
 std::int64_t current_time_ms();
 
+enum class HistoryBucket {
+    OneMinute,
+    FiveMinute,
+};
+
+// Missing file yields empty rings. A corrupt file sets error and returns false.
+bool read_history_disk(HistoryRings& rings, std::wstring& error);
+
 // 1-minute samples for 24 hours (1440) and 5-minute averages for 7 days (2016).
-// File: %LOCALAPPDATA%\memtree\history.bin
+// File: %LOCALAPPDATA%\memtree\history.bin. New saves are MTW2; MTW1 still loads.
 class HistoryStore {
 public:
     static constexpr int kOneMinuteCapacity = 1440;
@@ -32,12 +35,14 @@ public:
 
     void record(const HostMetrics& metrics, std::int64_t now_ms);
     void save();
+    std::vector<HistorySample> samples(HistoryBucket bucket) const;
 
 private:
     struct Ring;
-    void load();
-    void drop_stale(std::int64_t now_ms);
+    void load_unlocked();
+    void drop_stale_unlocked(std::int64_t now_ms);
 
+    mutable std::mutex mu_;
     Ring* one_ = nullptr;
     Ring* five_ = nullptr;
     std::vector<HistorySample> pending_;

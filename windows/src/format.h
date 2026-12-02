@@ -22,6 +22,7 @@ bool iends_with(std::wstring_view text, std::wstring_view suffix);
 bool contains_i(std::wstring_view hay, std::wstring_view needle);
 int icmp_i(std::wstring_view a, std::wstring_view b);
 std::string to_utf8(std::wstring_view text);
+std::wstring from_utf8(std::string_view text);
 
 int memory_percent(std::uint64_t used, std::uint64_t total);
 std::wstring format_bytes(std::uint64_t bytes);
@@ -33,6 +34,6 @@ std::wstring format_filetime(std::uint64_t filetime);
 
 std::wstring tooltip_text(const HostMetrics& metrics);
 std::wstring status_text(const HostMetrics& metrics);
-std::wstring status_json(const HostMetrics& metrics);
+std::wstring status_json(const HostMetrics& metrics, std::int64_t now_unix_s);
 
 }  // namespace memtree

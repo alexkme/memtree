@@ -1,5 +1,7 @@
 #include "update_check.h"
 
+#include "cli_contract.h"
+#include "format.h"
 #include "settings.h"
 #include "version.h"
 
@@ -8,6 +10,7 @@
 #include <algorithm>
 #include <cctype>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace memtree {
@@ -125,31 +128,6 @@ std::string narrow(const std::wstring& text) {
     }
     std::string out(static_cast<size_t>(bytes), '\0');
     WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), out.data(), bytes, nullptr, nullptr);
-    return out;
-}
-
-std::wstring json_escape(const std::wstring& text) {
-    std::wstring out;
-    out.reserve(text.size());
-    for (wchar_t character : text) {
-        switch (character) {
-        case L'\\':
-            out += L"\\\\";
-            break;
-        case L'"':
-            out += L"\\\"";
-            break;
-        case L'\n':
-            out += L"\\n";
-            break;
-        case L'\r':
-            out += L"\\r";
-            break;
-        default:
-            out.push_back(character);
-            break;
-        }
-    }
     return out;
 }
 
@@ -418,32 +396,36 @@ std::wstring update_status_text(const UpdateStatus& status) {
     return L"Couldn't check for updates: The network request failed.";
 }
 
-std::wstring update_status_json(const UpdateStatus& status) {
-    std::wstring json = L"{\"current\":\"" MEMTREE_VERSION_WSTRING L"\",\"install\":\"other\"";
+std::wstring update_status_json(const UpdateStatus& status, std::int64_t now_unix_s) {
+    if (status.kind == UpdateKind::Failed) {
+        return from_utf8(failure_json(
+            "update-check",
+            kErrorNetwork,
+            narrow(update_status_text(status)),
+            MEMTREE_VERSION_STRING,
+            now_unix_s));
+    }
+    std::vector<std::pair<std::string, json::Value>> fields = {
+        {"current", json::Value::string(MEMTREE_VERSION_STRING)},
+        {"install", json::Value::string("other")},
+    };
     switch (status.kind) {
     case UpdateKind::UpToDate:
-        json += L",\"latest\":\"";
-        json += json_escape(status.latest);
-        json += L"\",\"status\":\"up_to_date\"";
+        fields.emplace_back("latest", json::Value::string(narrow(status.latest)));
+        fields.emplace_back("status", json::Value::string("up_to_date"));
         break;
     case UpdateKind::NoRelease:
-        json += L",\"status\":\"no_release\"";
+        fields.emplace_back("status", json::Value::string("no_release"));
         break;
     case UpdateKind::Available:
-        json += L",\"latest\":\"";
-        json += json_escape(status.latest);
-        json += L"\",\"status\":\"update_available\",\"url\":\"";
-        json += json_escape(status.url.empty() ? kReleasesPage : status.url);
-        json += L"\"";
+        fields.emplace_back("latest", json::Value::string(narrow(status.latest)));
+        fields.emplace_back("status", json::Value::string("update_available"));
+        fields.emplace_back("url", json::Value::string(narrow(status.url.empty() ? std::wstring(kReleasesPage) : status.url)));
         break;
     case UpdateKind::Failed:
-        json += L",\"error\":\"";
-        json += json_escape(status.error);
-        json += L"\",\"status\":\"error\"";
         break;
     }
-    json += L"}";
-    return json;
+    return from_utf8(success_json("update-check", json::Value::object(std::move(fields)), MEMTREE_VERSION_STRING, now_unix_s));
 }
 
 }  // namespace memtree

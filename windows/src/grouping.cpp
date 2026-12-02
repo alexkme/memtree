@@ -1,5 +1,7 @@
 #include "grouping.h"
 
+#include "cli_adapt.h"
+#include "cli_contract.h"
 #include "format.h"
 
 #include <algorithm>
@@ -232,44 +234,10 @@ int unreadable_count(const std::vector<ProcessGroup>& groups) {
     return unreadable;
 }
 
-std::wstring top_text(const std::vector<ProcessGroup>& groups, TreemapMode mode) {
-    const std::vector<TreemapItem> items = items_from_groups(groups, mode);
-    const std::vector<TreemapItem> page = page_items(items, 0, kTreemapPageSize);
-    if (page.empty()) {
-        return L"No processes to show.";
-    }
-    double total = 0;
-    for (const TreemapItem& item : items) {
-        total += item.value;
-    }
-    std::wstring text = L"Rank  Name  Value  Share  Processes";
-    int index = 0;
-    for (const TreemapItem& item : page) {
-        const double share = total > 0 ? item.value / total * 100.0 : 0;
-        const std::wstring value = mode == TreemapMode::Cpu ? format_percent_tenths(item.value)
-                                                            : format_bytes(static_cast<std::uint64_t>(item.value));
-        const std::wstring rank = item.is_other ? L"Other" : std::to_wstring(index + 1);
-        text += L"\n";
-        text += rank;
-        text += L"  ";
-        text += item.name;
-        text += L"  ";
-        text += value;
-        text += L"  ";
-        text += std::to_wstring(static_cast<int>(std::lround(share)));
-        text += L"%  ";
-        text += std::to_wstring(item.process_count);
-        if (!item.is_other) {
-            ++index;
-        }
-    }
-    const int unreadable = unreadable_count(groups);
-    if (unreadable > 0) {
-        text += L"\n";
-        text += std::to_wstring(unreadable);
-        text += L" unreadable processes were counted as 0.";
-    }
-    return text;
+std::wstring top_text(const std::vector<ProcessGroup>& groups, TreemapMode mode, int count) {
+    const bool cpu = mode == TreemapMode::Cpu;
+    const int limit = count < 0 ? 0 : count;
+    return from_utf8(top_text(select_top(top_groups(groups), cpu, limit, false)));
 }
 
 }  // namespace memtree

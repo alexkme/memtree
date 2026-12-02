@@ -47,7 +47,11 @@ Left-click the tray icon to toggle the treemap. It always opens in Memory mode. 
 memtree --version
 memtree status
 memtree --json status
-memtree top [--mem|--cpu]
+memtree top [--mem|--cpu] [--count N]
+memtree --json top [--include-members]
+memtree find <name|pid> [--count N] [--mem|--cpu]
+memtree pressure [--since <when>]
+memtree history --1m|--5m [--count N] [--since <when>]
 memtree open treemap [mem|cpu]
 memtree open settings
 memtree update-check
@@ -58,7 +62,11 @@ memtree uninstall-autostart
 memtree --help
 ```
 
-The executable stays `asInvoker`, so `status` and `top` run in the current console without a UAC prompt. From a normal terminal many system processes are unreadable and count as 0. `top` prints that count only when it is greater than zero.
+`--json` may come before or after the command. It prints one schema v1 object on stdout, including usage errors. Bytes are integers. `--count` is the only size flag (`0` means all). `top` defaults to 20 groups plus an Other row, without process members unless `--include-members` is set. `history` defaults to 60 rows. `--since` is an ISO 8601 time or a duration such as `30m`, `1h`, or `7d`, and it is applied before `--count`. `find` reports current matches only. `pressure` reports unused memory and commit headroom. There is no `tree`, `top --group`, or `stop` command.
+
+Exit 0 is success. Exit 1 means the command ran but missed or failed, and also that `update-check` found a newer release (`data.status` is `update_available`; a non-zero exit is not by itself a failure). Exit 2 is a usage error. Exit 3 means `update-check` could not reach GitHub or parse the response.
+
+The executable stays `asInvoker`, so `status`, `top`, `find`, `pressure`, and `history` run in the current console without a UAC prompt. From a normal terminal many system processes are unreadable and count as 0. `top` prints that count only when it is greater than zero.
 
 To read those processes, install a logon task from an elevated terminal:
 
@@ -68,11 +76,11 @@ memtree install-autostart
 
 The task is named `memtree`, runs as the current user at logon with highest privileges, and does not show a UAC prompt at login. `memtree start` runs that task when it exists and memtree is not already running, and prints `Started memtree.` or the failure. If memtree is already running it prints `memtree is already running.` and does not open a window. Otherwise `start` launches this copy normally. `memtree open treemap` and `memtree open settings` ask the running instance over a pipe (`\\.\pipe\memtree-ipc`, NULL DACL), so a normal terminal can open either window on the elevated task. `top` and `status` use that same pipe when an elevated instance is running, so they see the processes the treemap sees. **Start at login** in the tray menu toggles the same task. Any old `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\memtree` value is removed. Creating or deleting the task requires an elevated terminal. If it is not elevated, the command prints the failure and exits 1.
 
-`memtree update-check` asks GitHub for `alexkme/memtree` `releases/latest` and prints the result. Exit 0 means this build is current or no release exists, 1 means a newer release exists, and 3 means the check failed (the reason goes to stderr). Nothing is downloaded. `--json update-check` prints the same result as JSON.
+`memtree update-check` asks GitHub for `alexkme/memtree` `releases/latest` and prints the result. Exit 0 means this build is current or no release exists, 1 means a newer release exists, and 3 means the check failed. Nothing is downloaded. `--json update-check` prints the same result inside the schema v1 envelope. A newer release keeps exit 1 with `data.status` set to `update_available`.
 
 Settings are stored in `HKCU\Software\memtree` and applied as they change. The window follows the macOS layout: Tray (Show, Refresh, Icon), Treemap (page size, Fit to window, page coefficient, area exponent, shortcut, animation), Updates, then a Windows-only Login row, then the coffee note. Window size is stored there too. History samples are stored in `%LOCALAPPDATA%\memtree\history.bin`.
 
-The refresh interval (5, 8, or 10 seconds, default 8) is the tray and history timer. History still keeps about one sample a minute. While the treemap is visible it refreshes process groups once a second, and those extra samples are not written into history. While the treemap, process list, inspector, and settings are all closed, the app releases the Direct2D devices and process caches. Closing Settings releases its Direct2D, WIC, and tooltip resources. The window stays hidden so it can open again.
+The refresh interval (5, 8, or 10 seconds, default 8) is the tray and history timer. History still keeps about one sample a minute. While the treemap is visible it refreshes process groups once a second, and those extra samples are not written into history. `memtree history` asks the running tray over the pipe when it is up, and otherwise reads `%LOCALAPPDATA%\memtree\history.bin` (MTW2, with MTW1 still accepted). While the treemap, process list, inspector, and settings are all closed, the app releases the Direct2D devices and process caches. Closing Settings releases its Direct2D, WIC, and tooltip resources. The window stays hidden so it can open again.
 
 ## Troubleshooting
 

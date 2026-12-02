@@ -1,0 +1,1 @@
+{"command":"update-check","error":{"code":"network","message":"Couldn't check for updates: timed out"},"generated_at":"2025-11-30T02:44:21Z","ok":false,"platform":"windows","schema_version":1,"tool_version":"0.1.2"}

@@ -1,0 +1,1 @@
+{"command":"update-check","data":{"current":"0.1.2","install":"other","latest":"0.9.0","status":"update_available","url":"https://example.test/memtree"},"generated_at":"2025-11-30T02:44:21Z","ok":true,"platform":"windows","schema_version":1,"tool_version":"0.1.2"}

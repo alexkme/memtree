@@ -1,5 +1,7 @@
 #include "app.h"
 #include "autostart.h"
+#include "cli_adapt.h"
+#include "cli_contract.h"
 #include "format.h"
 #include "grouping.h"
 #include "ipc.h"
@@ -14,7 +16,9 @@
 #include <shellapi.h>
 #include <windows.h>
 
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -22,15 +26,6 @@ constexpr wchar_t kOpenMessage[] = L"memtree.OpenTreemap.v1";
 constexpr wchar_t kWindowClass[] = L"MemtreeTrayWindow";
 constexpr wchar_t kWindowTitle[] = L"memtree";
 constexpr wchar_t kMutexName[] = L"Local\\memtree-single-instance";
-
-struct Cli {
-    enum class Action { Gui, Version, Help, Status, Top, Open, OpenSettings, Start, UpdateCheck, InstallAutostart, UninstallAutostart, Error };
-    Action action = Action::Gui;
-    bool json = false;
-    bool mode_set = false;
-    bool cpu = false;
-    std::wstring error;
-};
 
 bool write_stream(std::wstring_view text, bool error) {
     std::wstring data(text);
@@ -100,144 +95,192 @@ bool write_stderr(std::wstring_view text) {
     return write_stream(text, true);
 }
 
-const wchar_t* help_text() {
-    return L"memtree " MEMTREE_VERSION_WSTRING
-           L" - a small Windows memory and CPU monitor\n"
-           L"\n"
-           L"Usage:\n"
-           L"  memtree                     Run the tray app\n"
-           L"  memtree status              Memory, CPU, and commit charge\n"
-           L"  memtree top [--mem|--cpu]   Top 20 process groups\n"
-           L"  memtree open treemap [mem|cpu]\n"
-           L"                              Open the treemap in the running instance, or start the app.\n"
-           L"  memtree open settings       Open Settings in the running instance, or start the app.\n"
-           L"  memtree update-check        Compare this build with the latest GitHub release.\n"
-           L"  memtree start               Run the logon task when it is installed and memtree is not running.\n"
-           L"  memtree install-autostart   Register an elevated logon task named memtree.\n"
-           L"  memtree uninstall-autostart Remove that task.\n"
-           L"  memtree --json status       Machine-readable status\n"
-           L"  memtree --version           Print memtree " MEMTREE_VERSION_WSTRING
-           L"\n"
-           L"  memtree --help\n";
+int emit(bool json, int code, std::string_view body) {
+    write_stream(memtree::from_utf8(body), !json && code != 0);
+    return code;
 }
 
-Cli parse(int argc, wchar_t** argv) {
-    Cli cli;
-    std::vector<std::wstring> words;
-    for (int index = 1; index < argc; ++index) {
-        const std::wstring token = argv[index];
-        if (token == L"--json") {
-            cli.json = true;
-        } else if (token == L"--version" || token == L"-V" || token == L"version") {
-            cli.action = Cli::Action::Version;
-            return cli;
-        } else if (token == L"--help" || token == L"-h" || token == L"help" || token == L"/?") {
-            cli.action = Cli::Action::Help;
-            return cli;
-        } else if (token == L"--mem") {
-            cli.mode_set = true;
-            cli.cpu = false;
-        } else if (token == L"--cpu") {
-            cli.mode_set = true;
-            cli.cpu = true;
-        } else if (!token.empty() && token[0] == L'-') {
-            cli.action = Cli::Action::Error;
-            cli.error = L"Unknown argument: " + token;
-            return cli;
-        } else {
-            words.push_back(token);
-        }
-    }
-    if (words.empty()) {
-        if (cli.json) {
-            cli.action = Cli::Action::Error;
-            cli.error = L"--json requires a command. Try: memtree --json status";
-        }
-        return cli;
-    }
-    if (words[0] == L"status" && words.size() == 1) {
-        cli.action = Cli::Action::Status;
-        return cli;
-    }
-    if (words[0] == L"top" && words.size() == 1) {
-        cli.action = Cli::Action::Top;
-        return cli;
-    }
-    if (words[0] == L"update-check" && words.size() == 1) {
-        cli.action = Cli::Action::UpdateCheck;
-        return cli;
-    }
-    if (words[0] == L"start" && words.size() == 1) {
-        cli.action = Cli::Action::Start;
-        return cli;
-    }
-    if ((words[0] == L"install-autostart" || words[0] == L"uninstall-autostart") && words.size() == 1) {
-        cli.action = words[0] == L"install-autostart" ? Cli::Action::InstallAutostart : Cli::Action::UninstallAutostart;
-        return cli;
-    }
-    if (words[0] == L"open" && words.size() == 2 && words[1] == L"settings") {
-        cli.action = Cli::Action::OpenSettings;
-        return cli;
-    }
-    if (words[0] == L"open" && words.size() >= 2 && words[1] == L"treemap" && words.size() <= 3) {
-        if (words.size() == 3) {
-            if (words[2] == L"cpu") {
-                cli.mode_set = true;
-                cli.cpu = true;
-            } else if (words[2] == L"mem" || words[2] == L"memory") {
-                cli.mode_set = true;
-                cli.cpu = false;
-            } else {
-                cli.action = Cli::Action::Error;
-                cli.error = L"open treemap doesn't understand " + words[2] + L". Use mem or cpu.";
-                return cli;
-            }
-        }
-        cli.action = Cli::Action::Open;
-        return cli;
-    }
-    cli.action = Cli::Action::Error;
-    cli.error = L"Unknown command: " + words[0];
-    return cli;
+std::int64_t now_seconds() {
+    return memtree::current_time_ms() / 1000;
 }
 
-int run_status(bool json) {
+std::optional<memtree::IpcResult> ask_ipc(const memtree::IpcQuery& query) {
     std::wstring remote;
-    if (memtree::ipc_request(json ? L"status json" : L"status", remote) && remote.rfind(L"ERR", 0) != 0) {
-        write_stdout(remote);
-        return 0;
+    if (!memtree::ipc_request(memtree::from_utf8(memtree::format_ipc_query(query)), remote)) {
+        return std::nullopt;
     }
+    return memtree::unpack_ipc_result(memtree::to_utf8(remote));
+}
+
+std::string control_envelope(const char* command, bool ok, const std::string& message, const char* error_code) {
+    const std::int64_t now = now_seconds();
+    if (!ok) {
+        return memtree::failure_json(command, error_code, message, MEMTREE_VERSION_STRING, now);
+    }
+    return memtree::success_json(
+        command,
+        memtree::json::Value::object({{"message", memtree::json::Value::string(message)}}),
+        MEMTREE_VERSION_STRING,
+        now);
+}
+
+int say(const memtree::ParsedCli& cli, const char* command, bool ok, const std::wstring& text, int code, const char* error_code) {
+    if (!cli.json) {
+        write_stdout(text);
+        return code;
+    }
+    return emit(true, code, control_envelope(command, ok, memtree::to_utf8(text), error_code));
+}
+
+memtree::HostMetrics sample_host() {
     memtree::HostSampler sampler;
     sampler.sample();
     Sleep(250);
-    const memtree::HostMetrics metrics = sampler.sample();
-    write_stdout(json ? memtree::status_json(metrics) : memtree::status_text(metrics));
+    return sampler.sample();
+}
+
+std::vector<memtree::ProcessGroup> sample_groups() {
+    memtree::ProcessCollector collector;
+    collector.sample();
+    Sleep(300);
+    return memtree::group_processes(collector.sample());
+}
+
+int run_status(const memtree::ParsedCli& cli) {
+    memtree::IpcQuery query;
+    query.command = memtree::CliCommand::Status;
+    query.json = cli.json;
+    if (const auto remote = ask_ipc(query)) {
+        return emit(cli.json, remote->code, remote->body);
+    }
+    const std::int64_t now = now_seconds();
+    const memtree::HostMetrics metrics = sample_host();
+    if (cli.json) {
+        return emit(true, 0, memtree::status_json(memtree::host_view(metrics), now, MEMTREE_VERSION_STRING, now));
+    }
+    write_stdout(memtree::status_text(metrics));
     return 0;
 }
 
-int run_update_check(bool json) {
+int run_top(const memtree::ParsedCli& cli) {
+    memtree::IpcQuery query;
+    query.command = memtree::CliCommand::Top;
+    query.json = cli.json;
+    query.cpu = cli.cpu;
+    query.count = memtree::resolved_count(cli);
+    query.include_members = cli.include_members;
+    if (const auto remote = ask_ipc(query)) {
+        return emit(cli.json, remote->code, remote->body);
+    }
+    const auto groups = sample_groups();
+    const int count = memtree::resolved_count(cli);
+    const std::int64_t now = now_seconds();
+    if (cli.json) {
+        const std::string body = memtree::top_json(
+            memtree::select_top(memtree::top_groups(groups), cli.cpu, count, cli.include_members),
+            MEMTREE_VERSION_STRING,
+            now);
+        return emit(true, 0, body);
+    }
+    write_stdout(memtree::top_text(groups, cli.cpu ? memtree::TreemapMode::Cpu : memtree::TreemapMode::Memory, count));
+    return 0;
+}
+
+int run_history(const memtree::ParsedCli& cli) {
+    memtree::IpcQuery query;
+    query.command = memtree::CliCommand::History;
+    query.json = cli.json;
+    query.five_minute = cli.five_minute;
+    query.count = memtree::resolved_count(cli);
+    query.since_unix_s = cli.since_unix_s;
+    if (const auto remote = ask_ipc(query)) {
+        return emit(cli.json, remote->code, remote->body);
+    }
+    memtree::HistoryRings rings;
+    std::wstring error;
+    if (!memtree::read_history_disk(rings, error)) {
+        const std::string message = memtree::to_utf8(error.empty() ? L"Couldn't read history." : error);
+        if (cli.json) {
+            return emit(true, 1, memtree::failure_json("history", memtree::kErrorIo, message, MEMTREE_VERSION_STRING, now_seconds()));
+        }
+        write_stderr(memtree::from_utf8(message));
+        return 1;
+    }
+    const std::vector<memtree::HistorySample>& rows = cli.five_minute ? rings.five : rings.one;
+    const int count = memtree::resolved_count(cli);
+    const std::int64_t now = now_seconds();
+    if (cli.json) {
+        return emit(
+            true,
+            0,
+            memtree::history_json(rows, cli.five_minute, cli.since_unix_s, count, MEMTREE_VERSION_STRING, now));
+    }
+    write_stdout(memtree::from_utf8(memtree::history_text(rows, cli.five_minute, cli.since_unix_s, count, false)));
+    return 0;
+}
+
+int run_find(const memtree::ParsedCli& cli) {
+    memtree::IpcQuery query;
+    query.command = memtree::CliCommand::Find;
+    query.json = cli.json;
+    query.cpu = cli.cpu;
+    query.count = memtree::resolved_count(cli);
+    query.query = cli.query;
+    if (const auto remote = ask_ipc(query)) {
+        return emit(cli.json, remote->code, remote->body);
+    }
+    const int count = memtree::resolved_count(cli);
+    const memtree::FindResult found = memtree::find_matches(memtree::top_groups(sample_groups()), cli.query, cli.cpu, count);
+    const std::int64_t now = now_seconds();
+    if (cli.json) {
+        return emit(true, found.code, memtree::find_json(found, cli.query, cli.cpu, count, MEMTREE_VERSION_STRING, now));
+    }
+    if (found.code != 0) {
+        write_stderr(memtree::from_utf8(found.message));
+        return found.code;
+    }
+    write_stdout(memtree::from_utf8(found.text));
+    return 0;
+}
+
+int run_pressure(const memtree::ParsedCli& cli) {
+    memtree::IpcQuery query;
+    query.command = memtree::CliCommand::Pressure;
+    query.json = cli.json;
+    query.since_unix_s = cli.since_unix_s;
+    if (const auto remote = ask_ipc(query)) {
+        return emit(cli.json, remote->code, remote->body);
+    }
+    const memtree::HostView view = memtree::host_view(sample_host());
+    std::vector<memtree::HistorySample> rows;
+    if (cli.since_unix_s) {
+        memtree::HistoryRings rings;
+        std::wstring error;
+        if (memtree::read_history_disk(rings, error)) {
+            rows = memtree::pressure_window(rings.one, rings.five, *cli.since_unix_s);
+        }
+    }
+    const std::int64_t now = now_seconds();
+    if (cli.json) {
+        return emit(true, 0, memtree::pressure_json(view, now, cli.since_unix_s, rows, MEMTREE_VERSION_STRING, now));
+    }
+    write_stdout(memtree::from_utf8(memtree::pressure_text(view, cli.since_unix_s, rows)));
+    return 0;
+}
+
+int run_update_check(const memtree::ParsedCli& cli) {
     const memtree::UpdateStatus status = memtree::check_for_update();
-    const std::wstring text = json ? memtree::update_status_json(status) : memtree::update_status_text(status);
+    const int code = memtree::update_exit_code(status);
+    if (cli.json) {
+        return emit(true, code, memtree::to_utf8(memtree::update_status_json(status, now_seconds())));
+    }
+    const std::wstring text = memtree::update_status_text(status);
     if (status.kind == memtree::UpdateKind::Failed) {
         write_stderr(text);
     } else {
         write_stdout(text);
     }
-    return memtree::update_exit_code(status);
-}
-
-int run_top(bool cpu) {
-    std::wstring remote;
-    if (memtree::ipc_request(cpu ? L"top cpu" : L"top mem", remote) && remote.rfind(L"ERR", 0) != 0) {
-        write_stdout(remote);
-        return 0;
-    }
-    memtree::ProcessCollector collector;
-    collector.sample();
-    Sleep(300);
-    const std::vector<memtree::ProcessGroup> groups = memtree::group_processes(collector.sample());
-    write_stdout(memtree::top_text(groups, cpu ? memtree::TreemapMode::Cpu : memtree::TreemapMode::Memory));
-    return 0;
+    return code;
 }
 
 bool instance_running() {
@@ -279,7 +322,7 @@ bool signal_existing(WPARAM mode) {
     return posted != FALSE;
 }
 
-int open_running(const Cli& cli) {
+int open_running(const memtree::ParsedCli& cli) {
     std::wstring command = L"open";
     if (cli.mode_set) {
         command = cli.cpu ? L"open cpu" : L"open mem";
@@ -287,79 +330,108 @@ int open_running(const Cli& cli) {
     std::wstring response;
     if (memtree::ipc_request(command, response)) {
         if (response.rfind(L"OK", 0) == 0) {
-            write_stdout(L"Opened the treemap.");
-            return 0;
+            return say(cli, "open", true, L"Opened the treemap.", 0, memtree::kErrorIo);
         }
-        write_stdout(response.empty() ? L"The running memtree did not open the treemap." : response);
-        return 1;
+        const std::wstring text = response.empty() ? L"The running memtree did not open the treemap." : response;
+        return say(cli, "open", false, text, 1, memtree::kErrorIo);
     }
     WPARAM mode = 2;
     if (cli.mode_set) {
         mode = cli.cpu ? 1 : 0;
     }
     if (!signal_existing(mode)) {
-        write_stdout(L"memtree is running, but the treemap could not be opened.");
-        return 1;
+        return say(cli, "open", false, L"memtree is running, but the treemap could not be opened.", 1, memtree::kErrorUnavailable);
     }
-    write_stdout(L"Opened the treemap.");
-    return 0;
+    return say(cli, "open", true, L"Opened the treemap.", 0, memtree::kErrorIo);
 }
 
-int open_settings() {
+int open_settings(const memtree::ParsedCli& cli) {
     std::wstring response;
     if (memtree::ipc_request(L"open settings", response)) {
         if (response.rfind(L"OK", 0) == 0) {
-            write_stdout(L"Opened Settings.");
-            return 0;
+            return say(cli, "open", true, L"Opened Settings.", 0, memtree::kErrorIo);
         }
-        write_stdout(response.empty() ? L"The running memtree did not open Settings." : response);
-        return 1;
+        const std::wstring text = response.empty() ? L"The running memtree did not open Settings." : response;
+        return say(cli, "open", false, text, 1, memtree::kErrorIo);
     }
     const UINT message = RegisterWindowMessageW(L"memtree.OpenSettings.v1");
     HWND hwnd = FindWindowW(kWindowClass, kWindowTitle);
     if (hwnd == nullptr || message == 0 || PostMessageW(hwnd, message, 0, 0) == FALSE) {
-        write_stdout(L"memtree is running, but Settings could not be opened.");
-        return 1;
+        return say(cli, "open", false, L"memtree is running, but Settings could not be opened.", 1, memtree::kErrorUnavailable);
     }
-    write_stdout(L"Opened Settings.");
-    return 0;
+    return say(cli, "open", true, L"Opened Settings.", 0, memtree::kErrorIo);
 }
 
-int run_command(const Cli& cli) {
-    switch (cli.action) {
-    case Cli::Action::Version:
+int run_command(const memtree::ParsedCli& cli) {
+    switch (cli.command) {
+    case memtree::CliCommand::Version:
+        if (cli.json) {
+            return emit(
+                true,
+                0,
+                memtree::version_json(
+                    MEMTREE_VERSION_STRING,
+                    std::to_string(MEMTREE_VERSION_BUILD),
+                    MEMTREE_VERSION_STRING,
+                    now_seconds()));
+        }
         write_stdout(L"memtree " MEMTREE_VERSION_WSTRING);
         return 0;
-    case Cli::Action::Help:
-        write_stdout(help_text());
-        return 0;
-    case Cli::Action::Error:
-        write_stdout(cli.error + L"\n\n" + help_text());
-        return 1;
-    case Cli::Action::Status:
-        return run_status(cli.json);
-    case Cli::Action::Top:
-        return run_top(cli.cpu);
-    case Cli::Action::UpdateCheck:
-        return run_update_check(cli.json);
-    case Cli::Action::InstallAutostart:
-    case Cli::Action::UninstallAutostart: {
-        std::wstring error;
-        const bool ok = cli.action == Cli::Action::InstallAutostart ? memtree::autostart_install(error)
-                                                                     : memtree::autostart_uninstall(error);
-        if (!ok) {
-            write_stdout(error);
-            return 1;
+    case memtree::CliCommand::Help:
+        if (cli.json) {
+            return emit(
+                true,
+                0,
+                memtree::success_json(
+                    "help",
+                    memtree::json::Value::object({{"text", memtree::json::Value::string(memtree::cli_help_text())}}),
+                    MEMTREE_VERSION_STRING,
+                    now_seconds()));
         }
-        write_stdout(cli.action == Cli::Action::InstallAutostart
-                         ? L"Installed the memtree logon task."
-                         : L"Removed the memtree logon task.");
+        write_stdout(memtree::from_utf8(memtree::cli_help_text()));
         return 0;
+    case memtree::CliCommand::Error:
+        if (cli.json) {
+            return emit(
+                true,
+                2,
+                memtree::failure_json(cli.json_command, memtree::kErrorUsage, cli.message, MEMTREE_VERSION_STRING, now_seconds()));
+        }
+        write_stderr(memtree::from_utf8(cli.message + "\n\n" + memtree::cli_help_text()));
+        return 2;
+    case memtree::CliCommand::Status:
+        return run_status(cli);
+    case memtree::CliCommand::Top:
+        return run_top(cli);
+    case memtree::CliCommand::History:
+        return run_history(cli);
+    case memtree::CliCommand::Find:
+        return run_find(cli);
+    case memtree::CliCommand::Pressure:
+        return run_pressure(cli);
+    case memtree::CliCommand::UpdateCheck:
+        return run_update_check(cli);
+    case memtree::CliCommand::InstallAutostart:
+    case memtree::CliCommand::UninstallAutostart: {
+        std::wstring error;
+        const bool install = cli.command == memtree::CliCommand::InstallAutostart;
+        const bool ok = install ? memtree::autostart_install(error) : memtree::autostart_uninstall(error);
+        const char* command = install ? "install-autostart" : "uninstall-autostart";
+        if (!ok) {
+            return say(cli, command, false, error, 1, memtree::kErrorIo);
+        }
+        return say(
+            cli,
+            command,
+            true,
+            install ? L"Installed the memtree logon task." : L"Removed the memtree logon task.",
+            0,
+            memtree::kErrorIo);
     }
-    case Cli::Action::Gui:
-    case Cli::Action::Open:
-    case Cli::Action::OpenSettings:
-    case Cli::Action::Start:
+    case memtree::CliCommand::None:
+    case memtree::CliCommand::OpenTreemap:
+    case memtree::CliCommand::OpenSettings:
+    case memtree::CliCommand::Start:
         break;
     }
     return 0;
@@ -373,6 +445,11 @@ HANDLE create_instance_mutex() {
     return CreateMutexW(&security, FALSE, kMutexName);
 }
 
+bool launches_app(memtree::CliCommand command) {
+    return command == memtree::CliCommand::None || command == memtree::CliCommand::OpenTreemap
+        || command == memtree::CliCommand::OpenSettings || command == memtree::CliCommand::Start;
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
@@ -382,35 +459,38 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    const Cli cli = parse(argc == 0 ? 0 : argc, argv);
+    std::vector<std::string> args;
+    if (argv != nullptr) {
+        for (int index = 1; index < argc; ++index) {
+            args.push_back(memtree::to_utf8(argv[index] == nullptr ? L"" : argv[index]));
+        }
+    }
+    const memtree::ParsedCli cli = memtree::parse_cli(args, memtree::current_time_ms() / 1000);
     if (argv != nullptr) {
         LocalFree(argv);
     }
-    if (cli.action != Cli::Action::Gui && cli.action != Cli::Action::Open && cli.action != Cli::Action::OpenSettings
-        && cli.action != Cli::Action::Start) {
+    if (!launches_app(cli.command)) {
         return run_command(cli);
     }
-    if (cli.action == Cli::Action::Start) {
+    if (cli.command == memtree::CliCommand::Start) {
         if (instance_running()) {
-            write_stdout(L"memtree is already running.");
-            return 0;
+            return say(cli, "start", true, L"memtree is already running.", 0, memtree::kErrorIo);
         }
         if (memtree::autostart_installed()) {
             std::wstring error;
             if (!memtree::autostart_run(error)) {
-                write_stdout(error.empty() ? L"Couldn't start the memtree logon task." : error);
-                return 1;
+                const std::wstring text = error.empty() ? L"Couldn't start the memtree logon task." : error;
+                return say(cli, "start", false, text, 1, memtree::kErrorIo);
             }
-            write_stdout(L"Started memtree.");
-            return 0;
+            return say(cli, "start", true, L"Started memtree.", 0, memtree::kErrorIo);
         }
-        write_stdout(L"Started memtree.");
+        say(cli, "start", true, L"Started memtree.", 0, memtree::kErrorIo);
     }
-    if (cli.action == Cli::Action::Open && instance_running()) {
+    if (cli.command == memtree::CliCommand::OpenTreemap && instance_running()) {
         return open_running(cli);
     }
-    if (cli.action == Cli::Action::OpenSettings && instance_running()) {
-        return open_settings();
+    if (cli.command == memtree::CliCommand::OpenSettings && instance_running()) {
+        return open_settings(cli);
     }
 
     HANDLE mutex = create_instance_mutex();
@@ -419,27 +499,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     }
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         CloseHandle(mutex);
-        if (cli.action == Cli::Action::Start) {
-            write_stdout(L"memtree is already running.");
-            return 0;
+        if (cli.command == memtree::CliCommand::Start) {
+            return say(cli, "start", true, L"memtree is already running.", 0, memtree::kErrorIo);
         }
-        if (cli.action == Cli::Action::OpenSettings) {
-            return open_settings();
+        if (cli.command == memtree::CliCommand::OpenSettings) {
+            return open_settings(cli);
         }
         return open_running(cli);
     }
-    if (cli.action == Cli::Action::Open) {
-        write_stdout(L"Opened the treemap.");
+    if (cli.command == memtree::CliCommand::OpenTreemap) {
+        say(cli, "open", true, L"Opened the treemap.", 0, memtree::kErrorIo);
     }
-    if (cli.action == Cli::Action::OpenSettings) {
-        write_stdout(L"Opened Settings.");
+    if (cli.command == memtree::CliCommand::OpenSettings) {
+        say(cli, "open", true, L"Opened Settings.", 0, memtree::kErrorIo);
     }
 
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     memtree::LaunchOptions options;
-    options.open_treemap = cli.action == Cli::Action::Open;
-    options.open_settings = cli.action == Cli::Action::OpenSettings;
-    options.set_mode = cli.action == Cli::Action::Open && cli.mode_set;
+    options.open_treemap = cli.command == memtree::CliCommand::OpenTreemap;
+    options.open_settings = cli.command == memtree::CliCommand::OpenSettings;
+    options.set_mode = cli.command == memtree::CliCommand::OpenTreemap && cli.mode_set;
     options.cpu = cli.cpu;
     memtree::App app;
     const int code = app.run(instance, options);

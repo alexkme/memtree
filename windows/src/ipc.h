@@ -11,6 +11,8 @@ namespace memtree {
 // because the server uses a NULL DACL. Window messages are not required.
 inline constexpr wchar_t kIpcPipeName[] = L"\\\\.\\pipe\\memtree-ipc";
 
+using IpcHandler = std::wstring (*)(void* context, const std::wstring& command);
+
 class IpcServer {
 public:
     IpcServer() = default;
@@ -19,7 +21,7 @@ public:
     IpcServer(const IpcServer&) = delete;
     IpcServer& operator=(const IpcServer&) = delete;
 
-    void start(HWND hwnd, UINT open_message, UINT settings_message);
+    void start(HWND hwnd, UINT open_message, UINT settings_message, IpcHandler handler, void* context);
     void stop();
 
 private:
@@ -30,6 +32,8 @@ private:
     HWND hwnd_ = nullptr;
     UINT open_message_ = 0;
     UINT settings_message_ = 0;
+    IpcHandler handler_ = nullptr;
+    void* handler_context_ = nullptr;
     HANDLE thread_ = nullptr;
     std::atomic<bool> stop_{false};
 };

@@ -1,6 +1,8 @@
 #include "app.h"
 
 #include "autostart.h"
+#include "cli_adapt.h"
+#include "cli_contract.h"
 #include "grouping.h"
 #include "log.h"
 #include "update_check.h"
@@ -164,7 +166,7 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     allow_shell_message(hwnd_, WM_COPYDATA, L"WM_COPYDATA");
     allow_shell_message(hwnd_, open_message_, L"open");
     allow_shell_message(hwnd_, settings_message_, L"settings");
-    ipc_.start(hwnd_, open_message_, settings_message_);
+    ipc_.start(hwnd_, open_message_, settings_message_, &App::ipc_thunk, this);
     clear_run_key();
     register_hotkey();
 
@@ -326,6 +328,86 @@ void App::refresh_tray() {
     if (tray_retry_ms_ < 8000) {
         tray_retry_ms_ *= 2;
     }
+}
+
+std::wstring App::ipc_thunk(void* self, const std::wstring& command) {
+    return static_cast<App*>(self)->answer_ipc(command);
+}
+
+std::wstring App::answer_ipc(const std::wstring& command) {
+    const auto query = parse_ipc_query(to_utf8(command));
+    if (!query) {
+        return {};
+    }
+    const std::int64_t now_s = current_time_ms() / 1000;
+    int code = 0;
+    std::string body;
+    switch (query->command) {
+    case CliCommand::Status: {
+        HostSampler sampler;
+        sampler.sample();
+        Sleep(250);
+        const HostMetrics metrics = sampler.sample();
+        body = query->json ? status_json(host_view(metrics), now_s, MEMTREE_VERSION_STRING, now_s)
+                           : to_utf8(status_text(metrics));
+        break;
+    }
+    case CliCommand::Top: {
+        ProcessCollector collector;
+        collector.sample();
+        Sleep(300);
+        const std::vector<ProcessGroup> groups = group_processes(collector.sample());
+        const int count = query->count.value_or(kTopCount);
+        if (query->json) {
+            body = top_json(
+                select_top(top_groups(groups), query->cpu, count, query->include_members),
+                MEMTREE_VERSION_STRING,
+                now_s);
+        } else {
+            body = to_utf8(top_text(groups, query->cpu ? TreemapMode::Cpu : TreemapMode::Memory, count));
+        }
+        break;
+    }
+    case CliCommand::History: {
+        const std::vector<HistorySample> rows =
+            history_.samples(query->five_minute ? HistoryBucket::FiveMinute : HistoryBucket::OneMinute);
+        const int count = query->count.value_or(kHistoryCount);
+        body = query->json
+            ? history_json(rows, query->five_minute, query->since_unix_s, count, MEMTREE_VERSION_STRING, now_s)
+            : history_text(rows, query->five_minute, query->since_unix_s, count, false);
+        break;
+    }
+    case CliCommand::Find: {
+        ProcessCollector collector;
+        collector.sample();
+        Sleep(300);
+        const std::vector<TopGroup> groups = top_groups(group_processes(collector.sample()));
+        const int count = query->count.value_or(kFindCount);
+        const FindResult found = find_matches(groups, query->query, query->cpu, count);
+        code = found.code;
+        body = query->json ? find_json(found, query->query, query->cpu, count, MEMTREE_VERSION_STRING, now_s)
+                           : (found.code == 0 ? found.text : found.message);
+        break;
+    }
+    case CliCommand::Pressure: {
+        HostSampler sampler;
+        const HostMetrics metrics = sampler.sample();
+        std::vector<HistorySample> rows;
+        if (query->since_unix_s) {
+            rows = pressure_window(
+                history_.samples(HistoryBucket::OneMinute),
+                history_.samples(HistoryBucket::FiveMinute),
+                *query->since_unix_s);
+        }
+        const HostView view = host_view(metrics);
+        body = query->json ? pressure_json(view, now_s, query->since_unix_s, rows, MEMTREE_VERSION_STRING, now_s)
+                           : pressure_text(view, query->since_unix_s, rows);
+        break;
+    }
+    default:
+        return {};
+    }
+    return from_utf8(pack_ipc_result(code, body));
 }
 
 void App::sample_host() {

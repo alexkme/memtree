@@ -1,5 +1,8 @@
 #include "format.h"
 
+#include "cli_adapt.h"
+#include "version.h"
+
 #include <windows.h>
 
 #include <cmath>
@@ -77,6 +80,19 @@ int icmp_i(std::wstring_view a, std::wstring_view b) {
         return 1;
     }
     return 0;
+}
+
+std::wstring from_utf8(std::string_view text) {
+    if (text.empty()) {
+        return {};
+    }
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (needed <= 0) {
+        return {};
+    }
+    std::wstring out(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), needed);
+    return out;
 }
 
 std::string to_utf8(std::wstring_view text) {
@@ -250,25 +266,8 @@ std::wstring status_text(const HostMetrics& metrics) {
     return text;
 }
 
-std::wstring status_json(const HostMetrics& metrics) {
-    wchar_t cpu[32];
-    if (metrics.cpu_known) {
-        swprintf_s(cpu, L"%.1f", metrics.cpu_percent);
-    } else {
-        wcscpy_s(cpu, L"null");
-    }
-    wchar_t buffer[512];
-    swprintf_s(
-        buffer,
-        L"{\"commitTotalBytes\":%llu,\"commitUsedBytes\":%llu,\"cpuPercent\":%s,"
-        L"\"percent\":%d,\"totalBytes\":%llu,\"usedBytes\":%llu}",
-        static_cast<unsigned long long>(metrics.commit_total),
-        static_cast<unsigned long long>(metrics.commit_used),
-        cpu,
-        metrics.mem_percent,
-        static_cast<unsigned long long>(metrics.total_bytes),
-        static_cast<unsigned long long>(metrics.used_bytes));
-    return buffer;
+std::wstring status_json(const HostMetrics& metrics, std::int64_t now_unix_s) {
+    return from_utf8(status_json(host_view(metrics), now_unix_s, MEMTREE_VERSION_STRING, now_unix_s));
 }
 
 }  // namespace memtree

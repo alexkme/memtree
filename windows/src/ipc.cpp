@@ -1,14 +1,10 @@
 #include "ipc.h"
 
 #include "format.h"
-#include "grouping.h"
 #include "log.h"
-#include "process_collector.h"
-#include "sampler.h"
 
 #include <algorithm>
 #include <string>
-#include <vector>
 
 namespace memtree {
 namespace {
@@ -23,20 +19,6 @@ std::wstring trim_copy(std::wstring_view text) {
         --end;
     }
     return std::wstring(text.substr(begin, end - begin));
-}
-
-std::wstring from_utf8(std::string_view text) {
-    if (text.empty()) {
-        return {};
-    }
-    const int chars = MultiByteToWideChar(
-        CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    if (chars <= 0) {
-        return {};
-    }
-    std::wstring out(static_cast<size_t>(chars), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), chars);
-    return out;
 }
 
 std::string read_bytes(HANDLE pipe) {
@@ -65,22 +47,13 @@ bool write_bytes(HANDLE pipe, const std::string& bytes) {
     return true;
 }
 
-std::wstring snapshot_top(bool cpu) {
-    ProcessCollector collector;
-    collector.sample();
-    Sleep(300);
-    return top_text(group_processes(collector.sample()), cpu ? TreemapMode::Cpu : TreemapMode::Memory);
-}
-
-std::wstring snapshot_status(bool json) {
-    HostSampler sampler;
-    sampler.sample();
-    Sleep(250);
-    const HostMetrics metrics = sampler.sample();
-    return json ? status_json(metrics) : status_text(metrics);
-}
-
-std::wstring handle_command(HWND hwnd, UINT open_message, UINT settings_message, const std::wstring& command) {
+std::wstring handle_command(
+    HWND hwnd,
+    UINT open_message,
+    UINT settings_message,
+    IpcHandler handler,
+    void* context,
+    const std::wstring& command) {
     logf(L"IPC pipe received: %s", command.c_str());
     if (command == L"ping") {
         return L"OK";
@@ -103,17 +76,11 @@ std::wstring handle_command(HWND hwnd, UINT open_message, UINT settings_message,
         }
         return L"OK";
     }
-    if (command == L"top" || command == L"top mem") {
-        return snapshot_top(false);
-    }
-    if (command == L"top cpu") {
-        return snapshot_top(true);
-    }
-    if (command == L"status") {
-        return snapshot_status(false);
-    }
-    if (command == L"status json") {
-        return snapshot_status(true);
+    if (handler != nullptr) {
+        std::wstring answered = handler(context, command);
+        if (!answered.empty()) {
+            return answered;
+        }
     }
     return L"ERR unknown command";
 }
@@ -131,13 +98,15 @@ IpcServer::~IpcServer() {
     stop();
 }
 
-void IpcServer::start(HWND hwnd, UINT open_message, UINT settings_message) {
+void IpcServer::start(HWND hwnd, UINT open_message, UINT settings_message, IpcHandler handler, void* context) {
     if (thread_ != nullptr) {
         return;
     }
     hwnd_ = hwnd;
     open_message_ = open_message;
     settings_message_ = settings_message;
+    handler_ = handler;
+    handler_context_ = context;
     stop_ = false;
     thread_ = CreateThread(nullptr, 0, &IpcServer::thread_main, this, 0, nullptr);
     if (thread_ == nullptr) {
@@ -206,7 +175,7 @@ void IpcServer::serve(HANDLE pipe) {
     if (command.empty() || stop_) {
         return;
     }
-    std::wstring response = handle_command(hwnd_, open_message_, settings_message_, command);
+    std::wstring response = handle_command(hwnd_, open_message_, settings_message_, handler_, handler_context_, command);
     if (response.empty() || response.back() != L'\n') {
         response.push_back(L'\n');
     }
@@ -243,7 +212,7 @@ bool ipc_request(const std::wstring& command, std::wstring& response) {
             break;
         }
         raw.append(buffer, read);
-        if (raw.size() > 1024 * 1024) {
+        if (raw.size() > 8 * 1024 * 1024) {
             break;
         }
     }

@@ -55,16 +55,18 @@ private:
     void open_update() const;
     bool set_startup(bool enabled);
     TrayMark tray_mark() const;
+    static std::wstring ipc_thunk(void* self, const std::wstring& command);
+    std::wstring answer_ipc(const std::wstring& command);
 
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
     UINT open_message_ = 0;
     UINT settings_message_ = 0;
     UINT taskbar_message_ = 0;
-    IpcServer ipc_;
     HostSampler sampler_;
     ProcessCollector collector_;
     HistoryStore history_;
+    IpcServer ipc_;
     TrayIcon tray_;
     TreemapWindow treemap_;
     SettingsWindow settings_window_;

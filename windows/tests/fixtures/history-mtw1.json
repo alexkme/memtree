@@ -1,0 +1,1 @@
+{"command":"history","data":{"bucket":"5m","count":0,"memoryMetric":"total_minus_available","returnedCount":1,"samples":[{"cpuPercent":1.5,"percent":40,"timestamp":"1970-01-01T00:01:00Z","totalBytes":null,"usedBytes":123}],"storedCount":1},"generated_at":"2025-11-30T02:44:21Z","ok":true,"platform":"windows","schema_version":1,"tool_version":"0.1.2"}
