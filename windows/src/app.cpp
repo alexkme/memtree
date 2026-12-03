@@ -5,6 +5,7 @@
 #include "cli_contract.h"
 #include "grouping.h"
 #include "log.h"
+#include "series_analysis.h"
 #include "update_check.h"
 #include "version.h"
 #include "window_chrome.h"
@@ -422,6 +423,60 @@ std::wstring App::answer_ipc(const std::wstring& command) {
         const HostView view = host_view(metrics);
         body = query->json ? pressure_json(view, now_s, query->since_unix_s, rows, MEMTREE_VERSION_STRING, now_s)
                            : pressure_text(view, query->since_unix_s, rows);
+        break;
+    }
+    case CliCommand::Diff:
+    case CliCommand::Leak:
+    case CliCommand::Spike: {
+        const SeriesCommand command = query->command == CliCommand::Diff
+            ? SeriesCommand::Diff
+            : (query->command == CliCommand::Leak ? SeriesCommand::Leak : SeriesCommand::Spike);
+        const std::int64_t since = resolved_since(query->command, query->since_unix_s, now_s);
+        const int count = query->count.value_or(
+            command == SeriesCommand::Diff ? kDiffCount : (command == SeriesCommand::Leak ? kLeakCount : kSpikeCount));
+        const GroupBuffer stored = groups_.state();
+        std::optional<GroupSeries> decoded;
+        SeriesQuery series_query;
+        series_query.missing = stored.missing;
+        series_query.corrupt = stored.corrupt;
+        series_query.one_minute_enabled = true;
+        series_query.since_ms = since * 1000;
+        series_query.now_ms = now_s * 1000;
+        series_query.count = count;
+        series_query.cpu = command == SeriesCommand::Diff && query->cpu;
+        const GroupSeries* series = nullptr;
+        if (!stored.missing && !stored.corrupt) {
+            decoded = decode_groups(stored.packed.data(), stored.packed.size());
+            if (!decoded) {
+                series_query.corrupt = true;
+            } else {
+                series = &*decoded;
+                series_query.missing = false;
+            }
+        }
+        SeriesHostRings host;
+        if (command != SeriesCommand::Diff) {
+            auto convert = [](const std::vector<HistorySample>& rows) {
+                std::vector<SeriesHostSample> out;
+                out.reserve(rows.size());
+                for (const HistorySample& row : rows) {
+                    SeriesHostSample sample;
+                    sample.timestamp_ms = row.timestamp_ms;
+                    sample.used_bytes = row.used_bytes;
+                    if (row.total_known) {
+                        sample.total_bytes = row.total_bytes;
+                    }
+                    if (row.cpu_known) {
+                        sample.cpu_percent = row.cpu_percent;
+                    }
+                    out.push_back(sample);
+                }
+                return out;
+            };
+            host.one = convert(history_.samples(HistoryBucket::OneMinute));
+            host.five = convert(history_.samples(HistoryBucket::FiveMinute));
+        }
+        body = series_render(command, series, series_query, host, query->json, MEMTREE_VERSION_STRING, now_s);
         break;
     }
     default:

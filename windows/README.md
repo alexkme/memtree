@@ -51,6 +51,9 @@ memtree top [--mem|--cpu] [--count N]
 memtree --json top [--include-members]
 memtree find <name|pid> [--count N] [--mem|--cpu] [--since <when>]
 memtree pressure [--since <when>]
+memtree diff [--mem|--cpu] [--count N] [--since <when>]
+memtree leak [--count N] [--since <when>]
+memtree spike [--count N] [--since <when>]
 memtree history --1m|--5m [--count N] [--since <when>]
 memtree open treemap [mem|cpu]
 memtree open settings
@@ -62,7 +65,7 @@ memtree uninstall-autostart
 memtree --help
 ```
 
-`--json` may come before or after the command. It prints one schema v1 object on stdout, including usage errors. Bytes are integers. `--count` is the only size flag (`0` means all). `top` defaults to 20 groups plus an Other row, without process members unless `--include-members` is set. `history` defaults to 60 rows. `--since` is an ISO 8601 time or a duration such as `30m`, `1h`, or `7d`, and it is applied before `--count`. `find` reports current matches. Its JSON adds `coverage` and, for a recorded group, `trend` (default `--since 1h`, 5-minute samples). `pressure` reports unused memory and commit headroom. There is no `tree`, `top --group`, or `stop` command.
+`--json` may come before or after the command. It prints one schema v1 object on stdout, including usage errors. Bytes are integers. `--count` is the only size flag (`0` means all). `top` defaults to 20 groups plus an Other row, without process members unless `--include-members` is set. `history` defaults to 60 rows. `--since` is an ISO 8601 time or a duration such as `30m`, `1h`, or `7d`, and it is applied before `--count`. `find` reports current matches. Its JSON adds `coverage` and, for a recorded group, `trend` (default `--since 1h`, 5-minute samples). `pressure` reports unused memory and commit headroom. `diff` compares the first and last group sample in the window (default `--since 1h`, `--count 20`). A group missing at the start is appeared, and one missing at the end is disappeared. `leak` lists groups whose memory rose steadily (default `--since 24h`, `--count 10`). `spike` lists host memory or CPU jumps and the groups that moved with them. There is no `tree`, `top --group`, or `stop` command.
 
 Exit 0 is success. Exit 1 means the command ran but missed or failed, and also that `update-check` found a newer release (`data.status` is `update_available`; a non-zero exit is not by itself a failure). Exit 2 is a usage error. Exit 3 means `update-check` could not reach GitHub or parse the response.
 

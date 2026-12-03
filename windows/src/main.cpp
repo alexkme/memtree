@@ -9,6 +9,7 @@
 #include "privilege.h"
 #include "process_collector.h"
 #include "sampler.h"
+#include "series_analysis.h"
 #include "update_check.h"
 #include "version.h"
 
@@ -284,6 +285,87 @@ int run_pressure(const memtree::ParsedCli& cli) {
     return 0;
 }
 
+memtree::SeriesHostSample series_host(const memtree::HistorySample& row) {
+    memtree::SeriesHostSample sample;
+    sample.timestamp_ms = row.timestamp_ms;
+    sample.used_bytes = row.used_bytes;
+    if (row.total_known) {
+        sample.total_bytes = row.total_bytes;
+    }
+    if (row.cpu_known) {
+        sample.cpu_percent = row.cpu_percent;
+    }
+    return sample;
+}
+
+memtree::SeriesHostRings series_hosts(const memtree::HistoryRings& rings) {
+    memtree::SeriesHostRings host;
+    host.one.reserve(rings.one.size());
+    host.five.reserve(rings.five.size());
+    for (const memtree::HistorySample& row : rings.one) {
+        host.one.push_back(series_host(row));
+    }
+    for (const memtree::HistorySample& row : rings.five) {
+        host.five.push_back(series_host(row));
+    }
+    return host;
+}
+
+int run_series(const memtree::ParsedCli& cli, memtree::SeriesCommand command) {
+    const std::int64_t now = now_seconds();
+    const std::int64_t since = memtree::resolved_since(cli.command, cli.since_unix_s, now);
+    memtree::IpcQuery query;
+    query.command = cli.command;
+    query.json = cli.json;
+    query.cpu = command == memtree::SeriesCommand::Diff && cli.cpu;
+    query.count = memtree::resolved_count(cli);
+    query.since_unix_s = since;
+    if (const auto remote = ask_ipc(query)) {
+        return emit(cli.json, remote->code, remote->body);
+    }
+    const memtree::GroupBuffer stored = memtree::read_groups_file();
+    std::optional<memtree::GroupSeries> decoded;
+    memtree::SeriesQuery series_query;
+    series_query.missing = stored.missing;
+    series_query.corrupt = stored.corrupt;
+    series_query.one_minute_enabled = true;
+    series_query.since_ms = since * 1000;
+    series_query.now_ms = now * 1000;
+    series_query.count = memtree::resolved_count(cli);
+    series_query.cpu = query.cpu;
+    const memtree::GroupSeries* series = nullptr;
+    if (!stored.missing && !stored.corrupt) {
+        decoded = memtree::decode_groups(stored.packed.data(), stored.packed.size());
+        if (!decoded) {
+            series_query.corrupt = true;
+        } else {
+            series = &*decoded;
+            series_query.missing = false;
+        }
+    }
+    memtree::SeriesHostRings host;
+    if (command != memtree::SeriesCommand::Diff) {
+        memtree::HistoryRings rings;
+        std::wstring error;
+        if (memtree::read_history_disk(rings, error)) {
+            host = series_hosts(rings);
+        }
+    }
+    const std::string body = memtree::series_render(
+        command,
+        series,
+        series_query,
+        host,
+        cli.json,
+        MEMTREE_VERSION_STRING,
+        now);
+    if (cli.json) {
+        return emit(true, 0, body);
+    }
+    write_stdout(memtree::from_utf8(body));
+    return 0;
+}
+
 int run_update_check(const memtree::ParsedCli& cli) {
     const memtree::UpdateStatus status = memtree::check_for_update();
     const int code = memtree::update_exit_code(status);
@@ -425,6 +507,12 @@ int run_command(const memtree::ParsedCli& cli) {
         return run_find(cli);
     case memtree::CliCommand::Pressure:
         return run_pressure(cli);
+    case memtree::CliCommand::Diff:
+        return run_series(cli, memtree::SeriesCommand::Diff);
+    case memtree::CliCommand::Leak:
+        return run_series(cli, memtree::SeriesCommand::Leak);
+    case memtree::CliCommand::Spike:
+        return run_series(cli, memtree::SeriesCommand::Spike);
     case memtree::CliCommand::UpdateCheck:
         return run_update_check(cli);
     case memtree::CliCommand::InstallAutostart:

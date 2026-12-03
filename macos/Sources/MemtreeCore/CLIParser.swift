@@ -24,6 +24,9 @@ public enum CLICommand: Equatable, Sendable {
     case open(AppLink)
     case find(query: String, count: Int?, sort: TopSort, since: Date?)
     case pressure(since: Date?)
+    case diff(count: Int?, sort: TopSort, since: Date?)
+    case leak(count: Int?, since: Date?)
+    case spike(count: Int?, since: Date?)
 
     public var jsonName: String {
         switch self {
@@ -39,6 +42,9 @@ public enum CLICommand: Equatable, Sendable {
         case .open: return "open"
         case .find: return "find"
         case .pressure: return "pressure"
+        case .diff: return "diff"
+        case .leak: return "leak"
+        case .spike: return "spike"
         }
     }
 }
@@ -85,7 +91,7 @@ public enum CLIParser {
         let tokens = arguments.dropFirst().filter { $0 != "--json" }
         let known = [
             "status", "top", "tree", "history", "version", "update-check",
-            "start", "stop", "open", "find", "pressure", "help"
+            "start", "stop", "open", "find", "pressure", "diff", "leak", "spike", "help"
         ]
         let command = tokens.first { known.contains($0) }
         if command == "top", tokens.contains("--group") { return "group" }
@@ -312,6 +318,12 @@ public enum CLIParser {
             )
         case "pressure":
             return CLIInvocation(json: json, command: .pressure(since: since))
+        case "diff":
+            return CLIInvocation(json: json, command: .diff(count: count, sort: sort, since: since))
+        case "leak":
+            return CLIInvocation(json: json, command: .leak(count: count, since: since))
+        case "spike":
+            return CLIInvocation(json: json, command: .spike(count: count, since: since))
         case let name?:
             throw CLIParseError.unknownCommand(name)
         }
@@ -319,10 +331,12 @@ public enum CLIParser {
 
     private static func allowsCount(_ command: String?) -> Bool {
         command == "top" || command == "history" || command == "find"
+            || command == "diff" || command == "leak" || command == "spike"
     }
 
     private static func allowsSince(_ command: String?) -> Bool {
         command == "history" || command == "find" || command == "pressure"
+            || command == "diff" || command == "leak" || command == "spike"
     }
 
     private static func isRejectedFlag(_ token: String) -> Bool {
@@ -415,6 +429,16 @@ public enum CLIHelp {
                                     --since defaults to 1h. Samples are kept every 5 minutes.
       memtree pressure [--since <when>]
                                     Pressure, unused memory, and optional history peaks.
+      memtree diff [--mem|--cpu] [--count N] [--since <when>]
+                                    Change from the first group sample in the window to the last.
+                                    Default --since is 1h and --count is 20. A missing start is
+                                    appeared, not a rise from zero.
+      memtree leak [--count N] [--since <when>]
+                                    Groups whose memory rose steadily. Default --since is 24h
+                                    and --count is 10. A candidate is not a diagnosis.
+      memtree spike [--count N] [--since <when>]
+                                    Host memory or CPU jumps, and the groups that rose with them.
+                                    Default --since is 24h and --count is 10.
       memtree tree [pid|name] [--depth N] [--min-mem SIZE] [--sort mem|cpu|pid]
                                     Process tree. A number is a PID. Other text matches
                                     the display name or executable. Unreadable values are "-".

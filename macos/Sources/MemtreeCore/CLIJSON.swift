@@ -4,6 +4,11 @@ public enum CLIDefaults {
     public static let topCount = 20
     public static let historyCount = 60
     public static let findCount = 20
+    public static let diffCount = 20
+    public static let leakCount = 10
+    public static let spikeCount = 10
+    public static let diffSince: TimeInterval = 3_600
+    public static let daySince: TimeInterval = 86_400
 }
 
 public enum CLIJSON {

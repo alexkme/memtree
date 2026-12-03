@@ -440,6 +440,12 @@ public enum FindFormat {
         ]
     }
 
+    static func coverageObject(_ coverage: GroupCoverage, note: String?) -> [String: Any] {
+        var object = coverageObject(coverage)
+        object["note"] = note ?? NSNull()
+        return object
+    }
+
     private static func trendObject(_ trend: GroupTrend, since: Date) -> Any {
         guard trend.available else { return NSNull() }
         let points: [[String: Any]] = trend.points.map { point in

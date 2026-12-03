@@ -128,6 +128,36 @@ public enum CLIRunner {
                 toolVersion: version,
                 now: now
             )
+        case .diff(let count, let sort, let since):
+            return SeriesFormat.diffResult(
+                series: GroupSeriesFile.load(directory: directory),
+                since: since,
+                sort: sort,
+                count: count ?? CLIDefaults.diffCount,
+                json: invocation.json,
+                toolVersion: version,
+                now: now
+            )
+        case .leak(let count, let since):
+            return SeriesFormat.leakResult(
+                series: GroupSeriesFile.load(directory: directory),
+                host: hostRings(directory: directory),
+                since: since,
+                count: count ?? CLIDefaults.leakCount,
+                json: invocation.json,
+                toolVersion: version,
+                now: now
+            )
+        case .spike(let count, let since):
+            return SeriesFormat.spikeResult(
+                series: GroupSeriesFile.load(directory: directory),
+                host: hostRings(directory: directory),
+                since: since,
+                count: count ?? CLIDefaults.spikeCount,
+                json: invocation.json,
+                toolVersion: version,
+                now: now
+            )
         }
     }
 
@@ -231,6 +261,14 @@ public enum CLIRunner {
             ? TopFormat.json(groups: snapshot.groups, sort: sort, count: requested, includeMembers: includeMembers, toolVersion: toolVersion, now: now)
             : TopFormat.text(groups: snapshot.groups, sort: sort, count: requested)
         return CLIResult(stdout: text.hasSuffix("\n") ? text : text + "\n", stderr: "", code: 0)
+    }
+
+    private static func hostRings(directory: URL) -> SeriesHostRings {
+        let store = HistoryStore(directory: directory)
+        return SeriesHostRings(
+            oneMinute: store.samples(bucket: .oneMinute).map(SeriesHostSample.init),
+            fiveMinute: store.samples(bucket: .fiveMinute).map(SeriesHostSample.init)
+        )
     }
 
     private static func find(

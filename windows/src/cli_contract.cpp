@@ -26,6 +26,16 @@ Usage:
                               --since defaults to 1h. Samples are kept every 5 minutes.
   memtree pressure [--since <when>]
                               Unused memory and commit headroom. Windows has no pressure level.
+  memtree diff [--mem|--cpu] [--count N] [--since <when>]
+                              Change from the first group sample in the window to the last.
+                              Default --since is 1h and --count is 20. A missing start is
+                              appeared, not a rise from zero.
+  memtree leak [--count N] [--since <when>]
+                              Groups whose memory rose steadily. Default --since is 24h
+                              and --count is 10. A candidate is not a diagnosis.
+  memtree spike [--count N] [--since <when>]
+                              Host memory or CPU jumps, and the groups that rose with them.
+                              Default --since is 24h and --count is 10.
   memtree history --1m|--5m [--count N] [--since <when>]
                               Ring buffer summary. Default --count is 60. --count 0 is the whole window.
                               --since is applied first. It takes an ISO 8601 time or a duration (30m, 1h, 7d).
@@ -187,7 +197,7 @@ std::optional<std::string> percent_decode(std::string_view text) {
 
 std::string json_command_from(const std::vector<std::string>& args) {
     static constexpr const char* kKnown[] = {
-        "status", "top", "history", "find", "pressure", "version", "update-check",
+        "status", "top", "history", "find", "pressure", "diff", "leak", "spike", "version", "update-check",
         "start", "open", "help", "install-autostart", "uninstall-autostart",
     };
     for (const std::string& token : args) {
@@ -243,11 +253,13 @@ ParsedCli fail(std::string message, std::string json_command, bool json) {
 }
 
 bool allows_count(CliCommand command) {
-    return command == CliCommand::Top || command == CliCommand::History || command == CliCommand::Find;
+    return command == CliCommand::Top || command == CliCommand::History || command == CliCommand::Find
+        || command == CliCommand::Diff || command == CliCommand::Leak || command == CliCommand::Spike;
 }
 
 bool allows_since(CliCommand command) {
-    return command == CliCommand::History || command == CliCommand::Find || command == CliCommand::Pressure;
+    return command == CliCommand::History || command == CliCommand::Find || command == CliCommand::Pressure
+        || command == CliCommand::Diff || command == CliCommand::Leak || command == CliCommand::Spike;
 }
 
 int rounded_percent(std::uint64_t used, std::uint64_t total) {
@@ -612,6 +624,12 @@ const char* command_name(CliCommand command) {
         return "find";
     case CliCommand::Pressure:
         return "pressure";
+    case CliCommand::Diff:
+        return "diff";
+    case CliCommand::Leak:
+        return "leak";
+    case CliCommand::Spike:
+        return "spike";
     case CliCommand::UpdateCheck:
         return "update-check";
     case CliCommand::Start:
@@ -641,9 +659,29 @@ int resolved_count(const ParsedCli& parsed) {
         return kHistoryCount;
     case CliCommand::Find:
         return kFindCount;
+    case CliCommand::Diff:
+        return 20;
+    case CliCommand::Leak:
+    case CliCommand::Spike:
+        return 10;
     default:
         return 0;
     }
+}
+
+std::int64_t resolved_since(CliCommand command, const std::optional<std::int64_t>& since, std::int64_t now_unix_s) {
+    if (since) {
+        return *since;
+    }
+    std::int64_t window = 0;
+    if (command == CliCommand::Diff) {
+        window = 3600;
+    } else if (command == CliCommand::Leak || command == CliCommand::Spike) {
+        window = 86400;
+    } else {
+        return 0;
+    }
+    return now_unix_s > window ? now_unix_s - window : 0;
 }
 
 std::string iso_utc(std::int64_t unix_s) {
@@ -874,6 +912,12 @@ ParsedCli parse_cli(const std::vector<std::string>& args, std::int64_t now_unix_
         parsed.command = CliCommand::Find;
     } else if (name == "pressure") {
         parsed.command = CliCommand::Pressure;
+    } else if (name == "diff") {
+        parsed.command = CliCommand::Diff;
+    } else if (name == "leak") {
+        parsed.command = CliCommand::Leak;
+    } else if (name == "spike") {
+        parsed.command = CliCommand::Spike;
     } else if (name == "update-check") {
         parsed.command = CliCommand::UpdateCheck;
     } else if (name == "start") {
@@ -956,7 +1000,7 @@ std::string format_ipc_query(const IpcQuery& query) {
     std::string line = "memtree-ipc/1 ";
     line += command_name(query.command);
     line += query.json ? " json=1" : " json=0";
-    if (query.command == CliCommand::Top || query.command == CliCommand::Find) {
+    if (query.command == CliCommand::Top || query.command == CliCommand::Find || query.command == CliCommand::Diff) {
         line += query.cpu ? " sort=cpu" : " sort=memory";
     }
     if (query.command == CliCommand::History) {
@@ -1017,6 +1061,12 @@ std::optional<IpcQuery> parse_ipc_query(std::string_view line) {
         query.command = CliCommand::Find;
     } else if (name == "pressure") {
         query.command = CliCommand::Pressure;
+    } else if (name == "diff") {
+        query.command = CliCommand::Diff;
+    } else if (name == "leak") {
+        query.command = CliCommand::Leak;
+    } else if (name == "spike") {
+        query.command = CliCommand::Spike;
     } else {
         return std::nullopt;
     }

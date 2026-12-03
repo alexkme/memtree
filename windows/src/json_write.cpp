@@ -101,6 +101,47 @@ Value Value::decimal(double value) {
     return out;
 }
 
+Value Value::fixed(double value, int places) {
+    if (places < 0) {
+        places = 0;
+    }
+    if (places > 8) {
+        places = 8;
+    }
+    if (!std::isfinite(value)) {
+        value = 0;
+    }
+    double scale = 1;
+    for (int index = 0; index < places; ++index) {
+        scale *= 10;
+    }
+    const long long scaled = std::llround(value * scale);
+    const bool negative = scaled < 0;
+    unsigned long long magnitude = 0;
+    if (negative) {
+        magnitude = static_cast<unsigned long long>(-(scaled + 1)) + 1ULL;
+    } else {
+        magnitude = static_cast<unsigned long long>(scaled);
+    }
+    unsigned long long divisor = 1;
+    for (int index = 0; index < places; ++index) {
+        divisor *= 10ULL;
+    }
+    const unsigned long long whole = places == 0 ? magnitude : magnitude / divisor;
+    std::string text = negative ? "-" : "";
+    text += std::to_string(whole);
+    if (places > 0) {
+        text.push_back('.');
+        auto fraction = std::to_string(magnitude % divisor);
+        text.append(static_cast<std::size_t>(places) - fraction.size(), '0');
+        text += fraction;
+    }
+    Value out;
+    out.kind_ = Kind::Number;
+    out.text_ = std::move(text);
+    return out;
+}
+
 Value Value::string(std::string value) {
     Value out;
     out.kind_ = Kind::String;

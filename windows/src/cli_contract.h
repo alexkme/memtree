@@ -40,6 +40,9 @@ enum class CliCommand {
     History,
     Find,
     Pressure,
+    Diff,
+    Leak,
+    Spike,
     UpdateCheck,
     Start,
     OpenTreemap,
@@ -66,6 +69,7 @@ struct ParsedCli {
 
 ParsedCli parse_cli(const std::vector<std::string>& args, std::int64_t now_unix_s);
 int resolved_count(const ParsedCli& parsed);
+std::int64_t resolved_since(CliCommand command, const std::optional<std::int64_t>& since, std::int64_t now_unix_s);
 const char* command_name(CliCommand command);
 
 struct IpcQuery {
