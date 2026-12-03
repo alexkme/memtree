@@ -298,6 +298,16 @@ const std::vector<const Palette*>& shipped_palettes() {
     return palettes;
 }
 
+const char* palette_summary(std::string_view id) {
+    if (id == "current") return "The original 0.1.2 category colors.";
+    if (id == "pastel") return "Low saturation.";
+    if (id == "vivid") return "High saturation.";
+    if (id == "cvd") return "Color-vision friendly, based on Okabe\xE2\x80\x93" "Ito.";
+    if (id == "mono") return "One blue-gray family, separated by lightness.";
+    if (id == "dark") return "Brighter tile colors chosen for contrast on a dark canvas.";
+    return "";
+}
+
 double relative_luminance(Rgb color) {
     return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
 }

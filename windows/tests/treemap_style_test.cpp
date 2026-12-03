@@ -132,6 +132,12 @@ int main() {
     const memtree::PageSelection clear = memtree::select_page(4, 0, 2, all_rest);
     expect(clear.shown.size() == 4 && clear.other.empty(), "no other when the rest is watched");
 
+    for (const memtree::Palette* palette : memtree::shipped_palettes()) {
+        expect(std::string(memtree::palette_summary(palette->id)).size() > 0, std::string("palette summary ") + palette->id);
+    }
+    expect(std::string(memtree::palette_summary("cvd")) == "Color-vision friendly, based on Okabe\xE2\x80\x93" "Ito.", "cvd summary");
+    expect(std::string(memtree::palette_summary("nope")).empty(), "unknown palette has no summary");
+
     if (g_failed != 0) {
         std::cerr << g_failed << " failed\n";
         return 1;

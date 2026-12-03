@@ -12,7 +12,9 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     private var applying = false
     private var canvasArea: Double = 0
     private var pageStacks: [NSToolbarItem.Identifier: NSStackView] = [:]
-    private var currentTab: NSToolbarItem.Identifier = .settingsGeneral
+    private var currentTab: NSToolbarItem.Identifier = .settingsAbout
+    private let tip = InstantTip()
+    private var tipTrackers: [InstantTipTracker] = []
     private let displayControl = NSSegmentedControl(
         labels: ["Memory", "Memory + CPU"],
         trackingMode: .selectOne,
@@ -52,7 +54,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     private let watchStack = NSStackView()
     private var iconButtons: [NSButton] = []
     private let scaleSlider = NSSlider(
-        value: TreemapScale.exponent,
+        value: TreemapScale.controlValue(forExponent: TreemapScale.exponent),
         minValue: TreemapScale.minimumExponent,
         maxValue: TreemapScale.maximumExponent,
         target: nil,
@@ -108,7 +110,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         let paletteID = TreemapPalette.resolved(settings.treemapPalette).id
         paletteControl.selectedSegment = TreemapPalette.shipped.firstIndex { $0.id == paletteID } ?? 0
         colorModeControl.selectedSegment = TreemapColorMode.resolved(settings.treemapColorMode) == .distinct ? 1 : 0
-        scaleSlider.doubleValue = TreemapScale.clamped(settings.areaExponent)
+        scaleSlider.doubleValue = TreemapScale.controlValue(forExponent: settings.areaExponent)
         coefficientSlider.doubleValue = TreemapCount.clampedCoefficient(settings.pageCoefficient)
         shortcutRecorder.setCombo(hotKey)
         showNumbers()
@@ -238,10 +240,17 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         coffeeBlock.spacing = 12
         coffeeBlock.edgeInsets = NSEdgeInsets(top: 18, left: 0, bottom: 8, right: 0)
 
+        let about = stack([
+            aboutHeader(),
+            row("Check", updateToggle),
+            indented(note("Asks GitHub for the latest release. Nothing is downloaded or installed.")),
+            row("Notify", notifyToggle),
+            indented(notifyHint),
+            coffeeBlock
+        ])
         let general = stack([
             row("Show", displayControl),
-            row("Refresh", intervalControl),
-            coffeeBlock
+            row("Refresh", intervalControl)
         ])
         let menu = stack([
             row("Icon", iconToggle),
@@ -252,28 +261,19 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             row("Dynamic", dynamicToggle),
             row("Factor", sliderRow(coefficientSlider, coefficientValue)),
             indented(countPreview),
-            row("Area", sliderRow(scaleSlider, scaleValue)),
-            indented(note("Shown sizes and percents stay the same. Lower values shrink large tiles and grow small ones.")),
-            row("Shortcut", shortcutLine()),
-            indented(note("Opens the treemap, like a menu bar click. No shortcut until you set one. Delete or Clear turns it off.")),
-            row("Animation", animationToggle),
-            indented(note("A quarter-second move when drilling, going back, or refreshing. Off when Reduce Motion is on. Switching Memory and CPU does not move.")),
+            row("Area", sliderRow(scaleSlider, scaleValue), tip: TreemapSettingsTips.area),
+            row("Shortcut", shortcutLine(), tip: TreemapSettingsTips.shortcut),
+            row("Animation", animationToggle, tip: TreemapSettingsTips.animation),
             row("Palette", paletteControl),
-            row("Colors", colorModeControl),
-            indented(note("Category uses one color per kind. Distinct keeps a stable color for each group. Current with Category matches the original colors.")),
+            row("Colors", colorModeControl, tip: TreemapSettingsTips.colors),
             row("Watch", watchStack)
         ])
-        let updates = stack([
-            row("Check", updateToggle),
-            indented(note("Asks GitHub for the latest release. Nothing is downloaded or installed.")),
-            row("Notify", notifyToggle),
-            indented(notifyHint)
-        ])
+        trackPaletteTips()
         let built: [(NSToolbarItem.Identifier, NSStackView)] = [
-            (.settingsGeneral, general),
+            (.settingsAbout, about),
             (.settingsMenuBar, menu),
-            (.settingsTreemap, treemap),
-            (.settingsUpdates, updates)
+            (.settingsGeneral, general),
+            (.settingsTreemap, treemap)
         ]
         var scrolls: [NSToolbarItem.Identifier: NSScrollView] = [:]
         for (identifier, page) in built {
@@ -323,23 +323,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     }
 
     private func scrollPage(_ stack: NSStackView) -> NSScrollView {
-        let scroll = NSScrollView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        let document = NSView()
-        document.translatesAutoresizingMaskIntoConstraints = false
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        document.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 16),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -20),
-            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -16)
-        ])
-        scroll.documentView = document
-        document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
-        return scroll
+        SettingsPage.scroll(stack)
     }
 
     private func fitWindow() {
@@ -351,6 +335,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     }
 
     private func showPage(_ identifier: NSToolbarItem.Identifier) {
+        tip.hide()
         currentTab = identifier
         window?.toolbar?.selectedItemIdentifier = identifier
         for (key, scroll) in storedPages {
@@ -366,6 +351,9 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     ) -> NSToolbarItem? {
         let item = NSToolbarItem(itemIdentifier: itemIdentifier)
         switch itemIdentifier {
+        case .settingsAbout:
+            item.label = "About"
+            item.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: "About")
         case .settingsGeneral:
             item.label = "General"
             item.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "General")
@@ -375,9 +363,6 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         case .settingsTreemap:
             item.label = "Treemap"
             item.image = NSImage(systemSymbolName: "square.grid.3x3", accessibilityDescription: "Treemap")
-        case .settingsUpdates:
-            item.label = "Updates"
-            item.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: "Updates")
         default:
             return nil
         }
@@ -387,7 +372,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.settingsGeneral, .settingsMenuBar, .settingsTreemap, .settingsUpdates]
+        [.settingsAbout, .settingsMenuBar, .settingsGeneral, .settingsTreemap]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -417,17 +402,75 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         return field
     }
 
-    private func row(_ title: String, _ control: NSView) -> NSStackView {
+    private func row(_ title: String, _ control: NSView, tip text: String? = nil) -> NSStackView {
         let label = NSTextField(labelWithString: title)
         label.font = NSFont.systemFont(ofSize: 13)
         label.alignment = .right
         label.translatesAutoresizingMaskIntoConstraints = false
         label.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        if let text {
+            // An underlined label explains its row in a tooltip that shows at once.
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .right
+            label.attributedStringValue = NSAttributedString(string: title, attributes: [
+                .font: NSFont.systemFont(ofSize: 13),
+                .foregroundColor: NSColor.labelColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+                .underlineColor: NSColor.secondaryLabelColor,
+                .paragraphStyle: paragraph
+            ])
+            label.setAccessibilityHelp(text)
+            let textWidth = ceil(label.attributedStringValue.size().width)
+            tipTrackers.append(InstantTipTracker(view: label, tip: tip) { [weak label] point in
+                guard let label else { return nil }
+                return point.x >= label.bounds.width - textWidth - 2 ? text : nil
+            })
+        }
         let line = NSStackView(views: [label, control])
         line.orientation = .horizontal
         line.alignment = .centerY
         line.spacing = 12
         return line
+    }
+
+    private func aboutHeader() -> NSStackView {
+        let icon = NSImageView(image: NSApp?.applicationIconImage ?? NSImage())
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 56).isActive = true
+        let name = NSTextField(labelWithString: "memtree")
+        name.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        let version = NSTextField(labelWithString: SettingsAbout.versionLine())
+        version.font = NSFont.systemFont(ofSize: 12)
+        version.textColor = .secondaryLabelColor
+        version.isSelectable = true
+        let intro = NSTextField(wrappingLabelWithString: SettingsAbout.intro)
+        intro.font = NSFont.systemFont(ofSize: 12)
+        intro.preferredMaxLayoutWidth = 320
+        let text = NSStackView(views: [name, version, intro])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 3
+        text.setCustomSpacing(8, after: version)
+        let header = NSStackView(views: [icon, text])
+        header.orientation = .horizontal
+        header.alignment = .top
+        header.spacing = 12
+        header.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 10, right: 0)
+        return header
+    }
+
+    private func trackPaletteTips() {
+        let palettes = TreemapPalette.shipped
+        tipTrackers.append(InstantTipTracker(view: paletteControl, tip: tip) { [weak paletteControl] point in
+            guard let control = paletteControl, control.segmentCount > 0, control.bounds.width > 0 else { return nil }
+            // Segments are filled equally, so the segment is the share of the width.
+            let share = control.bounds.width / CGFloat(control.segmentCount)
+            let index = min(max(Int(point.x / share), 0), control.segmentCount - 1)
+            guard palettes.indices.contains(index) else { return nil }
+            return TreemapPalette.summary(for: palettes[index].id)
+        })
     }
 
     private func indented(_ view: NSView) -> NSStackView {
@@ -532,6 +575,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     }
 
     private func showNumbers() {
+        // The Area slider and its number show the reversed control value, not the exponent.
         scaleValue.stringValue = String(format: "%.2f", scaleSlider.doubleValue)
         coefficientValue.stringValue = String(format: "%.2f", coefficientSlider.doubleValue)
         refreshCountPreview()
@@ -640,7 +684,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         let value = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         notifyHint.stringValue = value
         notifyHint.isHidden = value.isEmpty
-        if currentTab == .settingsUpdates {
+        if currentTab == .settingsAbout {
             fitWindow()
         }
     }
@@ -674,8 +718,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     }
 
     @objc private func scaleChanged() {
-        let value = TreemapScale.clamped(scaleSlider.doubleValue)
-        settings.areaExponent = value
+        settings.areaExponent = TreemapScale.exponent(forControlValue: scaleSlider.doubleValue)
         showNumbers()
         emit()
     }
@@ -709,8 +752,8 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
 }
 
 private extension NSToolbarItem.Identifier {
-    static let settingsGeneral = NSToolbarItem.Identifier("general")
+    static let settingsAbout = NSToolbarItem.Identifier("about")
     static let settingsMenuBar = NSToolbarItem.Identifier("menuBar")
+    static let settingsGeneral = NSToolbarItem.Identifier("general")
     static let settingsTreemap = NSToolbarItem.Identifier("treemap")
-    static let settingsUpdates = NSToolbarItem.Identifier("updates")
 }

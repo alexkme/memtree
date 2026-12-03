@@ -61,6 +61,8 @@ std::string normalize_palette_id(std::string_view id);
 ColorMode color_mode_from_id(std::string_view id);
 std::string normalize_color_mode(std::string_view id);
 const std::vector<const Palette*>& shipped_palettes();
+// One line on what each palette's colors are based on, for the Settings tooltip.
+const char* palette_summary(std::string_view id);
 
 double relative_luminance(Rgb color);
 double contrast_ratio(Rgb fill, Rgb ink);

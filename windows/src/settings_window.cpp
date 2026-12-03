@@ -4,6 +4,8 @@
 #include "format.h"
 #include "glyphs.h"
 #include "resource.h"
+#include "treemap_style.h"
+#include "version.h"
 #include "window_chrome.h"
 
 #include <commctrl.h>
@@ -32,12 +34,21 @@ constexpr float kNoteW = 320.f;
 constexpr float kTabH = 36.f;
 constexpr wchar_t kWatchEmpty[] = L"No watched groups. Right-click a treemap tile.";
 
+constexpr int kAboutTab = 0;
+constexpr int kTrayTab = 1;
+constexpr int kGeneralTab = 2;
+constexpr int kTreemapTab = 3;
+
+constexpr wchar_t kAboutIntro[] =
+    L"A tiny Windows tray memory and CPU monitor, with a per-app treemap and a scriptable CLI.";
 constexpr wchar_t kAreaNote[] =
-    L"Shown sizes and percents stay the same. Lower values shrink large tiles and grow small ones.";
+    L"Shown sizes and percents stay the same. Higher values shrink large tiles and grow small ones.";
 constexpr wchar_t kShortcutNote[] =
     L"Opens the treemap, like a tray icon click. No shortcut until you set one. Delete or Clear turns it off.";
 constexpr wchar_t kAnimationNote[] =
     L"A quarter-second move when drilling, going back, or refreshing. Off when animations are turned off in Windows. Switching Memory and CPU does not move.";
+constexpr wchar_t kColorsNote[] =
+    L"Category uses one color per kind. Distinct keeps a stable color for each group. Current with Category matches the original colors.";
 constexpr wchar_t kUpdateNote[] = L"Asks GitHub for the latest release. Nothing is downloaded or installed.";
 constexpr wchar_t kLoginNote[] = L"Registers a logon task that runs elevated, with no UAC prompt.";
 constexpr wchar_t kConflictNote[] = L"That shortcut is already in use.";
@@ -61,6 +72,16 @@ double snap_value(double value, double minimum, double maximum) {
     value = std::min(maximum, std::max(minimum, value));
     const double snapped = std::round(value * 100.0) / 100.0;
     return std::min(maximum, std::max(minimum, snapped));
+}
+
+// The Area control shows min + max - exponent, so moving right (a bigger shown
+// number) shrinks large tiles and grows small ones. The stored exponent is unchanged.
+double area_control_value(double exponent) {
+    return snap_value(kAreaExponentMin + kAreaExponentMax - exponent, kAreaExponentMin, kAreaExponentMax);
+}
+
+double area_exponent_from_control(double value) {
+    return snap_value(kAreaExponentMin + kAreaExponentMax - value, kAreaExponentMin, kAreaExponentMax);
 }
 
 bool modifier_key(unsigned short key) {
@@ -122,16 +143,21 @@ struct SettingsWindow::Gfx {
     D2D1_RECT_F color_mode[2]{};
     D2D1_RECT_F watch_color[8]{};
     D2D1_RECT_F watch_delete[8]{};
+    D2D1_RECT_F area_label{};
+    D2D1_RECT_F shortcut_label{};
+    D2D1_RECT_F animation_label{};
+    D2D1_RECT_F colors_label{};
+    D2D1_RECT_F about_title{};
+    D2D1_RECT_F about_version{};
+    D2D1_RECT_F about_intro{};
     int watch_rows = 0;
     D2D1_RECT_F thumb{};
     float content_height = 0;
     float view_w = kWidth;
     float view_h = 640;
-    float note_area = 32;
-    float note_shortcut = 48;
-    float note_animation = 48;
     float note_updates = 32;
     float note_login = 32;
+    float about_intro_h = 34;
     float coffee_height = 40;
     bool scrollbar = false;
 };
@@ -390,9 +416,7 @@ void SettingsWindow::layout() {
     gfx_->view_w = std::max(kWidth, client.right > 0 ? static_cast<float>(client.right) / dip : kWidth);
     gfx_->view_h = std::max(120.f, client.bottom > 0 ? static_cast<float>(client.bottom) / dip : 640.f);
     load_coffee();
-    gfx_->note_area = text_height(gfx_->write.get(), gfx_->note.get(), kAreaNote, kNoteW, 34.f);
-    gfx_->note_shortcut = text_height(gfx_->write.get(), gfx_->note.get(), kShortcutNote, kNoteW, 48.f);
-    gfx_->note_animation = text_height(gfx_->write.get(), gfx_->note.get(), kAnimationNote, kNoteW, 50.f);
+    gfx_->about_intro_h = text_height(gfx_->write.get(), gfx_->note.get(), kAboutIntro, kWidth - 2.f * kMargin, 34.f);
     gfx_->note_updates = text_height(gfx_->write.get(), gfx_->note.get(), kUpdateNote, kNoteW, 34.f);
     gfx_->note_login = text_height(gfx_->write.get(), gfx_->note.get(), kLoginNote, kNoteW, 34.f);
 
@@ -434,24 +458,30 @@ void SettingsWindow::layout() {
     clear(gfx_->notify);
     clear(gfx_->startup);
     clear(gfx_->coffee_button);
+    clear(gfx_->area_label);
+    clear(gfx_->shortcut_label);
+    clear(gfx_->animation_label);
+    clear(gfx_->colors_label);
+    clear(gfx_->about_title);
+    clear(gfx_->about_version);
+    clear(gfx_->about_intro);
     gfx_->watch_rows = 0;
+    // Hover area for a row label: just the drawn text, which is right-aligned in the label column.
+    auto label_rect = [&](const wchar_t* title, float top, float height) {
+        const float width = std::min(kLabelW, text_width(gfx_->write.get(), gfx_->label.get(), title));
+        return D2D1::RectF(kMargin + kLabelW - width, top, kMargin + kLabelW, top + height);
+    };
 
     float y = 16.f;
-    if (tab_ == 0) {
+    if (tab_ == kGeneralTab) {
         segments(gfx_->show, 2, show_labels, y, 26.f);
         y += 26.f + 10.f;
         segments(gfx_->refresh, 3, refresh_labels, y, 26.f);
         y += 26.f + 16.f;
         gfx_->startup = D2D1::RectF(kControlX, y, kControlX + 180.f, y + 24.f);
         y += 24.f + 4.f;
-        y += gfx_->note_login + 40.f;
-        const float coffee_w = 188.f;
-        const float coffee_h = gfx_->coffee ? gfx_->coffee_height : 40.f;
-        gfx_->coffee_height = coffee_h;
-        const float coffee_x = (kWidth - coffee_w) / 2.f;
-        gfx_->coffee_button = D2D1::RectF(coffee_x, y, coffee_x + coffee_w, y + coffee_h);
-        y += coffee_h + 18.f;
-    } else if (tab_ == 1) {
+        y += gfx_->note_login + 16.f;
+    } else if (tab_ == kTrayTab) {
         gfx_->icon_toggle = D2D1::RectF(kControlX, y, kControlX + 120.f, y + 24.f);
         y += 24.f + 8.f;
         for (int index = 0; index < 12; ++index) {
@@ -462,7 +492,7 @@ void SettingsWindow::layout() {
             gfx_->icons[index] = D2D1::RectF(left, top, left + 36.f, top + 26.f);
         }
         y += 60.f + 16.f;
-    } else if (tab_ == 2) {
+    } else if (tab_ == kTreemapTab) {
         segments(gfx_->tiles, 5, tile_labels, y, 26.f);
         y += 26.f + 10.f;
         gfx_->dynamic = D2D1::RectF(kControlX, y, kControlX + 180.f, y + 24.f);
@@ -473,19 +503,19 @@ void SettingsWindow::layout() {
         y += 20.f + 8.f;
         gfx_->area = D2D1::RectF(kControlX, y, kControlX + 220.f, y + 26.f);
         gfx_->area_value = D2D1::RectF(kControlX + 228.f, y, kControlX + 284.f, y + 26.f);
-        y += 26.f + 4.f;
-        y += gfx_->note_area + 10.f;
+        gfx_->area_label = label_rect(L"Area", y, 26.f);
+        y += 26.f + 10.f;
         gfx_->shortcut = D2D1::RectF(kControlX, y, kControlX + 168.f, y + 26.f);
+        gfx_->shortcut_label = label_rect(L"Shortcut", y, 26.f);
         const float clear_w = std::max(52.f, text_width(gfx_->write.get(), gfx_->button.get(), L"Clear") + 18.f);
         gfx_->clear = D2D1::RectF(gfx_->shortcut.right + 8.f, y, gfx_->shortcut.right + 8.f + clear_w, y + 26.f);
-        y += 26.f + 4.f;
+        y += 26.f + 10.f;
         if (hotkey_conflict_) {
             y += 18.f;
         }
-        y += gfx_->note_shortcut + 10.f;
         gfx_->animation = D2D1::RectF(kControlX, y, kControlX + 80.f, y + 24.f);
-        y += 24.f + 4.f;
-        y += gfx_->note_animation + 12.f;
+        gfx_->animation_label = label_rect(L"Animation", y, 24.f);
+        y += 24.f + 10.f;
         const float palette_w = 56.f;
         for (int index = 0; index < 6; ++index) {
             const float left = kControlX + palette_w * static_cast<float>(index);
@@ -493,6 +523,7 @@ void SettingsWindow::layout() {
         }
         y += 26.f + 10.f;
         segments(gfx_->color_mode, 2, mode_labels, y, 26.f);
+        gfx_->colors_label = label_rect(L"Colors", y, 26.f);
         y += 26.f + 28.f;
         gfx_->watch_rows = std::min(8, static_cast<int>(watches_.size()));
         if (gfx_->watch_rows == 0) {
@@ -508,11 +539,24 @@ void SettingsWindow::layout() {
         }
         y += 12.f;
     } else {
+        gfx_->about_title = D2D1::RectF(kMargin, y, kWidth - kMargin, y + 20.f);
+        y += 20.f + 2.f;
+        gfx_->about_version = D2D1::RectF(kMargin, y, kWidth - kMargin, y + 18.f);
+        y += 18.f + 8.f;
+        gfx_->about_intro = D2D1::RectF(kMargin, y, kWidth - kMargin, y + gfx_->about_intro_h);
+        y += gfx_->about_intro_h + 18.f;
         gfx_->updates = D2D1::RectF(kControlX, y, kControlX + 160.f, y + 24.f);
         y += 24.f + 4.f;
         y += gfx_->note_updates + 8.f;
         gfx_->notify = D2D1::RectF(kControlX, y, kControlX + 240.f, y + 24.f);
-        y += 24.f + 16.f;
+        y += 24.f + 4.f;
+        y += 40.f;
+        const float coffee_w = 188.f;
+        const float coffee_h = gfx_->coffee ? gfx_->coffee_height : 40.f;
+        gfx_->coffee_height = coffee_h;
+        const float coffee_x = (kWidth - coffee_w) / 2.f;
+        gfx_->coffee_button = D2D1::RectF(coffee_x, y, coffee_x + coffee_w, y + coffee_h);
+        y += coffee_h + 18.f;
     }
     gfx_->content_height = y;
     clamp_scroll();
@@ -664,14 +708,14 @@ void SettingsWindow::set_startup(bool enabled) {
 
 void SettingsWindow::set_watches(const std::vector<GroupWatch>& watches) {
     watches_ = watches;
-    if (visible() && tab_ == 2) {
+    if (visible() && tab_ == kTreemapTab) {
         layout();
         invalidate();
     }
 }
 
 void SettingsWindow::set_tab(int tab) {
-    tab_ = std::clamp(tab, 0, 3);
+    tab_ = std::clamp(tab, kAboutTab, kTreemapTab);
     scroll_ = 0;
     focus_ = kNone;
     recording_ = false;
@@ -792,6 +836,13 @@ void SettingsWindow::paint() {
     auto row_label = [&](const wchar_t* title, float top, float height) {
         text(gfx_->label.get(), title, D2D1::RectF(kMargin, top, kMargin + kLabelW, top + height), primary);
     };
+    // A label with an underline has a hover tooltip (see track_tooltip).
+    auto tip_label = [&](const wchar_t* title, const D2D1_RECT_F& hover) {
+        row_label(title, hover.top, hover.bottom - hover.top);
+        const float baseline = (hover.top + hover.bottom) / 2.f + 8.5f;
+        gfx_->brush->SetColor(secondary);
+        target->DrawLine(D2D1::Point2F(hover.left, baseline), D2D1::Point2F(hover.right, baseline), gfx_->brush.get(), 1.f);
+    };
     auto segments = [&](const D2D1_RECT_F* rects, int count, const wchar_t* const* labels, int selected, bool on) {
         const D2D1_RECT_F all = union_rect(rects, count);
         D2D1_ROUNDED_RECT background{all, 7.f, 7.f};
@@ -847,7 +898,7 @@ void SettingsWindow::paint() {
         target->DrawRoundedRectangle(D2D1::RoundedRect(outer, 6.f, 6.f), gfx_->brush.get(), 1.5f);
     };
 
-    const wchar_t* tab_titles[] = {L"General", L"Tray", L"Treemap", L"Updates"};
+    const wchar_t* tab_titles[] = {L"About", L"Tray", L"General", L"Treemap"};
     for (int index = 0; index < 4; ++index) {
         const bool on = index == tab_;
         const D2D1_RECT_F& tab = gfx_->tabs[index];
@@ -860,7 +911,7 @@ void SettingsWindow::paint() {
     target->PushAxisAlignedClip(D2D1::RectF(0, kTabH, gfx_->view_w, gfx_->view_h), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     target->SetTransform(D2D1::Matrix3x2F::Translation(0, kTabH - scroll_));
 
-    if (tab_ == 0) {
+    if (tab_ == kGeneralTab) {
         row_label(L"Show", gfx_->show[0].top, 26.f);
         const wchar_t* show_labels[] = {L"Memory", L"Memory + CPU"};
         segments(gfx_->show, 2, show_labels, settings_.show_cpu ? 1 : 0, true);
@@ -884,23 +935,8 @@ void SettingsWindow::paint() {
         if (focus_ == kStartup) {
             ring(gfx_->startup);
         }
-        text(gfx_->note.get(), kLoginNote, D2D1::RectF(kControlX, gfx_->startup.bottom + 4.f, kControlX + kNoteW, gfx_->coffee_button.top - 36.f), secondary);
-        text(
-            gfx_->center.get(),
-            L"If memtree helps, buy me a coffee :)",
-            D2D1::RectF(kMargin, gfx_->coffee_button.top - 30.f, kWidth - kMargin, gfx_->coffee_button.top - 8.f),
-            secondary);
-        if (gfx_->coffee) {
-            target->DrawBitmap(gfx_->coffee.get(), gfx_->coffee_button, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-        } else {
-            gfx_->brush->SetColor(D2D1::ColorF(1.0f, 0.87f, 0.0f));
-            target->FillRoundedRectangle(D2D1::RoundedRect(gfx_->coffee_button, 8.f, 8.f), gfx_->brush.get());
-            text(gfx_->button.get(), L"Buy me a coffee", gfx_->coffee_button, D2D1::ColorF(0.12f, 0.10f, 0.08f));
-        }
-        if (focus_ == kCoffee) {
-            ring(gfx_->coffee_button);
-        }
-    } else if (tab_ == 1) {
+        text(gfx_->note.get(), kLoginNote, D2D1::RectF(kControlX, gfx_->startup.bottom + 4.f, kControlX + kNoteW, gfx_->startup.bottom + 4.f + gfx_->note_login), secondary);
+    } else if (tab_ == kTrayTab) {
         row_label(L"Icon", gfx_->icon_toggle.top, 24.f);
         checkbox(gfx_->icon_toggle, L"Show", settings_.show_menu_icon);
         if (focus_ == kIconToggle) {
@@ -919,7 +955,7 @@ void SettingsWindow::paint() {
                 ring(rect);
             }
         }
-    } else if (tab_ == 2) {
+    } else if (tab_ == kTreemapTab) {
     row_label(L"Tiles", gfx_->tiles[0].top, 26.f);
     const wchar_t* tile_labels[] = {L"20", L"40", L"60", L"80", L"100"};
     int tile_index = 0;
@@ -943,13 +979,12 @@ void SettingsWindow::paint() {
         ring(gfx_->factor);
     }
     text(gfx_->note.get(), preview_text(), D2D1::RectF(kControlX, gfx_->factor.bottom + 4.f, kControlX + kNoteW, gfx_->area.top - 4.f), secondary);
-    row_label(L"Area", gfx_->area.top, 26.f);
-    slider(gfx_->area, gfx_->area_value, settings_.area_exponent, kAreaExponentMin, kAreaExponentMax, true);
+    tip_label(L"Area", gfx_->area_label);
+    slider(gfx_->area, gfx_->area_value, area_control_value(settings_.area_exponent), kAreaExponentMin, kAreaExponentMax, true);
     if (focus_ == kArea) {
         ring(gfx_->area);
     }
-    text(gfx_->note.get(), kAreaNote, D2D1::RectF(kControlX, gfx_->area.bottom + 4.f, kControlX + kNoteW, gfx_->shortcut.top - 6.f), secondary);
-    row_label(L"Shortcut", gfx_->shortcut.top, 26.f);
+    tip_label(L"Shortcut", gfx_->shortcut_label);
     gfx_->brush->SetColor(D2D1::ColorF(0.16f, 0.16f, 0.18f));
     target->FillRoundedRectangle(D2D1::RoundedRect(gfx_->shortcut, 5.f, 5.f), gfx_->brush.get());
     gfx_->brush->SetColor(hotkey_conflict_ ? D2D1::ColorF(0.95f, 0.55f, 0.28f) : (recording_ ? accent : D2D1::ColorF(0.35f, 0.36f, 0.40f)));
@@ -970,22 +1005,15 @@ void SettingsWindow::paint() {
     if (focus_ == kClear) {
         ring(gfx_->clear);
     }
-    float note_top = gfx_->shortcut.bottom + 4.f;
     if (hotkey_conflict_) {
+        const float note_top = gfx_->shortcut.bottom + 4.f;
         text(gfx_->note.get(), kConflictNote, D2D1::RectF(kControlX, note_top, kControlX + kNoteW, note_top + 18.f), D2D1::ColorF(0.95f, 0.55f, 0.28f));
-        note_top += 18.f;
     }
-    text(gfx_->note.get(), kShortcutNote, D2D1::RectF(kControlX, note_top, kControlX + kNoteW, gfx_->animation.top - 4.f), secondary);
-    row_label(L"Animation", gfx_->animation.top, 24.f);
+    tip_label(L"Animation", gfx_->animation_label);
     checkbox(gfx_->animation, L"On", settings_.animate_treemap);
     if (focus_ == kAnimation) {
         ring(gfx_->animation);
     }
-    text(
-        gfx_->note.get(),
-        kAnimationNote,
-        D2D1::RectF(kControlX, gfx_->animation.bottom + 4.f, kControlX + kNoteW, gfx_->palette[0].top - 6.f),
-        secondary);
     row_label(L"Palette", gfx_->palette[0].top, 26.f);
     const wchar_t* palette_labels[] = {L"Current", L"Pastel", L"Vivid", L"CVD", L"Mono", L"Dark"};
     int palette_selected = 0;
@@ -1000,7 +1028,7 @@ void SettingsWindow::paint() {
     if (focus_ == kPalette) {
         ring(union_rect(gfx_->palette, 6));
     }
-    row_label(L"Colors", gfx_->color_mode[0].top, 26.f);
+    tip_label(L"Colors", gfx_->colors_label);
     const wchar_t* mode_labels[] = {L"Category", L"Distinct"};
     segments(gfx_->color_mode, 2, mode_labels, settings_.treemap_color_mode == L"distinct" ? 1 : 0, true);
     if (focus_ == kColorMode) {
@@ -1037,6 +1065,9 @@ void SettingsWindow::paint() {
         text(gfx_->note.get(), from_utf8(kWatchFullMessage), D2D1::RectF(kControlX, note_top, kControlX + kNoteW, note_top + 36.f), secondary);
     }
     } else {
+        text(gfx_->heading.get(), L"memtree", gfx_->about_title, primary);
+        text(gfx_->text.get(), std::wstring(L"Version ") + MEMTREE_VERSION_WSTRING, gfx_->about_version, secondary);
+        text(gfx_->note.get(), kAboutIntro, gfx_->about_intro, primary);
         row_label(L"Check", gfx_->updates.top, 24.f);
         checkbox(gfx_->updates, L"Once a day", settings_.check_for_updates);
         if (focus_ == kUpdates) {
@@ -1047,6 +1078,21 @@ void SettingsWindow::paint() {
         checkbox(gfx_->notify, L"Notify when available", settings_.notify_when_available);
         if (focus_ == kNotify) {
             ring(gfx_->notify);
+        }
+        text(
+            gfx_->center.get(),
+            L"If memtree helps, buy me a coffee :)",
+            D2D1::RectF(kMargin, gfx_->coffee_button.top - 30.f, kWidth - kMargin, gfx_->coffee_button.top - 8.f),
+            secondary);
+        if (gfx_->coffee) {
+            target->DrawBitmap(gfx_->coffee.get(), gfx_->coffee_button, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        } else {
+            gfx_->brush->SetColor(D2D1::ColorF(1.0f, 0.87f, 0.0f));
+            target->FillRoundedRectangle(D2D1::RoundedRect(gfx_->coffee_button, 8.f, 8.f), gfx_->brush.get());
+            text(gfx_->button.get(), L"Buy me a coffee", gfx_->coffee_button, D2D1::ColorF(0.12f, 0.10f, 0.08f));
+        }
+        if (focus_ == kCoffee) {
+            ring(gfx_->coffee_button);
         }
     }
 
@@ -1265,17 +1311,16 @@ void SettingsWindow::move_focus(int direction) {
             stops[count++] = {control, index};
         }
     };
-    if (tab_ == 0) {
+    if (tab_ == kGeneralTab) {
         add(kShow, 0);
         add(kRefresh, 0);
         add(kStartup, 0);
-        add(kCoffee, 0);
-    } else if (tab_ == 1) {
+    } else if (tab_ == kTrayTab) {
         add(kIconToggle, 0);
         for (int index = 0; index < kMenuIconChoiceCount; ++index) {
             add(kIcon, index);
         }
-    } else if (tab_ == 2) {
+    } else if (tab_ == kTreemapTab) {
         add(kTiles, 0);
         add(kDynamic, 0);
         add(kFactor, 0);
@@ -1292,6 +1337,7 @@ void SettingsWindow::move_focus(int direction) {
     } else {
         add(kUpdates, 0);
         add(kNotify, 0);
+        add(kCoffee, 0);
     }
     if (count == 0) {
         return;
@@ -1375,7 +1421,7 @@ void SettingsWindow::change_slider(double delta) {
         settings_.page_coefficient = snap_value(settings_.page_coefficient + delta, kPageCoefficientMin, kPageCoefficientMax);
         emit();
     } else if (focus_ == kArea) {
-        settings_.area_exponent = snap_value(settings_.area_exponent + delta, kAreaExponentMin, kAreaExponentMax);
+        settings_.area_exponent = area_exponent_from_control(area_control_value(settings_.area_exponent) + delta);
         emit();
     }
     invalidate();
@@ -1392,7 +1438,7 @@ void SettingsWindow::drag_slider(float x) {
         settings_.page_coefficient = snap_value(kPageCoefficientMin + t * (kPageCoefficientMax - kPageCoefficientMin), kPageCoefficientMin, kPageCoefficientMax);
         emit();
     } else if (focus_ == kArea) {
-        settings_.area_exponent = snap_value(kAreaExponentMin + t * (kAreaExponentMax - kAreaExponentMin), kAreaExponentMin, kAreaExponentMax);
+        settings_.area_exponent = area_exponent_from_control(kAreaExponentMin + t * (kAreaExponentMax - kAreaExponentMin));
         emit();
     }
     invalidate();
@@ -1602,6 +1648,22 @@ void SettingsWindow::track_tooltip(float view_x, float view_y) {
         text = kMenuIconChoices[std::clamp(index, 0, kMenuIconChoiceCount - 1)].label;
     } else if (control == kCoffee) {
         text = L"Buy me a coffee";
+    } else if (control == kPalette) {
+        const std::vector<const Palette*>& palettes = shipped_palettes();
+        if (index >= 0 && index < static_cast<int>(palettes.size())) {
+            text = from_utf8(palette_summary(palettes[static_cast<std::size_t>(index)]->id));
+        }
+    } else if (gfx_ && view_y >= kTabH && tab_ == kTreemapTab) {
+        const float y = view_y - kTabH + scroll_;
+        if (inside(gfx_->area_label, view_x, y)) {
+            text = kAreaNote;
+        } else if (inside(gfx_->shortcut_label, view_x, y)) {
+            text = kShortcutNote;
+        } else if (inside(gfx_->animation_label, view_x, y)) {
+            text = kAnimationNote;
+        } else if (inside(gfx_->colors_label, view_x, y)) {
+            text = kColorsNote;
+        }
     }
     if (text == tooltip_text_) {
         return;
@@ -1631,6 +1693,8 @@ void SettingsWindow::track_tooltip(float view_x, float view_y) {
         info.uId = reinterpret_cast<UINT_PTR>(hwnd_);
         info.lpszText = const_cast<wchar_t*>(L"");
         SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&info));
+        // Wrap long explanations instead of one wide line.
+        SendMessageW(tooltip_, TTM_SETMAXTIPWIDTH, 0, static_cast<LPARAM>(std::lround(320.f * scale())));
     }
     TOOLINFOW info{};
     info.cbSize = sizeof(info);
@@ -1723,10 +1787,19 @@ LRESULT SettingsWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (dragging_) {
             drag_slider(x);
         } else {
+            // Tracked tooltips show at once; WM_MOUSELEAVE hides them when the pointer leaves.
+            TRACKMOUSEEVENT leave{};
+            leave.cbSize = sizeof(leave);
+            leave.dwFlags = TME_LEAVE;
+            leave.hwndTrack = hwnd;
+            TrackMouseEvent(&leave);
             track_tooltip(x, y);
         }
         return 0;
     }
+    case WM_MOUSELEAVE:
+        track_tooltip(-1.f, -1.f);
+        return 0;
     case WM_LBUTTONDOWN: {
         const float dip = scale();
         SetFocus(hwnd);

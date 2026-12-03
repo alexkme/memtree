@@ -14,8 +14,9 @@
 - A group series in `groups.bin`: one sample about every 5 minutes, top 20 groups, 2,016 samples (7 days). See `docs/group-series.md`.
 - `skills/memtree/SKILL.md` and `docs/cli-json.md` for agents.
 - `memtree mcp`, a stdio MCP server on macOS and Windows. Tool text is the schema v1 envelope. Windows does not publish `group` or `tree`. `start`, `stop`, and `open` are not tools.
-- Settings → Updates → "Notify when available" (on by default) queues one local notification the first time a newer release is found, and stays quiet when the daily check is off. Nothing is downloaded. On the ad-hoc macOS build, the system denied that permission with no dialog and no banner, so the menu and tooltip remain the notice.
-- Settings tabs: General, Menu Bar (Tray on Windows), Treemap, and Updates. The Buy Me a Coffee button is at the bottom of General. Start at Login on macOS stays in the menu.
+- Settings → About → "Notify when available" (on by default) queues one local notification the first time a newer release is found, and stays quiet when the daily check is off. Nothing is downloaded. On the ad-hoc macOS build, the system denied that permission with no dialog and no banner, so the menu and tooltip remain the notice.
+- Settings tabs: About, Menu Bar (Tray on Windows), General, and Treemap. About has a short description, the running version, the update check, and the Buy Me a Coffee button at the bottom. Start at Login on macOS stays in the menu; on Windows it is on General. Short tabs start at the top of the window.
+- Treemap settings explain Area, Shortcut, Animation, and Colors in a tooltip on the underlined label, shown at once on hover, and each palette segment shows what its colors are based on. The Area slider now grows small tiles as it moves right; it shows 1.5 minus the stored exponent, so saved values are unchanged.
 - Treemap palettes Current, Pastel, Vivid, CVD, Mono, and Dark, with Category or Distinct coloring. Distinct colors come from a stable hash of the group id. The merged Other tile keeps that palette's Other color. Tile text is white or dark from the tile's brightness.
 - Watch up to eight groups from a tile's right-click menu, with a preset fill and an outline. A watched group past the page cutoff stays on the page instead of folding into Other. The list is on the Treemap tab.
 

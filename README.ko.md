@@ -84,7 +84,7 @@ Windows 10 또는 11, x64가 필요합니다. [Releases](https://github.com/alex
 
 ### 업데이트
 
-memtree는 하루에 한 번쯤 GitHub에서 새 릴리스가 있는지 확인합니다. 있으면 메뉴에 "Update Available" 항목이 생기고 툴팁에도 표시됩니다. 설정의 Updates에 있는 "Notify when available"(기본 켜짐)은 그 버전에 시스템 알림을 한 번 띄우려고 하며, 하루 한 번 확인을 끄면 알림도 가지 않습니다. 이 맥에서 잰 ad-hoc 빌드는 권한 대화상자도 배너도 없이 거절되어, 메뉴와 툴팁이 알림으로 남고 설정에는 시스템 설정의 알림에서 memtree를 허용하라는 안내가 나옵니다. 내려받거나 설치하지는 않습니다. `api.github.com`에 요청 한 번을 보내며, User-Agent의 버전 말고는 식별 정보를 보내지 않습니다. 설정의 Updates에서 끌 수 있습니다. Homebrew로 설치했다면 `brew upgrade alexkme/tap/memtree`를 안내하고, 아니면 릴리스 페이지를 엽니다.
+memtree는 하루에 한 번쯤 GitHub에서 새 릴리스가 있는지 확인합니다. 있으면 메뉴에 "Update Available" 항목이 생기고 툴팁에도 표시됩니다. 설정의 About에 있는 "Notify when available"(기본 켜짐)은 그 버전에 시스템 알림을 한 번 띄우려고 하며, 하루 한 번 확인을 끄면 알림도 가지 않습니다. 이 맥에서 잰 ad-hoc 빌드는 권한 대화상자도 배너도 없이 거절되어, 메뉴와 툴팁이 알림으로 남고 설정에는 시스템 설정의 알림에서 memtree를 허용하라는 안내가 나옵니다. 내려받거나 설치하지는 않습니다. `api.github.com`에 요청 한 번을 보내며, User-Agent의 버전 말고는 식별 정보를 보내지 않습니다. 설정의 Updates에서 끌 수 있습니다. Homebrew로 설치했다면 `brew upgrade alexkme/tap/memtree`를 안내하고, 아니면 릴리스 페이지를 엽니다.
 
 ```sh
 memtree --version         # 설치된 버전을 출력합니다
@@ -175,7 +175,7 @@ Esc는 열려 있는 검색이나 필터를 먼저 닫고, 그다음 프로세�
 
 상세 창의 출처에는 작업 폴더, launchd까지의 부모 사슬(이름을 누르면 그 프로세스 상세로 이동), 책임 앱, 부모가 launchd일 때의 launchd 라벨(라벨이 없으면 고아), TTY, 수신 대기 포트가 있습니다. 권한 없는 값은 확인 불가로 표시하고 나머지는 그대로 보여 줍니다. 경로, 인자, 작업 폴더 옆의 복사 버튼은 값 전체를 복사합니다. 글자를 드래그한 뒤 ⌘C를 누르면 선택한 부분만, ⌘A는 그 칸 전체를 선택합니다.
 
-설정은 General, Menu Bar, Treemap, Updates 네 탭입니다. General에는 표시와 갱신, 그리고 맨 아래 Buy Me a Coffee 버튼이 있습니다. Menu Bar에는 아이콘이 있고, Updates에는 하루 한 번 확인과 Notify when available이 있습니다. Treemap에는 칸 수, 동적 개수, 면적 곡선, 단축키, 애니메이션에 더해 팔레트와 색 모드가 있습니다. 팔레트는 Current(원래 분류 색), Pastel, Vivid, CVD, Mono, Dark입니다. Category는 종류별 색이고, Distinct는 그룹마다 그 팔레트의 안정적인 색을 줍니다. 합쳐진 Other 칸은 팔레트의 Other 색을 유지합니다. 라이트와 다크는 캔버스 배경만 바꿉니다. 칸 글자는 칸의 밝기에 따라 흰색 또는 어두운색입니다. Other가 아닌 칸을 오른쪽 클릭하면 최대 8개까지 주시할 수 있고, 미리 정한 색과 none, stroke, thick 윤곽을 고릅니다. 목록은 Treemap 탭에 있습니다. 페이지 밖으로 밀린 주시 그룹은 Other에 들어가지 않고 그 페이지에 남습니다.
+설정은 About, Menu Bar, General, Treemap 네 탭입니다. About에는 짧은 소개, 실행 중인 버전, 하루 한 번 업데이트 확인, Notify when available, 그리고 맨 아래 Buy Me a Coffee 버튼이 있습니다. Menu Bar에는 아이콘이 있고, General에는 표시와 갱신이 있습니다. Treemap에는 칸 수, 동적 개수, 면적 곡선, 단축키, 애니메이션에 더해 팔레트와 색 모드가 있습니다. 밑줄 친 레이블(Area, Shortcut, Animation, Colors)은 마우스를 올리면 바로 설명 툴팁이 뜨고, 팔레트도 칸마다 어떤 색 기준인지 같은 방식으로 보여 줍니다. Area 슬라이더는 오른쪽으로 갈수록 작은 칸을 키우고 큰 칸을 줄입니다. 옆 숫자는 1.5에서 저장된 지수를 뺀 값이라 저장된 설정은 바뀌지 않습니다. 팔레트는 Current(원래 분류 색), Pastel, Vivid, CVD, Mono, Dark입니다. Category는 종류별 색이고, Distinct는 그룹마다 그 팔레트의 안정적인 색을 줍니다. 합쳐진 Other 칸은 팔레트의 Other 색을 유지합니다. 라이트와 다크는 캔버스 배경만 바꿉니다. 칸 글자는 칸의 밝기에 따라 흰색 또는 어두운색입니다. Other가 아닌 칸을 오른쪽 클릭하면 최대 8개까지 주시할 수 있고, 미리 정한 색과 none, stroke, thick 윤곽을 고릅니다. 목록은 Treemap 탭에 있습니다. 페이지 밖으로 밀린 주시 그룹은 Other에 들어가지 않고 그 페이지에 남습니다.
 
 설정, 트리맵, 단축키에서 키를 눌러 트리맵 단축키를 지정합니다. 기본값은 없고, 지우기로 끌 수 있습니다. 메뉴바를 왼쪽 클릭한 것과 같습니다. 이 데스크탑으로 가져오고, 이미 맨 앞이면 닫고, 전체화면이면 그 데스크탑으로 이동합니다.
 
@@ -237,7 +237,7 @@ Claude Desktop(`claude_desktop_config.json`)과 Cursor(`mcp.json`):
 
 ## Buy me a coffee
 
-이 도구가 도움이 되면 [Buy me a coffee](https://buymeacoffee.com/alexkme)로 커피 한 잔을 살 수 있습니다. 같은 링크가 설정의 General 맨 아래 버튼입니다.
+이 도구가 도움이 되면 [Buy me a coffee](https://buymeacoffee.com/alexkme)로 커피 한 잔을 살 수 있습니다. 같은 링크가 설정의 About 맨 아래 버튼입니다.
 
 ## 라이선스
 
