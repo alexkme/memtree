@@ -24,7 +24,7 @@ If `memtree` is not on `PATH`, say so and stop. Do not invent byte counts, perce
 - `memtree` on `PATH`. Confirm with `memtree --version`.
 - Host history (`history`, and the peaks on `pressure --since`) needs the menu bar app (macOS) or tray app (Windows) to have been running. The CLI reads the file the app writes. It does not sample the past itself.
 - `find` trends, `diff`, `leak`, and the group lists inside `spike` need `groups.bin`. The app in this tree records that file about every 5 minutes. A missing or short file still returns `ok: true`. Read `coverage` before concluding.
-- `memtree mcp` is planned for this release (stdio, same schema v1 envelope) and is not in the binary yet. Until that command exists, call the CLI. When MCP is present, prefer its tools. They use the same fields as `--json`.
+- Prefer `memtree mcp` when it is connected. It is stdio MCP in this binary (`memtree mcp` on macOS; the full path to `memtree.exe` on Windows), it does not start the menu bar or tray app, and it exits when stdin closes. Tool results are the schema v1 envelope. Read `coverage` on `find`, `diff`, `leak`, and `spike`. `leak` is a candidate list, not a diagnosis. `start`, `stop`, and `open` are not tools. Windows does not publish `group` or `tree`.
 
 ## Output contract
 

@@ -53,7 +53,9 @@ public enum CLIRunner {
         updateFetch: UpdateFetch? = nil,
         appControl: AppControl? = nil,
         appLinkOpener: AppLinkOpener? = nil,
-        now: Date = Date()
+        now: Date = Date(),
+        processSnapshot: ProcessSnapshot? = nil,
+        hostSnapshot: HostSnapshot? = nil
     ) -> CLIResult {
         let directory = historyDirectory ?? AppPaths.supportDirectory()
         switch invocation.command {
@@ -76,7 +78,7 @@ public enum CLIRunner {
         case .help:
             return help(json: invocation.json, toolVersion: version, now: now)
         case .status:
-            return status(json: invocation.json, toolVersion: version, now: now)
+            return status(json: invocation.json, toolVersion: version, now: now, hostSnapshot: hostSnapshot)
         case .history(let bucket, let count, let since):
             return history(
                 bucket: bucket,
@@ -95,7 +97,8 @@ public enum CLIRunner {
                 count: count,
                 includeMembers: includeMembers,
                 toolVersion: version,
-                now: now
+                now: now,
+                processSnapshot: processSnapshot
             )
         case .tree(let selector, let depth, let minimumMemory, let sort):
             return processTree(
@@ -105,7 +108,8 @@ public enum CLIRunner {
                 sort: sort,
                 json: invocation.json,
                 toolVersion: version,
-                now: now
+                now: now,
+                processSnapshot: processSnapshot
             )
         case .treeImage(let png, let openAfterWrite, let cpu):
             return treeImage(png: png, openAfterWrite: openAfterWrite, cpu: cpu)
@@ -118,7 +122,8 @@ public enum CLIRunner {
                 since: since,
                 directory: directory,
                 toolVersion: version,
-                now: now
+                now: now,
+                processSnapshot: processSnapshot
             )
         case .pressure(let since):
             return pressure(
@@ -126,7 +131,8 @@ public enum CLIRunner {
                 json: invocation.json,
                 directory: directory,
                 toolVersion: version,
-                now: now
+                now: now,
+                hostSnapshot: hostSnapshot
             )
         case .diff(let count, let sort, let since):
             return SeriesFormat.diffResult(
@@ -158,6 +164,8 @@ public enum CLIRunner {
                 toolVersion: version,
                 now: now
             )
+        case .mcp:
+            return CLIResult(stdout: "", stderr: "", code: MCPServer.run())
         }
     }
 
@@ -224,9 +232,10 @@ public enum CLIRunner {
         count: Int?,
         includeMembers: Bool,
         toolVersion: String,
-        now: Date
+        now: Date,
+        processSnapshot: ProcessSnapshot? = nil
     ) -> CLIResult {
-        let snapshot = ProcessSnapshotter.capture(previous: nil, waitIfNeeded: true)
+        let snapshot = processSnapshot ?? ProcessSnapshotter.capture(previous: nil, waitIfNeeded: true)
         if let group {
             switch GroupDetail.lookup(snapshot.groups, query: group) {
             case .found(let match):
@@ -279,9 +288,10 @@ public enum CLIRunner {
         since: Date?,
         directory: URL,
         toolVersion: String,
-        now: Date
+        now: Date,
+        processSnapshot: ProcessSnapshot? = nil
     ) -> CLIResult {
-        let snapshot = ProcessSnapshotter.capture(previous: nil, waitIfNeeded: true)
+        let snapshot = processSnapshot ?? ProcessSnapshotter.capture(previous: nil, waitIfNeeded: true)
         return FindFormat.result(
             groups: snapshot.groups,
             query: query,
@@ -302,9 +312,10 @@ public enum CLIRunner {
         sort: ProcessTreeSort,
         json: Bool,
         toolVersion: String,
-        now: Date
+        now: Date,
+        processSnapshot: ProcessSnapshot? = nil
     ) -> CLIResult {
-        let snapshot = ProcessSnapshotter.capture(previous: nil, waitIfNeeded: true)
+        let snapshot = processSnapshot ?? ProcessSnapshotter.capture(previous: nil, waitIfNeeded: true)
         let rendered = ProcessTreeReport.render(
             members: snapshot.groups.flatMap(\.members),
             selector: selector,
@@ -349,8 +360,8 @@ public enum CLIRunner {
         return CLIResult(stdout: message, stderr: "", code: 0, openURL: openAfterWrite ? url.path : nil)
     }
 
-    private static func status(json: Bool, toolVersion: String, now: Date) -> CLIResult {
-        guard let snapshot = hostSnapshot() else {
+    private static func status(json: Bool, toolVersion: String, now: Date, hostSnapshot supplied: HostSnapshot? = nil) -> CLIResult {
+        guard let snapshot = supplied ?? hostSnapshot() else {
             return failure(
                 command: "status",
                 code: CLIJSON.unavailable,
@@ -372,9 +383,10 @@ public enum CLIRunner {
         json: Bool,
         directory: URL,
         toolVersion: String,
-        now: Date
+        now: Date,
+        hostSnapshot supplied: HostSnapshot? = nil
     ) -> CLIResult {
-        guard let snapshot = hostSnapshot() else {
+        guard let snapshot = supplied ?? hostSnapshot() else {
             return failure(
                 command: "pressure",
                 code: CLIJSON.unavailable,

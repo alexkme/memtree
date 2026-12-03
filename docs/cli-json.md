@@ -333,6 +333,10 @@ Operating point, both platforms: one sample every 5 minutes, K = 20, Kmax = 25, 
 | macOS | `~/Library/Application Support/memtree/groups.bin` |
 | Windows | `%LOCALAPPDATA%\memtree\groups.bin` (tray memory, file flushed about every 10 minutes and on exit) |
 
+## MCP
+
+`memtree mcp` returns this same envelope as the text content of `tools/call`. `isError` is true when `ok` is false. Arguments use the same defaults as the CLI: omitted `count` is the command default, and `0` is the whole window. The macOS tool list is `status`, `top`, `group`, `tree`, `history`, `find`, `pressure`, `diff`, `leak`, `spike`. Windows omits `group` and `tree`. Calling a tool the platform does not publish returns `ok` false and `error.code` `unavailable`. `start`, `stop`, and `open` are not tools. Read `coverage` on `find`, `diff`, `leak`, and `spike`. `leak` is a candidate list, not a diagnosis.
+
 ## Checked commands
 
 `scripts/check-doc-examples.sh` runs the `sh` fences in this file and in `skills/memtree/SKILL.md` against `macos/.build/debug/memtree`.

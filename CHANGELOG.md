@@ -12,7 +12,8 @@
 
 - `find`, `pressure`, `diff`, `leak`, and `spike` on macOS and Windows. Windows also has `top --json` and `history`.
 - A group series in `groups.bin`: one sample about every 5 minutes, top 20 groups, 2,016 samples (7 days). See `docs/group-series.md`.
-- `skills/memtree/SKILL.md` and `docs/cli-json.md` for agents. `memtree mcp` is planned for this release and is not implemented yet.
+- `skills/memtree/SKILL.md` and `docs/cli-json.md` for agents.
+- `memtree mcp`, a stdio MCP server on macOS and Windows. Tool text is the schema v1 envelope. Windows does not publish `group` or `tree`. `start`, `stop`, and `open` are not tools.
 
 ## 0.1.2 - 2026-11-28
 

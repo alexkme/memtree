@@ -49,6 +49,7 @@ enum class CliCommand {
     OpenSettings,
     InstallAutostart,
     UninstallAutostart,
+    Mcp,
     Error,
 };
 
@@ -68,6 +69,8 @@ struct ParsedCli {
 };
 
 ParsedCli parse_cli(const std::vector<std::string>& args, std::int64_t now_unix_s);
+/// True only for argv that opens the tray. `mcp` is not one of them.
+bool command_launches_app(CliCommand command);
 int resolved_count(const ParsedCli& parsed);
 std::int64_t resolved_since(CliCommand command, const std::optional<std::int64_t>& since, std::int64_t now_unix_s);
 const char* command_name(CliCommand command);

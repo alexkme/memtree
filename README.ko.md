@@ -210,7 +210,24 @@ memtree://tree/123
 
 ## AI 에이전트
 
-[skills/memtree/SKILL.md](skills/memtree/SKILL.md)를 따르세요. `--json`을 넘긴 뒤 숫자보다 `ok`를 먼저 봅니다. 필드 표는 [docs/cli-json.md](docs/cli-json.md)에 있습니다. `memtree mcp`(stdio, 같은 envelope)는 이번 릴리스에 예정되어 있고, 아직 바이너리에는 없습니다.
+[skills/memtree/SKILL.md](skills/memtree/SKILL.md)를 따르세요. `--json`을 넘긴 뒤 숫자보다 `ok`를 먼저 봅니다. 필드 표는 [docs/cli-json.md](docs/cli-json.md)에 있습니다.
+
+`memtree mcp`는 stdio로 MCP를 말하고, 클라이언트가 파이프를 닫으면 끝납니다. 메뉴바 앱을 켜지 않습니다. 도구 결과는 `--json`과 같은 schema v1 envelope입니다. `start`, `stop`, `open`은 도구가 아닙니다.
+
+Claude Desktop(`claude_desktop_config.json`)과 Cursor(`mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "memtree": {
+      "command": "memtree",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+윈도우는 `command`에 설치 경로를 적습니다. 예: `"C:\\Program Files\\memtree\\memtree.exe"`. 환경 변수는 필요 없습니다. 윈도우는 `group`과 `tree`를 올리지 않습니다.
 
 ## 릴리스
 

@@ -27,6 +27,8 @@ public enum CLICommand: Equatable, Sendable {
     case diff(count: Int?, sort: TopSort, since: Date?)
     case leak(count: Int?, since: Date?)
     case spike(count: Int?, since: Date?)
+    /// stdio MCP. The executable serves it and does not start the menu bar app.
+    case mcp
 
     public var jsonName: String {
         switch self {
@@ -45,6 +47,7 @@ public enum CLICommand: Equatable, Sendable {
         case .diff: return "diff"
         case .leak: return "leak"
         case .spike: return "spike"
+        case .mcp: return "mcp"
         }
     }
 }
@@ -91,7 +94,7 @@ public enum CLIParser {
         let tokens = arguments.dropFirst().filter { $0 != "--json" }
         let known = [
             "status", "top", "tree", "history", "version", "update-check",
-            "start", "stop", "open", "find", "pressure", "diff", "leak", "spike", "help"
+            "start", "stop", "open", "find", "pressure", "diff", "leak", "spike", "help", "mcp"
         ]
         let command = tokens.first { known.contains($0) }
         if command == "top", tokens.contains("--group") { return "group" }
@@ -324,6 +327,8 @@ public enum CLIParser {
             return CLIInvocation(json: json, command: .leak(count: count, since: since))
         case "spike":
             return CLIInvocation(json: json, command: .spike(count: count, since: since))
+        case "mcp":
+            return CLIInvocation(json: json, command: .mcp)
         case let name?:
             throw CLIParseError.unknownCommand(name)
         }
@@ -452,6 +457,7 @@ public enum CLIHelp {
       memtree --version             Print the version and build number
       memtree update-check          Ask GitHub for the latest release (exit 1 if newer, 3 on error)
       memtree --json <command>      Print one JSON object (schema_version 1)
+      memtree mcp                   Speak MCP on stdio for agents. Does not start the menu bar app.
       memtree --help
 
     Exit codes:

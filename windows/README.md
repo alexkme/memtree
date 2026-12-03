@@ -107,7 +107,7 @@ The elevated window allows `TaskbarCreated`, the tray callback, `WM_COMMAND`, `W
 - Groups merged by executable name, labeled with the version-info FileDescription when it is available
 - In-memory history: 1,440 one-minute samples and 2,016 five-minute averages, saved every 10 minutes and on exit
 - Single-instance mutex `Local\memtree-single-instance`, visible across medium and high integrity
-- CLI `status`, `top` (text and schema v1 JSON), `history`, `find`, `pressure`, `diff`, `leak`, `spike`, `version`, `open treemap`, `open settings`, `update-check`, `start`, and the autostart task commands
+- CLI `status`, `top` (text and schema v1 JSON), `history`, `find`, `pressure`, `diff`, `leak`, `spike`, `version`, `open treemap`, `open settings`, `update-check`, `start`, `mcp`, and the autostart task commands
 
 ## Gaps compared with macOS
 
@@ -124,4 +124,19 @@ The elevated window allows `TaskbarCreated`, the tray callback, `WM_COMMAND`, `W
 
 ## AI agents
 
-Follow [skills/memtree/SKILL.md](../skills/memtree/SKILL.md). Pass `--json` and read `ok` before the numbers. Field tables are in [docs/cli-json.md](../docs/cli-json.md). Windows has no `tree` and no `top --group`. `memtree mcp` (stdio, the same envelope) is planned for this release and is not in the binary yet.
+Follow [skills/memtree/SKILL.md](../skills/memtree/SKILL.md). Pass `--json` and read `ok` before the numbers. Field tables are in [docs/cli-json.md](../docs/cli-json.md). Windows has no `tree` and no `top --group`.
+
+`memtree mcp` speaks MCP on stdio and does not open the tray. Tool results are the same schema v1 envelope. `group` and `tree` are not published. Claude Desktop and Cursor:
+
+```json
+{
+  "mcpServers": {
+    "memtree": {
+      "command": "C:\\Program Files\\memtree\\memtree.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+If the installer added `memtree` to `PATH`, `"command": "memtree"` works as well. No environment variables are required.

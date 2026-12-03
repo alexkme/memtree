@@ -3,6 +3,7 @@
 #include "cli_adapt.h"
 #include "cli_contract.h"
 #include "format.h"
+#include "mcp.h"
 #include "grouping.h"
 #include "ipc.h"
 #include "log.h"
@@ -17,6 +18,7 @@
 #include <shellapi.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -96,7 +98,13 @@ bool write_stderr(std::wstring_view text) {
     return write_stream(text, true);
 }
 
+std::string* g_capture = nullptr;
+
 int emit(bool json, int code, std::string_view body) {
+    if (g_capture != nullptr) {
+        g_capture->assign(body.data(), body.size());
+        return code;
+    }
     write_stream(memtree::from_utf8(body), !json && code != 0);
     return code;
 }
@@ -460,6 +468,9 @@ int open_settings(const memtree::ParsedCli& cli) {
     return say(cli, "open", true, L"Opened Settings.", 0, memtree::kErrorIo);
 }
 
+int run_command(const memtree::ParsedCli& cli);
+int run_mcp();
+
 int run_command(const memtree::ParsedCli& cli) {
     switch (cli.command) {
     case memtree::CliCommand::Version:
@@ -515,6 +526,8 @@ int run_command(const memtree::ParsedCli& cli) {
         return run_series(cli, memtree::SeriesCommand::Spike);
     case memtree::CliCommand::UpdateCheck:
         return run_update_check(cli);
+    case memtree::CliCommand::Mcp:
+        return run_mcp();
     case memtree::CliCommand::InstallAutostart:
     case memtree::CliCommand::UninstallAutostart: {
         std::wstring error;
@@ -550,8 +563,70 @@ HANDLE create_instance_mutex() {
 }
 
 bool launches_app(memtree::CliCommand command) {
-    return command == memtree::CliCommand::None || command == memtree::CliCommand::OpenTreemap
-        || command == memtree::CliCommand::OpenSettings || command == memtree::CliCommand::Start;
+    return memtree::command_launches_app(command);
+}
+
+std::string trim_envelope(std::string text) {
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ' || text.back() == '\t')) {
+        text.pop_back();
+    }
+    return text;
+}
+
+bool write_binary(HANDLE handle, std::string_view bytes) {
+    size_t offset = 0;
+    while (offset < bytes.size()) {
+        const size_t chunk = std::min(bytes.size() - offset, static_cast<size_t>(1u << 20));
+        DWORD wrote = 0;
+        if (handle == nullptr || handle == INVALID_HANDLE_VALUE
+            || WriteFile(handle, bytes.data() + offset, static_cast<DWORD>(chunk), &wrote, nullptr) == FALSE
+            || wrote == 0) {
+            return false;
+        }
+        offset += wrote;
+    }
+    return true;
+}
+
+int run_mcp() {
+    memtree::McpServer server;
+    server.version = MEMTREE_VERSION_STRING;
+    server.tools = memtree::mcp_windows_tools();
+    server.now_unix_s = [] { return now_seconds(); };
+    server.call = [](const memtree::ParsedCli& cli) {
+        std::string body;
+        struct Guard {
+            ~Guard() { g_capture = nullptr; }
+        } guard;
+        g_capture = &body;
+        run_command(cli);
+        body = trim_envelope(std::move(body));
+        if (body.empty()) {
+            return memtree::failure_json(
+                memtree::command_name(cli.command),
+                memtree::kErrorInternal,
+                "The command returned no JSON.",
+                MEMTREE_VERSION_STRING,
+                now_seconds());
+        }
+        return body;
+    };
+    memtree::McpSession session(std::move(server));
+    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    char buffer[4096];
+    while (true) {
+        DWORD read = 0;
+        if (input == nullptr || input == INVALID_HANDLE_VALUE
+            || ReadFile(input, buffer, sizeof(buffer), &read, nullptr) == FALSE || read == 0) {
+            write_binary(output, session.finish());
+            return 0;
+        }
+        const std::string response = session.consume(std::string_view(buffer, read));
+        if (!response.empty() && !write_binary(output, response)) {
+            return 1;
+        }
+    }
 }
 
 }  // namespace

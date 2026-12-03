@@ -43,6 +43,8 @@ Usage:
                               Open the treemap in the running instance, or start the app.
   memtree open settings       Open Settings in the running instance, or start the app.
   memtree update-check        Compare this build with the latest GitHub release.
+  memtree mcp                 MCP stdio server. Does not open the tray app.
+                              Windows tools omit group and tree.
   memtree start               Run the logon task when it is installed and memtree is not running.
   memtree install-autostart   Register an elevated logon task named memtree.
   memtree uninstall-autostart Remove that task.
@@ -198,7 +200,7 @@ std::optional<std::string> percent_decode(std::string_view text) {
 std::string json_command_from(const std::vector<std::string>& args) {
     static constexpr const char* kKnown[] = {
         "status", "top", "history", "find", "pressure", "diff", "leak", "spike", "version", "update-check",
-        "start", "open", "help", "install-autostart", "uninstall-autostart",
+        "start", "open", "help", "install-autostart", "uninstall-autostart", "mcp",
     };
     for (const std::string& token : args) {
         if (token == "--json" || token == "--help" || token == "-h" || token == "/?" || token == "--version"
@@ -608,6 +610,11 @@ const char* cli_help_text() {
     return kHelp;
 }
 
+bool command_launches_app(CliCommand command) {
+    return command == CliCommand::None || command == CliCommand::OpenTreemap
+        || command == CliCommand::OpenSettings || command == CliCommand::Start;
+}
+
 const char* command_name(CliCommand command) {
     switch (command) {
     case CliCommand::Help:
@@ -641,6 +648,8 @@ const char* command_name(CliCommand command) {
         return "install-autostart";
     case CliCommand::UninstallAutostart:
         return "uninstall-autostart";
+    case CliCommand::Mcp:
+        return "mcp";
     case CliCommand::None:
     case CliCommand::Error:
         break;
@@ -926,6 +935,8 @@ ParsedCli parse_cli(const std::vector<std::string>& args, std::int64_t now_unix_
         parsed.command = CliCommand::InstallAutostart;
     } else if (name == "uninstall-autostart") {
         parsed.command = CliCommand::UninstallAutostart;
+    } else if (name == "mcp") {
+        parsed.command = CliCommand::Mcp;
     } else if (name == "open") {
         if (words.size() < 2) {
             return fail("open requires treemap or settings.", "open", json);

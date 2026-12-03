@@ -210,7 +210,24 @@ The idle target is under 20MB and under 0.1% CPU. After the window has been open
 
 ## AI agents
 
-Follow [skills/memtree/SKILL.md](skills/memtree/SKILL.md). Pass `--json`, then read `ok` before the numbers. Field tables are in [docs/cli-json.md](docs/cli-json.md). `memtree mcp` (stdio, the same envelope) is planned for this release and is not in the binary yet.
+Follow [skills/memtree/SKILL.md](skills/memtree/SKILL.md). Pass `--json`, then read `ok` before the numbers. Field tables are in [docs/cli-json.md](docs/cli-json.md).
+
+`memtree mcp` speaks MCP on stdio and exits when the client closes the pipe. It does not start the menu bar app. Tool results are the same schema v1 envelope as `--json`. `start`, `stop`, and `open` are not tools.
+
+Claude Desktop (`claude_desktop_config.json`) and Cursor (`mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "memtree": {
+      "command": "memtree",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+On Windows, point `command` at the installed executable, for example `"C:\\Program Files\\memtree\\memtree.exe"`. No environment variables are required. Windows does not publish `group` or `tree`.
 
 ## Releasing
 

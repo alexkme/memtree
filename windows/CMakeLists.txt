@@ -36,6 +36,7 @@ add_executable(memtree WIN32
     src/groups_codec.cpp
     src/groups_store.cpp
     src/cli_contract.cpp
+    src/mcp.cpp
     src/cli_adapt.cpp
     src/series_analysis.cpp
     res/memtree.rc
