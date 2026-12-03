@@ -26,6 +26,9 @@ public:
     void attach(HWND window, UINT callback);
     // False when the icon is not registered. The caller retries with backoff.
     bool update(const HostMetrics& metrics, const TrayMark& mark, unsigned dpi);
+    bool is_added() const { return added_; }
+    // Queues one tray balloon. False when the icon is not registered or the shell rejects it.
+    bool show_update_balloon(const std::wstring& title, const std::wstring& body);
     void reset_added();
     void remove();
     bool icon_rect(RECT& out) const;

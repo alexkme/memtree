@@ -30,7 +30,10 @@ final class SettingsWindowController: NSWindowController {
     private let iconToggle = NSButton(checkboxWithTitle: "Show", target: nil, action: nil)
     private let dynamicToggle = NSButton(checkboxWithTitle: "Fit to window", target: nil, action: nil)
     private let updateToggle = NSButton(checkboxWithTitle: "Once a day", target: nil, action: nil)
+    private let notifyToggle = NSButton(checkboxWithTitle: "Notify when available", target: nil, action: nil)
+    private let notifyHint = NSTextField(wrappingLabelWithString: "")
     private let animationToggle = NSButton(checkboxWithTitle: "On", target: nil, action: nil)
+    private var formStack: NSStackView?
     private var iconButtons: [NSButton] = []
     private let scaleSlider = NSSlider(
         value: TreemapScale.exponent,
@@ -76,6 +79,7 @@ final class SettingsWindowController: NSWindowController {
         iconToggle.state = settings.showMenuIcon ? .on : .off
         dynamicToggle.state = settings.dynamicPageCount ? .on : .off
         updateToggle.state = settings.checkForUpdates ? .on : .off
+        notifyToggle.state = settings.notifyWhenAvailable ? .on : .off
         animationToggle.state = settings.animateTreemap ? .on : .off
         scaleSlider.doubleValue = TreemapScale.clamped(settings.areaExponent)
         coefficientSlider.doubleValue = TreemapCount.clampedCoefficient(settings.pageCoefficient)
@@ -134,6 +138,12 @@ final class SettingsWindowController: NSWindowController {
         dynamicToggle.action = #selector(dynamicChanged)
         updateToggle.target = self
         updateToggle.action = #selector(updateToggleChanged)
+        notifyToggle.target = self
+        notifyToggle.action = #selector(notifyToggleChanged)
+        notifyHint.font = NSFont.systemFont(ofSize: 12)
+        notifyHint.textColor = .secondaryLabelColor
+        notifyHint.preferredMaxLayoutWidth = 320
+        notifyHint.isHidden = true
         animationToggle.target = self
         animationToggle.action = #selector(animationToggleChanged)
         configure(scaleSlider, action: #selector(scaleChanged))
@@ -208,6 +218,8 @@ final class SettingsWindowController: NSWindowController {
             heading("Updates"),
             row("Check", updateToggle),
             indented(note("Asks GitHub for the latest release. Nothing is downloaded or installed.")),
+            row("Notify", notifyToggle),
+            indented(notifyHint),
             separator(),
             coffeeBlock
         ])
@@ -215,6 +227,7 @@ final class SettingsWindowController: NSWindowController {
         stack.alignment = .leading
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
+        formStack = stack
         content.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
@@ -411,8 +424,22 @@ final class SettingsWindowController: NSWindowController {
         emit()
     }
 
+    func setUpdateNotificationHint(_ text: String?) {
+        let value = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        notifyHint.stringValue = value
+        notifyHint.isHidden = value.isEmpty
+        guard let window, let stack = formStack else { return }
+        let height = stack.fittingSize.height + 36
+        window.setContentSize(NSSize(width: 460, height: max(height, 520)))
+    }
+
     @objc private func updateToggleChanged() {
         settings.checkForUpdates = updateToggle.state == .on
+        emit()
+    }
+
+    @objc private func notifyToggleChanged() {
+        settings.notifyWhenAvailable = notifyToggle.state == .on
         emit()
     }
 

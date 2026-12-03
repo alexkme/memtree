@@ -29,6 +29,7 @@ add_executable(memtree WIN32
     src/settings.cpp
     src/glyphs.cpp
     src/update_check.cpp
+    src/update_notice.cpp
     src/log.cpp
     src/ipc.cpp
     src/json_write.cpp

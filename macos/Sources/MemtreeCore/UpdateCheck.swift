@@ -206,9 +206,27 @@ public final class UpdateState: @unchecked Sendable {
     private let lastAttemptKey = "updateLastAttempt"
     private let latestKey = "updateLatestVersion"
     private let urlKey = "updateLatestURL"
+    private let notifiedKey = "updateLastNotifiedVersion"
+    private let askedKey = "updatePermissionAskedVersion"
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults
+    }
+
+    public var lastNotifiedVersion: String? {
+        storedVersion(notifiedKey)
+    }
+
+    public func rememberNotified(version: String) {
+        defaults.set(version, forKey: notifiedKey)
+    }
+
+    public var permissionAskedVersion: String? {
+        storedVersion(askedKey)
+    }
+
+    public func rememberPermissionAsked(version: String) {
+        defaults.set(version, forKey: askedKey)
     }
 
     public var lastCheck: Date? {
@@ -251,6 +269,11 @@ public final class UpdateState: @unchecked Sendable {
             due = max(due, attempt.addingTimeInterval(UpdateConfig.retryInterval))
         }
         return due
+    }
+
+    private func storedVersion(_ key: String) -> String? {
+        guard let text = defaults.string(forKey: key), !text.isEmpty else { return nil }
+        return text
     }
 }
 

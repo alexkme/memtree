@@ -84,7 +84,7 @@ Windows 10 또는 11, x64가 필요합니다. [Releases](https://github.com/alex
 
 ### 업데이트
 
-memtree는 하루에 한 번쯤 GitHub에서 새 릴리스가 있는지 확인합니다. 있으면 메뉴에 "Update Available" 항목이 생기고 툴팁에도 표시됩니다. 내려받거나 설치하지는 않습니다. `api.github.com`에 요청 한 번을 보내며, User-Agent의 버전 말고는 식별 정보를 보내지 않습니다. 설정의 Updates에서 끌 수 있습니다. Homebrew로 설치했다면 `brew upgrade alexkme/tap/memtree`를 안내하고, 아니면 릴리스 페이지를 엽니다.
+memtree는 하루에 한 번쯤 GitHub에서 새 릴리스가 있는지 확인합니다. 있으면 메뉴에 "Update Available" 항목이 생기고 툴팁에도 표시됩니다. 설정의 Updates에 있는 "Notify when available"(기본 켜짐)은 그 버전에 시스템 알림을 한 번 띄우려고 하며, 하루 한 번 확인을 끄면 알림도 가지 않습니다. 이 맥에서 잰 ad-hoc 빌드는 권한 대화상자도 배너도 없이 거절되어, 메뉴와 툴팁이 알림으로 남고 설정에는 시스템 설정의 알림에서 memtree를 허용하라는 안내가 나옵니다. 내려받거나 설치하지는 않습니다. `api.github.com`에 요청 한 번을 보내며, User-Agent의 버전 말고는 식별 정보를 보내지 않습니다. 설정의 Updates에서 끌 수 있습니다. Homebrew로 설치했다면 `brew upgrade alexkme/tap/memtree`를 안내하고, 아니면 릴리스 페이지를 엽니다.
 
 ```sh
 memtree --version         # 설치된 버전을 출력합니다

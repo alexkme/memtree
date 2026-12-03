@@ -180,6 +180,7 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     tick();
     set_timer();
     schedule_update();
+    deliver_update_notice(UpdateNoticeOccasion::Launch);
     if (options.open_treemap) {
         show_treemap(options.set_mode && options.cpu ? TreemapMode::Cpu : TreemapMode::Memory);
     }
@@ -246,6 +247,8 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (code == NIN_SELECT || code == NIN_KEYSELECT) {
             toggle_treemap();
+        } else if (code == NIN_BALLOONUSERCLICK) {
+            open_update();
         } else if (code == WM_CONTEXTMENU) {
             show_menu(GET_X_LPARAM(wp), GET_Y_LPARAM(wp));
         }
@@ -325,6 +328,7 @@ void App::refresh_tray() {
     if (tray_.update(latest_, tray_mark(), icon_dpi())) {
         tray_retry_ms_ = 500;
         KillTimer(hwnd_, kTrayRetryTimer);
+        flush_pending_balloon();
         return;
     }
     SetTimer(hwnd_, kTrayRetryTimer, tray_retry_ms_, nullptr);
@@ -746,6 +750,8 @@ void App::apply_settings(const AppSettings& incoming) {
     const AppSettings next = normalize_settings(incoming);
     const bool interval_changed = next.refresh_seconds != settings_.refresh_seconds;
     const bool updates_changed = next.check_for_updates != settings_.check_for_updates;
+    const bool notify_turned_on = next.notify_when_available && !settings_.notify_when_available;
+    const bool checks_turned_on = next.check_for_updates && !settings_.check_for_updates;
     const bool reset_page = next.page_size != settings_.page_size || next.dynamic_page_count != settings_.dynamic_page_count;
     const bool layout_changed = reset_page || next.page_coefficient != settings_.page_coefficient || next.area_exponent != settings_.area_exponent
         || next.animate_treemap != settings_.animate_treemap;
@@ -770,6 +776,11 @@ void App::apply_settings(const AppSettings& incoming) {
     }
     if (updates_changed) {
         schedule_update();
+    }
+    if (notify_turned_on) {
+        deliver_update_notice(UpdateNoticeOccasion::ToggleEnabled);
+    } else if (checks_turned_on && next.notify_when_available) {
+        deliver_update_notice(UpdateNoticeOccasion::Launch);
     }
     if (layout_changed) {
         treemap_.apply_layout(settings_, reset_page);
@@ -867,16 +878,72 @@ void App::finish_update(const UpdateStatus& status, bool manual) {
         } else {
             MessageBoxW(hwnd_, update_status_text(status).c_str(), L"Check for Updates", MB_OK | MB_ICONINFORMATION);
         }
+    } else if (!manual && status.kind == UpdateKind::Available) {
+        deliver_update_notice(UpdateNoticeOccasion::AutomaticCheck);
     }
     schedule_update();
 }
 
-void App::open_update() const {
+void App::deliver_update_notice(UpdateNoticeOccasion occasion) {
+    const UpdateRecord record = load_update_record();
+    UpdateNoticeRequest request;
+    request.installed = MEMTREE_VERSION_STRING;
+    const std::wstring latest = update_version_.empty() ? record.latest : update_version_;
+    request.latest = to_utf8(latest);
+    request.last_notified = to_utf8(record.last_notified);
+    request.checks_enabled = settings_.check_for_updates;
+    request.notify_enabled = settings_.notify_when_available;
+    request.permission = UpdatePermission::Allowed;
+    request.occasion = occasion;
+    const UpdateNoticeDecision decision = decide_update_notice(request);
+    if (decision.kind == UpdateNoticeKind::RecordShown) {
+        remember_notified_version(decision.version);
+        return;
+    }
+    if (decision.kind != UpdateNoticeKind::Queue) {
+        return;
+    }
+    pending_balloon_version_ = decision.version;
+    flush_pending_balloon();
+}
+
+void App::remember_notified_version(const std::string& version) {
+    if (version.empty()) {
+        return;
+    }
+    UpdateRecord record = load_update_record();
+    record.last_notified = from_utf8(version);
+    save_update_record(record);
+    if (pending_balloon_version_ == version) {
+        pending_balloon_version_.clear();
+    }
+}
+
+void App::flush_pending_balloon() {
+    if (pending_balloon_version_.empty() || !tray_.is_added()) {
+        return;
+    }
+    if (!settings_.check_for_updates || !settings_.notify_when_available) {
+        pending_balloon_version_.clear();
+        return;
+    }
+    const std::wstring title = from_utf8(update_notice_title(pending_balloon_version_));
+    const std::wstring body = from_utf8(update_notice_body());
+    if (!tray_.show_update_balloon(title, body)) {
+        return;
+    }
+    const std::string version = pending_balloon_version_;
+    pending_balloon_version_.clear();
+    remember_notified_version(version);
+}
+
+void App::open_update() {
     std::wstring url = update_url_.empty() ? std::wstring(kReleasesPage) : update_url_;
     if (url.rfind(kTrustedReleasePrefix, 0) != 0 && url != kReleasesPage) {
         url = kReleasesPage;
     }
     ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    deliver_update_notice(UpdateNoticeOccasion::ManualGuideShown);
 }
 
 void App::show_settings() {

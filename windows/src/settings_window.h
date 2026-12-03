@@ -54,6 +54,7 @@ private:
         kClear,
         kAnimation,
         kUpdates,
+        kNotify,
         kStartup,
         kCoffee,
     };

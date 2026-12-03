@@ -18,6 +18,7 @@ final class MenuBarController: NSObject {
     private var settingsWindow: SettingsWindowController?
     private var wakeObserver: NSObjectProtocol?
     private let updateState = UpdateState(defaults: .standard)
+    private let updateNotices = UpdateNotifications()
     private var updateTimer: DispatchSourceTimer?
     private var updateInFlight = false
     private var availableUpdate: (version: String, url: URL)?
@@ -37,6 +38,10 @@ final class MenuBarController: NSObject {
     }
 
     func start() {
+        updateNotices.onOpen = { [weak self] in
+            self?.showUpdate()
+        }
+        updateNotices.start()
         availableUpdate = settings.checkForUpdates ? updateState.pending(current: AppVersion.current) : nil
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.imagePosition = .imageOnly
@@ -79,6 +84,7 @@ final class MenuBarController: NSObject {
             self?.openTreemap()
         }
         treemapHotKey.update(settingsStore.loadTreemapHotKey())
+        Task { await self.considerNotice(.launch) }
     }
 
     private static func readingImage(top: String, bottom: String?, tint: NSColor?, symbolName: String?) -> NSImage {
@@ -380,11 +386,15 @@ final class MenuBarController: NSObject {
             settingsWindow = controller
         }
         settingsWindow?.show(settings, hotKey: settingsStore.loadTreemapHotKey(), canvasArea: treemap?.canvasArea() ?? 0, near: treemap?.window)
+        Task { await self.refreshUpdateHint() }
     }
 
     private func apply(_ next: AppSettings) {
         let intervalChanged = next.refreshSeconds != settings.refreshSeconds
         let updatesChanged = next.checkForUpdates != settings.checkForUpdates
+        let notifyTurnedOn = next.notifyWhenAvailable && !settings.notifyWhenAvailable
+        let notifyTurnedOff = settings.notifyWhenAvailable && !next.notifyWhenAvailable
+        let checksTurnedOn = next.checkForUpdates && !settings.checkForUpdates
         let resetPage = next.pageSize != settings.pageSize || next.dynamicPageCount != settings.dynamicPageCount
         let layoutChanged = resetPage
             || next.pageCoefficient != settings.pageCoefficient
@@ -397,6 +407,13 @@ final class MenuBarController: NSObject {
         }
         if intervalChanged {
             scheduleUITimer()
+        }
+        if notifyTurnedOn {
+            Task { await self.considerNotice(.toggleEnabled) }
+        } else if checksTurnedOn && next.notifyWhenAvailable {
+            Task { await self.considerNotice(.launch) }
+        } else if notifyTurnedOff {
+            Task { await self.refreshUpdateHint() }
         }
         refreshMenu()
         treemap?.setAnimateTreemap(next.animateTreemap)
@@ -479,6 +496,8 @@ final class MenuBarController: NSObject {
         refreshMenu()
         if manual {
             showUpdateResult(status)
+        } else if case .available = status {
+            Task { await self.considerNotice(.automaticCheck) }
         }
         scheduleUpdateCheck()
     }
@@ -532,6 +551,66 @@ final class MenuBarController: NSObject {
         } else if response == .alertFirstButtonReturn {
             NSWorkspace.shared.open(update.url)
         }
+        rememberGuideShown()
+    }
+
+    private func rememberGuideShown() {
+        let action = UpdateNotice.decide(noticeRequest(.manualGuideShown, permission: .notDetermined))
+        if let version = UpdateNotice.versionToRemember(action, queued: false) {
+            updateState.rememberNotified(version: version)
+        }
+    }
+
+    private func noticeRequest(
+        _ occasion: UpdateNoticeOccasion,
+        permission: UpdateNotificationAuthorization
+    ) -> UpdateNoticeRequest {
+        UpdateNoticeRequest(
+            installed: AppVersion.current,
+            latest: availableUpdate?.version,
+            lastNotified: updateState.lastNotifiedVersion,
+            checksEnabled: settings.checkForUpdates,
+            notifyEnabled: settings.notifyWhenAvailable,
+            permission: permission,
+            occasion: occasion,
+            permissionAskedVersion: updateState.permissionAskedVersion
+        )
+    }
+
+    private func considerNotice(_ occasion: UpdateNoticeOccasion) async {
+        let permission = await updateNotices.authorization()
+        let request = noticeRequest(occasion, permission: permission)
+        let action = UpdateNotice.decide(request)
+        await performNotice(action, request: request)
+    }
+
+    private func performNotice(_ action: UpdateNoticeAction, request: UpdateNoticeRequest) async {
+        switch action {
+        case .none, .denied:
+            await refreshUpdateHint()
+        case .requestPermission(let asked):
+            if let asked {
+                updateState.rememberPermissionAsked(version: asked)
+            }
+            let permission = await updateNotices.request()
+            let next = UpdateNotice.followUp(request, permission: permission)
+            await performNotice(next, request: request)
+        case .queue(let version):
+            let queued = await updateNotices.queue(version: version, source: InstallSource.current())
+            if let remembered = UpdateNotice.versionToRemember(action, queued: queued) {
+                updateState.rememberNotified(version: remembered)
+            }
+        case .recordShown:
+            if let remembered = UpdateNotice.versionToRemember(action, queued: false) {
+                updateState.rememberNotified(version: remembered)
+            }
+        }
+    }
+
+    private func refreshUpdateHint() async {
+        let permission = await updateNotices.authorization()
+        let hint = UpdateNotice.settingsHint(notifyEnabled: settings.notifyWhenAvailable, permission: permission)
+        settingsWindow?.setUpdateNotificationHint(hint)
     }
 
     @objc private func quit() {

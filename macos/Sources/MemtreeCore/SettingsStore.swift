@@ -10,6 +10,8 @@ public struct AppSettings: Equatable, Sendable {
     public var dynamicPageCount: Bool
     public var pageCoefficient: Double
     public var checkForUpdates: Bool
+    /// One system notification per newer release. Quiet when the daily check is off.
+    public var notifyWhenAvailable: Bool
     /// Drill, back, and refresh. Reduce Motion turns the move off without changing this.
     public var animateTreemap: Bool
 
@@ -23,6 +25,7 @@ public struct AppSettings: Equatable, Sendable {
         dynamicPageCount: false,
         pageCoefficient: TreemapCount.coefficient,
         checkForUpdates: true,
+        notifyWhenAvailable: true,
         animateTreemap: true
     )
 
@@ -36,6 +39,7 @@ public struct AppSettings: Equatable, Sendable {
         dynamicPageCount: Bool = false,
         pageCoefficient: Double = TreemapCount.coefficient,
         checkForUpdates: Bool = true,
+        notifyWhenAvailable: Bool = true,
         animateTreemap: Bool = true
     ) {
         self.showCPU = showCPU
@@ -47,6 +51,7 @@ public struct AppSettings: Equatable, Sendable {
         self.dynamicPageCount = dynamicPageCount
         self.pageCoefficient = pageCoefficient
         self.checkForUpdates = checkForUpdates
+        self.notifyWhenAvailable = notifyWhenAvailable
         self.animateTreemap = animateTreemap
     }
 
@@ -60,6 +65,7 @@ public struct AppSettings: Equatable, Sendable {
         dynamicPageCount: Bool = false,
         pageCoefficient: Double = TreemapCount.coefficient,
         checkForUpdates: Bool = true,
+        notifyWhenAvailable: Bool = true,
         animateTreemap: Bool = true
     ) -> AppSettings {
         let seconds = [5, 8, 10].contains(refreshSeconds) ? refreshSeconds : 8
@@ -73,6 +79,7 @@ public struct AppSettings: Equatable, Sendable {
             dynamicPageCount: dynamicPageCount,
             pageCoefficient: TreemapCount.clampedCoefficient(pageCoefficient),
             checkForUpdates: checkForUpdates,
+            notifyWhenAvailable: notifyWhenAvailable,
             animateTreemap: animateTreemap
         )
     }
@@ -89,6 +96,7 @@ public final class SettingsStore: @unchecked Sendable {
     private let dynamicPageKey = "dynamicPageCount"
     private let coefficientKey = "pageCoefficient"
     private let updatesKey = "checkForUpdates"
+    private let notifyKey = "notifyWhenAvailable"
     private let animateKey = "animateTreemap"
     private let hotKeyCodeKey = "treemapHotKeyCode"
     private let hotKeyModifiersKey = "treemapHotKeyModifiers"
@@ -107,6 +115,7 @@ public final class SettingsStore: @unchecked Sendable {
         let dynamic = defaults.object(forKey: dynamicPageKey) as? Bool ?? false
         let coefficient = defaults.object(forKey: coefficientKey) as? Double ?? TreemapCount.coefficient
         let updates = defaults.object(forKey: updatesKey) as? Bool ?? true
+        let notify = defaults.object(forKey: notifyKey) as? Bool ?? true
         let animate = defaults.object(forKey: animateKey) as? Bool ?? true
         return AppSettings.normalized(
             showCPU: showCPU,
@@ -118,6 +127,7 @@ public final class SettingsStore: @unchecked Sendable {
             dynamicPageCount: dynamic,
             pageCoefficient: coefficient,
             checkForUpdates: updates,
+            notifyWhenAvailable: notify,
             animateTreemap: animate
         )
     }
@@ -133,6 +143,7 @@ public final class SettingsStore: @unchecked Sendable {
             dynamicPageCount: settings.dynamicPageCount,
             pageCoefficient: settings.pageCoefficient,
             checkForUpdates: settings.checkForUpdates,
+            notifyWhenAvailable: settings.notifyWhenAvailable,
             animateTreemap: settings.animateTreemap
         )
         defaults.set(normalized.showCPU, forKey: showCPUKey)
@@ -144,6 +155,7 @@ public final class SettingsStore: @unchecked Sendable {
         defaults.set(normalized.dynamicPageCount, forKey: dynamicPageKey)
         defaults.set(normalized.pageCoefficient, forKey: coefficientKey)
         defaults.set(normalized.checkForUpdates, forKey: updatesKey)
+        defaults.set(normalized.notifyWhenAvailable, forKey: notifyKey)
         defaults.set(normalized.animateTreemap, forKey: animateKey)
     }
 

@@ -226,6 +226,9 @@ AppSettings load_settings() {
     if (read_dword(key, L"checkForUpdates", value) || read_dword(key, L"CheckForUpdates", value)) {
         settings.check_for_updates = value != 0;
     }
+    if (read_dword(key, L"notifyWhenAvailable", value)) {
+        settings.notify_when_available = value != 0;
+    }
     if (read_dword(key, L"animateTreemap", value)) {
         settings.animate_treemap = value != 0;
     }
@@ -248,6 +251,7 @@ void save_settings(const AppSettings& incoming) {
     write_dword(key, L"dynamicPageCount", settings.dynamic_page_count ? 1u : 0u);
     write_double(key, L"pageCoefficient", settings.page_coefficient);
     write_dword(key, L"checkForUpdates", settings.check_for_updates ? 1u : 0u);
+    write_dword(key, L"notifyWhenAvailable", settings.notify_when_available ? 1u : 0u);
     write_dword(key, L"animateTreemap", settings.animate_treemap ? 1u : 0u);
     RegCloseKey(key);
 }
@@ -343,6 +347,7 @@ UpdateRecord load_update_record() {
     read_qword(key, L"updateLastAttempt", record.last_attempt);
     read_string(key, L"updateLatestVersion", record.latest);
     read_string(key, L"updateLatestURL", record.url);
+    read_string(key, L"updateLastNotifiedVersion", record.last_notified);
     RegCloseKey(key);
     return record;
 }
@@ -362,6 +367,11 @@ void save_update_record(const UpdateRecord& record) {
     }
     if (record.last_check != 0) {
         write_qword(key, L"updateLastCheck", record.last_check);
+    }
+    if (record.last_notified.empty()) {
+        RegDeleteValueW(key, L"updateLastNotifiedVersion");
+    } else {
+        write_string(key, L"updateLastNotifiedVersion", record.last_notified);
     }
     RegCloseKey(key);
 }

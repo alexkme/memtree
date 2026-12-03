@@ -378,6 +378,21 @@ bool TrayIcon::update(const HostMetrics& metrics, const TrayMark& mark, unsigned
     return true;
 }
 
+bool TrayIcon::show_update_balloon(const std::wstring& title, const std::wstring& body) {
+    if (!added_ || window_ == nullptr || title.empty()) {
+        return false;
+    }
+    NOTIFYICONDATAW data{};
+    data.cbSize = sizeof(data);
+    data.hWnd = window_;
+    data.uID = 1;
+    data.uFlags = NIF_INFO;
+    data.dwInfoFlags = NIIF_INFO;
+    wcsncpy_s(data.szInfoTitle, title.c_str(), _TRUNCATE);
+    wcsncpy_s(data.szInfo, body.c_str(), _TRUNCATE);
+    return notify(NIM_MODIFY, data);
+}
+
 void TrayIcon::reset_added() {
     added_ = false;
 }

@@ -84,7 +84,7 @@ Windows 10 or 11, x64. Download `memtree-0.1.2-windows-x64-setup.exe` from [Rele
 
 ### Updates
 
-memtree checks GitHub for a newer release about once a day. If there is one, the menu gets an "Update Available" item and the tooltip mentions it. Nothing is downloaded or installed for you. It sends one request to `api.github.com` with no identifying data beyond the version in the User-Agent. Turn it off in Settings, Updates. For a Homebrew install it points you to `brew upgrade alexkme/tap/memtree`; otherwise it opens the release page.
+memtree checks GitHub for a newer release about once a day. If there is one, the menu gets an "Update Available" item and the tooltip mentions it. Notify when available, on by default under Settings → Updates, is meant to post one system notification for that version and stays quiet when the daily check is off. On the ad-hoc build measured on this Mac, macOS denied that permission with no dialog and no banner, so the menu and tooltip stay the notice and Settings shows how to allow memtree under System Settings → Notifications. Nothing is downloaded or installed for you. It sends one request to `api.github.com` with no identifying data beyond the version in the User-Agent. Turn it off in Settings, Updates. For a Homebrew install it points you to `brew upgrade alexkme/tap/memtree`; otherwise it opens the release page.
 
 ```sh
 memtree --version         # prints the installed version

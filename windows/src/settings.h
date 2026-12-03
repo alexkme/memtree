@@ -18,6 +18,7 @@ struct AppSettings {
     bool dynamic_page_count = false;
     double page_coefficient = 0.04;
     bool check_for_updates = true;
+    bool notify_when_available = true;
     bool animate_treemap = true;
 };
 
@@ -73,6 +74,7 @@ struct UpdateRecord {
     unsigned long long last_attempt = 0;
     std::wstring latest;
     std::wstring url;
+    std::wstring last_notified;
 };
 
 UpdateRecord load_update_record();

@@ -105,6 +105,7 @@ struct SettingsWindow::Gfx {
     D2D1_RECT_F dynamic{};
     D2D1_RECT_F animation{};
     D2D1_RECT_F updates{};
+    D2D1_RECT_F notify{};
     D2D1_RECT_F startup{};
     D2D1_RECT_F factor{};
     D2D1_RECT_F area{};
@@ -437,7 +438,9 @@ void SettingsWindow::layout() {
     y += 22.f + 8.f;
     gfx_->updates = D2D1::RectF(kControlX, y, kControlX + 160.f, y + 24.f);
     y += 24.f + 4.f;
-    y += gfx_->note_updates + 12.f;
+    y += gfx_->note_updates + 8.f;
+    gfx_->notify = D2D1::RectF(kControlX, y, kControlX + 240.f, y + 24.f);
+    y += 24.f + 12.f;
     y += 12.f;
     y += 22.f + 8.f;
     gfx_->startup = D2D1::RectF(kControlX, y, kControlX + 180.f, y + 24.f);
@@ -846,7 +849,12 @@ void SettingsWindow::paint() {
     if (focus_ == kUpdates) {
         ring(gfx_->updates);
     }
-    text(gfx_->note.get(), kUpdateNote, D2D1::RectF(kControlX, gfx_->updates.bottom + 4.f, kControlX + kNoteW, gfx_->startup.top - 28.f), secondary);
+    text(gfx_->note.get(), kUpdateNote, D2D1::RectF(kControlX, gfx_->updates.bottom + 4.f, kControlX + kNoteW, gfx_->notify.top - 4.f), secondary);
+    row_label(L"Notify", gfx_->notify.top, 24.f);
+    checkbox(gfx_->notify, L"Notify when available", settings_.notify_when_available);
+    if (focus_ == kNotify) {
+        ring(gfx_->notify);
+    }
 
     separator_at(gfx_->startup.top - 30.f);
     heading_at(L"Login", gfx_->startup.top - 22.f);
@@ -941,6 +949,9 @@ SettingsWindow::Control SettingsWindow::pick(float view_x, float view_y, int& in
     if (inside(gfx_->updates, view_x, y)) {
         return kUpdates;
     }
+    if (inside(gfx_->notify, view_x, y)) {
+        return kNotify;
+    }
     if (inside(gfx_->startup, view_x, y)) {
         return kStartup;
     }
@@ -1003,6 +1014,9 @@ void SettingsWindow::reveal_focus() {
     case kUpdates:
         rect = gfx_->updates;
         break;
+    case kNotify:
+        rect = gfx_->notify;
+        break;
     case kStartup:
         rect = gfx_->startup;
         break;
@@ -1047,6 +1061,7 @@ void SettingsWindow::move_focus(int direction) {
     add(kClear, 0);
     add(kAnimation, 0);
     add(kUpdates, 0);
+    add(kNotify, 0);
     add(kStartup, 0);
     add(kCoffee, 0);
     if (count == 0) {
@@ -1162,6 +1177,10 @@ void SettingsWindow::activate_focus() {
         break;
     case kUpdates:
         settings_.check_for_updates = !settings_.check_for_updates;
+        emit();
+        break;
+    case kNotify:
+        settings_.notify_when_available = !settings_.notify_when_available;
         emit();
         break;
     case kStartup: {

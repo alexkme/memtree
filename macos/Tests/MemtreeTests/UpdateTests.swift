@@ -259,7 +259,180 @@ final class UpdateCLITests: XCTestCase {
         let defaults = UserDefaults(suiteName: "memtree.updatesettings.\(UUID().uuidString)")!
         let store = SettingsStore(defaults: defaults)
         XCTAssertTrue(store.load().checkForUpdates)
-        store.save(AppSettings(showCPU: false, refreshSeconds: 8, checkForUpdates: false))
+        XCTAssertTrue(store.load().notifyWhenAvailable)
+        store.save(AppSettings(showCPU: false, refreshSeconds: 8, checkForUpdates: false, notifyWhenAvailable: false))
         XCTAssertFalse(store.load().checkForUpdates)
+        XCTAssertFalse(store.load().notifyWhenAvailable)
+    }
+}
+
+final class UpdateNoticeTests: XCTestCase {
+    private func request(
+        installed: String = "0.1.2",
+        latest: String? = "0.2.0",
+        lastNotified: String? = nil,
+        checksEnabled: Bool = true,
+        notifyEnabled: Bool = true,
+        permission: UpdateNotificationAuthorization = .authorized,
+        occasion: UpdateNoticeOccasion = .automaticCheck,
+        permissionAskedVersion: String? = nil
+    ) -> UpdateNoticeRequest {
+        UpdateNoticeRequest(
+            installed: installed,
+            latest: latest,
+            lastNotified: lastNotified,
+            checksEnabled: checksEnabled,
+            notifyEnabled: notifyEnabled,
+            permission: permission,
+            occasion: occasion,
+            permissionAskedVersion: permissionAskedVersion
+        )
+    }
+
+    func testAutomaticCheckQueuesOneUnseenVersion() {
+        XCTAssertEqual(UpdateNotice.decide(request()), .queue(version: "0.2.0"))
+    }
+
+    func testSameVersionIsNotQueuedAgain() {
+        XCTAssertEqual(UpdateNotice.decide(request(lastNotified: "0.2.0")), .none)
+        XCTAssertEqual(UpdateNotice.decide(request(latest: "v0.2.0", lastNotified: "0.2.0")), .none)
+        XCTAssertEqual(UpdateNotice.decide(request(latest: "1.0.0", lastNotified: "1.0")), .none)
+    }
+
+    func testOlderOrEqualReleaseIsNotANotice() {
+        XCTAssertEqual(UpdateNotice.decide(request(latest: "0.1.2")), .none)
+        XCTAssertEqual(UpdateNotice.decide(request(latest: "0.1.0")), .none)
+        XCTAssertEqual(UpdateNotice.decide(request(latest: nil)), .none)
+        XCTAssertEqual(UpdateNotice.decide(request(installed: "unknown")), .none)
+    }
+
+    func testDailyCheckOffSuppressesTheNotice() {
+        XCTAssertEqual(UpdateNotice.decide(request(checksEnabled: false)), .none)
+        XCTAssertEqual(
+            UpdateNotice.decide(request(checksEnabled: false, permission: .notDetermined, occasion: .launch)),
+            .none
+        )
+    }
+
+    func testNotifyOffLeavesMenuAndTooltipOnly() {
+        XCTAssertEqual(UpdateNotice.decide(request(notifyEnabled: false)), .none)
+        XCTAssertEqual(
+            UpdateNotice.decide(request(notifyEnabled: false, permission: .notDetermined)),
+            .none
+        )
+    }
+
+    func testLaunchWithoutAPendingUpdateDoesNotAsk() {
+        XCTAssertEqual(
+            UpdateNotice.decide(request(latest: nil, permission: .notDetermined, occasion: .launch)),
+            .none
+        )
+    }
+
+    func testFindingAnUpdateAsksOnceWhenUndetermined() {
+        XCTAssertEqual(
+            UpdateNotice.decide(request(permission: .notDetermined, occasion: .launch)),
+            .requestPermission(askedVersion: "0.2.0")
+        )
+        XCTAssertEqual(
+            UpdateNotice.decide(request(permission: .notDetermined, occasion: .automaticCheck, permissionAskedVersion: "0.2.0")),
+            .none
+        )
+        XCTAssertEqual(
+            UpdateNotice.decide(request(permission: .notDetermined, occasion: .launch, permissionAskedVersion: "v0.2.0")),
+            .none
+        )
+    }
+
+    func testTurningTheToggleOnAsksEvenWithoutAnUpdate() {
+        XCTAssertEqual(
+            UpdateNotice.decide(request(latest: nil, permission: .notDetermined, occasion: .toggleEnabled)),
+            .requestPermission(askedVersion: nil)
+        )
+        XCTAssertEqual(
+            UpdateNotice.decide(request(permission: .notDetermined, occasion: .toggleEnabled, permissionAskedVersion: "0.2.0")),
+            .requestPermission(askedVersion: "0.2.0")
+        )
+    }
+
+    func testDeniedDoesNotAskAgainAndDoesNotQueue() {
+        XCTAssertEqual(UpdateNotice.decide(request(permission: .denied, occasion: .automaticCheck)), .denied)
+        XCTAssertEqual(UpdateNotice.decide(request(permission: .denied, occasion: .launch)), .denied)
+        XCTAssertEqual(UpdateNotice.decide(request(permission: .denied, occasion: .toggleEnabled)), .denied)
+        XCTAssertNil(UpdateNotice.versionToRemember(.denied, queued: false))
+    }
+
+    func testToggleOnWithPermissionQueuesAWaitingUpdate() {
+        XCTAssertEqual(
+            UpdateNotice.decide(request(occasion: .toggleEnabled)),
+            .queue(version: "0.2.0")
+        )
+        XCTAssertEqual(
+            UpdateNotice.decide(request(checksEnabled: false, occasion: .toggleEnabled)),
+            .none
+        )
+    }
+
+    func testManualGuideRecordsWithoutASystemNotice() {
+        XCTAssertEqual(
+            UpdateNotice.decide(request(notifyEnabled: false, permission: .notDetermined, occasion: .manualGuideShown)),
+            .recordShown(version: "0.2.0")
+        )
+        XCTAssertEqual(
+            UpdateNotice.decide(request(checksEnabled: false, occasion: .manualGuideShown)),
+            .recordShown(version: "0.2.0")
+        )
+        XCTAssertEqual(UpdateNotice.decide(request(lastNotified: "0.2.0", occasion: .manualGuideShown)), .none)
+        XCTAssertEqual(UpdateNotice.versionToRemember(.recordShown(version: "0.2.0"), queued: false), "0.2.0")
+    }
+
+    func testVersionIsRememberedOnlyAfterTheNoticeIsQueued() {
+        XCTAssertEqual(UpdateNotice.versionToRemember(.queue(version: "0.2.0"), queued: true), "0.2.0")
+        XCTAssertNil(UpdateNotice.versionToRemember(.queue(version: "0.2.0"), queued: false))
+        XCTAssertNil(UpdateNotice.versionToRemember(.requestPermission(askedVersion: "0.2.0"), queued: false))
+        XCTAssertNil(UpdateNotice.versionToRemember(.none, queued: true))
+    }
+
+    func testFollowUpUsesTheAnswerAndDoesNotAskAgain() {
+        let waiting = request(permission: .notDetermined, occasion: .automaticCheck)
+        XCTAssertEqual(UpdateNotice.followUp(waiting, permission: .authorized), .queue(version: "0.2.0"))
+        XCTAssertEqual(UpdateNotice.followUp(waiting, permission: .denied), .denied)
+        XCTAssertEqual(UpdateNotice.followUp(waiting, permission: .notDetermined), .none)
+        let toggle = request(latest: nil, permission: .notDetermined, occasion: .toggleEnabled)
+        XCTAssertEqual(UpdateNotice.followUp(toggle, permission: .authorized), .none)
+        XCTAssertEqual(UpdateNotice.followUp(toggle, permission: .notDetermined), .none)
+    }
+
+    func testDeniedHintIsShownOnlyWhileNotifyIsOn() {
+        XCTAssertEqual(
+            UpdateNotice.settingsHint(notifyEnabled: true, permission: .denied),
+            "Allow memtree in System Settings > Notifications."
+        )
+        XCTAssertNil(UpdateNotice.settingsHint(notifyEnabled: false, permission: .denied))
+        XCTAssertNil(UpdateNotice.settingsHint(notifyEnabled: true, permission: .authorized))
+        XCTAssertNil(UpdateNotice.settingsHint(notifyEnabled: true, permission: .notDetermined))
+    }
+
+    func testNotificationCopyMatchesTheInstallSource() {
+        XCTAssertEqual(UpdateNotice.notificationTitle(version: "0.2.0"), "memtree 0.2.0 is available")
+        XCTAssertEqual(
+            UpdateNotice.notificationBody(source: .homebrew),
+            "Run brew upgrade alexkme/tap/memtree in Terminal."
+        )
+        XCTAssertEqual(
+            UpdateNotice.notificationBody(source: .other),
+            "Download Memtree.app.zip from the release page."
+        )
+    }
+
+    func testNotifiedVersionRoundTrips() {
+        let defaults = UserDefaults(suiteName: "memtree.notice.\(UUID().uuidString)")!
+        let state = UpdateState(defaults: defaults)
+        XCTAssertNil(state.lastNotifiedVersion)
+        XCTAssertNil(state.permissionAskedVersion)
+        state.rememberNotified(version: "0.2.0")
+        state.rememberPermissionAsked(version: "0.2.0")
+        XCTAssertEqual(state.lastNotifiedVersion, "0.2.0")
+        XCTAssertEqual(state.permissionAskedVersion, "0.2.0")
     }
 }

@@ -7,6 +7,7 @@
 #include "sampler.h"
 #include "settings.h"
 #include "update_check.h"
+#include "update_notice.h"
 #include "settings_window.h"
 #include "tray.h"
 #include "treemap_window.h"
@@ -53,7 +54,10 @@ private:
     void schedule_update();
     void begin_update(bool manual);
     void finish_update(const UpdateStatus& status, bool manual);
-    void open_update() const;
+    void open_update();
+    void deliver_update_notice(UpdateNoticeOccasion occasion);
+    void remember_notified_version(const std::string& version);
+    void flush_pending_balloon();
     bool set_startup(bool enabled);
     TrayMark tray_mark() const;
     static std::wstring ipc_thunk(void* self, const std::wstring& command);
@@ -78,6 +82,7 @@ private:
     bool hotkey_conflict_ = false;
     std::wstring update_version_;
     std::wstring update_url_;
+    std::string pending_balloon_version_;
     HANDLE update_thread_ = nullptr;
     std::int64_t last_save_ms_ = 0;
     bool quitting_ = false;
