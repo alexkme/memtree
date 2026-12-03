@@ -369,6 +369,10 @@ final class MenuBarController: NSObject {
             self?.settingsWindow?.setCanvasArea(area)
         }
         controller.applyLayout(settings, resetPage: false)
+        controller.setWatches(settingsStore.loadWatches())
+        controller.onWatches = { [weak self] watches in
+            self?.applyWatches(watches)
+        }
         treemap = controller
         return controller
     }
@@ -383,9 +387,18 @@ final class MenuBarController: NSObject {
                 self?.settingsStore.saveTreemapHotKey(combo)
                 self?.treemapHotKey.update(combo)
             }
+            controller.onWatches = { [weak self] watches in
+                self?.applyWatches(watches)
+            }
             settingsWindow = controller
         }
-        settingsWindow?.show(settings, hotKey: settingsStore.loadTreemapHotKey(), canvasArea: treemap?.canvasArea() ?? 0, near: treemap?.window)
+        settingsWindow?.show(
+            settings,
+            watches: settingsStore.loadWatches(),
+            hotKey: settingsStore.loadTreemapHotKey(),
+            canvasArea: treemap?.canvasArea() ?? 0,
+            near: treemap?.window
+        )
         Task { await self.refreshUpdateHint() }
     }
 
@@ -399,6 +412,7 @@ final class MenuBarController: NSObject {
         let layoutChanged = resetPage
             || next.pageCoefficient != settings.pageCoefficient
             || next.areaExponent != settings.areaExponent
+        let styleChanged = next.treemapPalette != settings.treemapPalette || next.treemapColorMode != settings.treemapColorMode
         settings = next
         settingsStore.save(next)
         if updatesChanged {
@@ -417,9 +431,15 @@ final class MenuBarController: NSObject {
         }
         refreshMenu()
         treemap?.setAnimateTreemap(next.animateTreemap)
-        if layoutChanged {
+        if layoutChanged || styleChanged {
             treemap?.applyLayout(next, resetPage: resetPage)
         }
+    }
+
+    private func applyWatches(_ watches: [GroupWatch]) {
+        settingsStore.saveWatches(watches)
+        treemap?.setWatches(watches)
+        settingsWindow?.setWatches(watches)
     }
 
     @objc private func refreshNow() {

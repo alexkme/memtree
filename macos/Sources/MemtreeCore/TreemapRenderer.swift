@@ -311,14 +311,8 @@ public enum TreemapRenderer {
     public static let pngSize = CGSize(width: 800, height: 560)
 
     public static func color(for category: ProcessCategory) -> (CGFloat, CGFloat, CGFloat) {
-        switch category {
-        case .browser: return (0.90, 0.45, 0.18)
-        case .developer: return (0.42, 0.36, 0.78)
-        case .vm: return (0.12, 0.55, 0.58)
-        case .system: return (0.42, 0.45, 0.48)
-        case .app: return (0.22, 0.45, 0.78)
-        case .other: return (0.55, 0.48, 0.40)
-        }
+        let rgb = TreemapPalette.current.color(for: category)
+        return (rgb.r, rgb.g, rgb.b)
     }
 
     public static func draw(
@@ -327,7 +321,8 @@ public enum TreemapRenderer {
         canvas: CGSize,
         dark: Bool,
         labels: Bool = true,
-        bottomCornerRadius: CGFloat = 0
+        bottomCornerRadius: CGFloat = 0,
+        style: TreemapPaint = .classic
     ) {
         draw(
             tiles.map { TreemapFrame(tile: $0, opacity: 1) },
@@ -335,7 +330,8 @@ public enum TreemapRenderer {
             canvas: canvas,
             dark: dark,
             labels: labels,
-            bottomCornerRadius: bottomCornerRadius
+            bottomCornerRadius: bottomCornerRadius,
+            style: style
         )
     }
 
@@ -345,7 +341,8 @@ public enum TreemapRenderer {
         canvas: CGSize,
         dark: Bool,
         labels: Bool,
-        bottomCornerRadius: CGFloat = 0
+        bottomCornerRadius: CGFloat = 0,
+        style: TreemapPaint = .classic
     ) {
         let clipsBottom = bottomCornerRadius > 0.5
         if clipsBottom {
@@ -363,23 +360,31 @@ public enum TreemapRenderer {
             context.saveGState()
             let tileAlpha = CGFloat(min(1, max(0, frame.opacity)))
             context.setAlpha(tileAlpha)
-            let rgb = color(for: tile.category)
-            context.setFillColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
-            let paint = TreemapTileEdges.paintRect(tile: rect, canvas: canvas)
-            guard paint.width > 0.5, paint.height > 0.5 else {
+            let rgb = style.fill(category: tile.category, isOther: tile.isOther, id: tile.id)
+            context.setFillColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
+            let paintRect = TreemapTileEdges.paintRect(tile: rect, canvas: canvas)
+            guard paintRect.width > 0.5, paintRect.height > 0.5 else {
                 context.restoreGState()
                 continue
             }
-            context.fill(paint)
+            context.fill(paintRect)
             if labels {
                 if frame.usesPreparedLabel {
                     if let plan = frame.label {
                         context.setAlpha(tileAlpha * CGFloat(min(1, max(0, plan.opacity))))
-                        draw(plan, for: tile, in: rect, clip: paint, context: context)
+                        draw(plan, fill: rgb, in: rect, clip: paintRect, context: context)
                     }
                 } else {
-                    drawLabels(tile, in: rect, clip: paint, context: context)
+                    drawLabels(tile, fill: rgb, in: rect, clip: paintRect, context: context)
                 }
+            }
+            let outline = style.outline(for: tile.id)
+            if outline.lineWidth > 0 {
+                let ink = TreemapInk.forFill(rgb)
+                context.setAlpha(tileAlpha)
+                context.setStrokeColor(red: ink.r, green: ink.g, blue: ink.b, alpha: 1)
+                context.setLineWidth(outline.lineWidth)
+                context.stroke(paintRect.insetBy(dx: outline.lineWidth / 2, dy: outline.lineWidth / 2))
             }
             context.restoreGState()
         }
@@ -545,7 +550,7 @@ public enum TreemapRenderer {
         return best
     }
 
-    private static func drawLabels(_ tile: DrawTile, in rect: CGRect, clip: CGRect, context: CGContext) {
+    private static func drawLabels(_ tile: DrawTile, fill: TreemapRGB, in rect: CGRect, clip: CGRect, context: CGContext) {
         guard let plan = TreemapLabels.plan(
             name: tile.name,
             processCount: tile.processCount,
@@ -555,13 +560,12 @@ public enum TreemapRenderer {
             toValue: tile.valueText,
             progress: 1
         ) else { return }
-        draw(plan, for: tile, in: rect, clip: clip, context: context)
+        draw(plan, fill: fill, in: rect, clip: clip, context: context)
     }
 
-    private static func draw(_ plan: TreemapLabelPlan, for tile: DrawTile, in rect: CGRect, clip: CGRect, context: CGContext) {
-        let textColor: CGColor = tile.category == .other || tile.category == .system
-            ? CGColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1)
-            : CGColor(gray: 1, alpha: 1)
+    private static func draw(_ plan: TreemapLabelPlan, fill: TreemapRGB, in rect: CGRect, clip: CGRect, context: CGContext) {
+        let ink = TreemapInk.forFill(fill)
+        let textColor = CGColor(red: ink.r, green: ink.g, blue: ink.b, alpha: 1)
         let nameLine = line(plan.title, size: plan.nameSize, color: textColor)
         var nameAscent: CGFloat = 0
         var nameDescent: CGFloat = 0

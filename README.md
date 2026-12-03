@@ -141,7 +141,7 @@ memtree tree --min-mem 50M --sort cpu
 memtree --json tree --depth 2
 ```
 
-Start at login is toggled from the menu or Settings. It is registered only when you run `Memtree.app`. You may need to approve it once in System Settings.
+Start at login is toggled from the menu. It is registered only when you run `Memtree.app`. You may need to approve it once in System Settings.
 
 ## Menu bar
 
@@ -174,6 +174,8 @@ Esc closes the open search or filter first, then the process window. The mouse b
 Drag a column edge to resize the process list, or drag a header to reorder it. The widths and the order are restored next time. Double-click a header boundary to fit that column to its contents. The working directory is not a column. Right-click a row (or several selected rows) and choose Copy for the PID, name, path, full command line, or subtree. The subtree uses the same text as `memtree tree`.
 
 The info window adds an Origin section: working directory, the parent chain up to launchd (click a name to open that process), the responsible app, a launchd label when the parent is launchd (or Orphan when it has no label), the TTY, and listening ports. A value that cannot be read says Unavailable. Copy buttons next to the path, the arguments, and the working directory copy the whole value. Selecting text and pressing ⌘C copies the selection, and ⌘A selects it all.
+
+Settings has four tabs: General, Menu Bar, Treemap, and Updates. General has Show, Refresh, and the Buy Me a Coffee button at the bottom. Menu Bar has the icon. Updates has the daily check and Notify when available. Treemap keeps page size, the dynamic count, the area curve, the shortcut, and animation, and adds a palette and a color mode. Palettes are Current (the original category colors), Pastel, Vivid, CVD, Mono, and Dark. Category colors a tile by its kind. Distinct gives each group a stable color from that palette. The merged Other tile keeps the palette's Other color. Light and dark appearance change only the canvas. Tile text is white or dark from the tile's brightness. Right-click a group tile (not Other) to watch it, up to eight groups: a preset color and an outline of none, stroke, or thick. The list is on the Treemap tab. A watched group that would fall past the page stays on that page instead of folding into Other.
 
 Settings, Treemap, Shortcut records a global shortcut by pressing the keys. There is no shortcut until you set one, and Clear turns it off. It does the same thing as a left-click on the menu bar: bring the treemap to this desktop, close it when it is already in front, or switch to its desktop when it is fullscreen.
 
@@ -235,7 +237,7 @@ Maintainers: see [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Buy me a coffee
 
-If memtree helps, you can [buy me a coffee](https://buymeacoffee.com/alexkme).
+If memtree helps, you can [buy me a coffee](https://buymeacoffee.com/alexkme). The same link is the button at the bottom of Settings, General.
 
 ## License
 

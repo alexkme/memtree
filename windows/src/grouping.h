@@ -71,7 +71,11 @@ int unreadable_count(const std::vector<ProcessGroup>& groups);
 
 std::vector<ProcessGroup> group_processes(std::vector<ProcessRecord> records);
 std::vector<TreemapItem> items_from_groups(const std::vector<ProcessGroup>& groups, TreemapMode mode);
-std::vector<TreemapItem> page_items(const std::vector<TreemapItem>& items, int offset, int page_size = kTreemapPageSize);
+std::vector<TreemapItem> page_items(
+    const std::vector<TreemapItem>& items,
+    int offset,
+    int page_size = kTreemapPageSize,
+    const std::vector<std::wstring>& watched = {});
 std::wstring top_text(const std::vector<ProcessGroup>& groups, TreemapMode mode, int count = kTreemapPageSize);
 
 }  // namespace memtree

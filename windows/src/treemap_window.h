@@ -35,6 +35,7 @@ public:
     TreemapMode mode() const { return mode_; }
     void set_initial_size(int width, int height);
     void apply_layout(const AppSettings& settings, bool reset_page);
+    void set_watches(const std::vector<GroupWatch>& watches);
     double canvas_area() const;
     HWND hwnd() const { return hwnd_; }
 
@@ -42,6 +43,7 @@ public:
     std::function<void(bool)> on_visibility;
     std::function<void()> on_panels;
     std::function<void()> on_settings;
+    std::function<void(const std::vector<GroupWatch>&)> on_watches;
     std::function<void(int, int)> on_resized;
     std::function<void(double)> on_canvas;
     std::function<bool()> hits_tray;
@@ -76,6 +78,9 @@ private:
     std::wstring total_label() const;
     std::vector<TileVisual> layout_tiles();
     std::vector<TileVisual> current_frames() const;
+    Rgb tile_color(const TileVisual& tile) const;
+    WatchOutline tile_outline(const TileVisual& tile) const;
+    void show_watch_menu(const TileVisual& tile, int screen_x, int screen_y);
 
     HWND hwnd_ = nullptr;
     HINSTANCE instance_ = nullptr;
@@ -93,6 +98,9 @@ private:
     double page_coefficient_ = 0.04;
     double area_exponent_ = 0.85;
     bool animate_ = true;
+    std::string palette_id_ = "current";
+    ColorMode color_mode_ = ColorMode::Category;
+    std::vector<GroupWatch> watches_;
     double reported_area_ = -1;
     bool search_ = false;
     std::wstring filter_;

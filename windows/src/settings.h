@@ -1,9 +1,12 @@
 #pragma once
 
+#include "treemap_style.h"
+
 #include <windows.h>
 
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace memtree {
 
@@ -20,6 +23,8 @@ struct AppSettings {
     bool check_for_updates = true;
     bool notify_when_available = true;
     bool animate_treemap = true;
+    std::wstring treemap_palette = L"current";
+    std::wstring treemap_color_mode = L"category";
 };
 
 // Same bit layout as HotKeyModifiers: command, option, control, shift.
@@ -63,6 +68,8 @@ std::wstring resolve_menu_icon(const std::wstring& id);
 AppSettings normalize_settings(AppSettings settings);
 AppSettings load_settings();
 void save_settings(const AppSettings& settings);
+std::vector<GroupWatch> load_watches();
+void save_watches(const std::vector<GroupWatch>& watches);
 
 std::optional<HotKeyCombo> load_hotkey();
 void save_hotkey(const std::optional<HotKeyCombo>& combo);

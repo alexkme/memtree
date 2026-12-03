@@ -16,6 +16,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private let burstButton = NSButton()
     private var burstEnabled = false
     var onShowSettings: (() -> Void)?
+    var onWatches: (([GroupWatch]) -> Void)?
     private let searchPanel = NSView()
     private let searchBox = SearchChrome()
     private let searchField = NSSearchField()
@@ -64,6 +65,8 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     var onCanvasArea: ((Double) -> Void)?
     private var areaExponent = TreemapScale.exponent
     private var animateTreemap = true
+    private var watches: [GroupWatch] = []
+    private var paint = TreemapPaint.classic
     private var loading = false
     private var animateNextRefresh = true
     private var closed = false
@@ -178,6 +181,9 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         }
         canvas.onHover = { [weak self] tile, point in self?.showHover(tile, at: point) }
         canvas.onCanvasResize = { [weak self] in self?.resizePageIfNeeded() }
+        canvas.onRightClick = { [weak self] tile, event in
+            self?.showWatchMenu(for: tile, event: event)
+        }
         canvas.onPointerDown = { [weak self] point in
             guard let self, !self.searchPanel.isHidden else { return false }
             if let host = self.searchPanel.superview,
@@ -416,8 +422,18 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         )
     }
 
+    func setWatches(_ watches: [GroupWatch]) {
+        self.watches = watches
+        paint.watches = watches
+        canvas.paint = paint
+        redraw()
+    }
+
     func applyLayout(_ settings: AppSettings, resetPage: Bool) {
         animateTreemap = settings.animateTreemap
+        paint.palette = TreemapPalette.resolved(settings.treemapPalette)
+        paint.mode = TreemapColorMode.resolved(settings.treemapColorMode)
+        canvas.paint = paint
         areaExponent = TreemapScale.clamped(settings.areaExponent)
         dynamicPageCount = settings.dynamicPageCount
         pageCoefficient = TreemapCount.clampedCoefficient(settings.pageCoefficient)
@@ -447,6 +463,96 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         syncingPage = true
         redraw()
         syncingPage = false
+    }
+
+    private func showWatchMenu(for tile: DrawTile, event: NSEvent) {
+        guard !tile.isOther, tile.id != "other" else { return }
+        let existing = watches.first { $0.id == tile.id }
+        let menu = NSMenu()
+        if existing == nil {
+            menu.addItem(watchItem(
+                title: "Watch",
+                id: tile.id,
+                name: tile.name,
+                color: GroupWatchPreset.noneID,
+                outline: WatchOutline.stroke.rawValue,
+                checked: false
+            ))
+        }
+        let color = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
+        let colorMenu = NSMenu()
+        colorMenu.addItem(watchItem(title: "None", id: tile.id, name: tile.name, color: GroupWatchPreset.noneID, outline: nil, checked: existing?.color == GroupWatchPreset.noneID))
+        for preset in GroupWatchPreset.all {
+            colorMenu.addItem(watchItem(
+                title: preset.label,
+                id: tile.id,
+                name: tile.name,
+                color: preset.id,
+                outline: nil,
+                checked: existing?.color == preset.id
+            ))
+        }
+        color.submenu = colorMenu
+        menu.addItem(color)
+        let outline = NSMenuItem(title: "Outline", action: nil, keyEquivalent: "")
+        let outlineMenu = NSMenu()
+        for choice in [WatchOutline.none, .stroke, .thick] {
+            outlineMenu.addItem(watchItem(
+                title: choice.rawValue.prefix(1).uppercased() + choice.rawValue.dropFirst(),
+                id: tile.id,
+                name: tile.name,
+                color: nil,
+                outline: choice.rawValue,
+                checked: existing?.outline == choice.rawValue
+            ))
+        }
+        outline.submenu = outlineMenu
+        menu.addItem(outline)
+        if existing != nil {
+            menu.addItem(.separator())
+            let remove = watchItem(title: "Remove", id: tile.id, name: tile.name, color: nil, outline: nil, checked: false)
+            (remove.representedObject as? WatchCommand)?.remove = true
+            menu.addItem(remove)
+        }
+        NSMenu.popUpContextMenu(menu, with: event, for: canvas)
+    }
+
+    private func watchItem(
+        title: String,
+        id: String,
+        name: String,
+        color: String?,
+        outline: String?,
+        checked: Bool
+    ) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(applyWatchMenu(_:)), keyEquivalent: "")
+        item.target = self
+        item.state = checked ? .on : .off
+        item.representedObject = WatchCommand(id: id, name: name, color: color, outline: outline)
+        return item
+    }
+
+    @objc private func applyWatchMenu(_ sender: NSMenuItem) {
+        guard let command = sender.representedObject as? WatchCommand else { return }
+        var next = watches
+        if command.remove {
+            _ = GroupWatchList.remove(&next, id: command.id)
+            onWatches?(next)
+            return
+        }
+        let result = GroupWatchList.upsert(&next, id: command.id, name: command.name, color: command.color, outline: command.outline)
+        if result == .full {
+            let alert = NSAlert()
+            alert.messageText = "Watch list is full"
+            alert.informativeText = GroupWatchList.fullMessage
+            if let window {
+                alert.beginSheetModal(for: window)
+            } else {
+                alert.runModal()
+            }
+            return
+        }
+        onWatches?(next)
     }
 
     @objc private func showSettings() {
@@ -890,7 +996,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
 
     private func redraw(motion: TreemapMotion.Kind? = nil, anchor: TreemapRect? = nil) {
         let items = TreemapPaging.items(groups: groups, mode: mode)
-        let page = TreemapPaging.page(items: items, offset: offset, pageSize: pageSize)
+        let page = currentPage(items)
         if page.isEmpty, offset > 0 {
             nav.retreatFromEmpty()
             redraw()
@@ -967,9 +1073,13 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         pageMatch(tile)?.value ?? 0
     }
 
+    private func currentPage(_ items: [TreemapItem]) -> [TreemapItem] {
+        TreemapPaging.page(items: items, offset: offset, pageSize: pageSize, watched: Set(watches.map(\.id)))
+    }
+
     private func pageMatch(_ tile: DrawTile) -> TreemapItem? {
         let items = TreemapPaging.items(groups: groups, mode: mode)
-        return TreemapPaging.page(items: items, offset: offset, pageSize: pageSize).first { $0.id == tile.id }
+        return currentPage(items).first { $0.id == tile.id }
     }
 
     private func rebuildCrumbs() {
@@ -1500,11 +1610,28 @@ final class BackMouseWindow: NSWindow {
     }
 }
 
+private final class WatchCommand: NSObject {
+    let id: String
+    let name: String
+    let color: String?
+    let outline: String?
+    var remove = false
+
+    init(id: String, name: String, color: String?, outline: String?) {
+        self.id = id
+        self.name = name
+        self.color = color
+        self.outline = outline
+    }
+}
+
 final class TreemapCanvasView: NSView {
     var onSelectOther: (() -> Void)?
     var onSelectGroup: ((String) -> Void)?
     var onHover: ((DrawTile?, NSPoint?) -> Void)?
     var onPointerDown: ((NSPoint) -> Bool)?
+    var onRightClick: ((DrawTile, NSEvent) -> Void)?
+    var paint = TreemapPaint.classic
     var onCanvasResize: (() -> Void)?
     private var lastCanvasSize: CGSize = .zero
     private var page: [TreemapItem] = []
@@ -1705,7 +1832,8 @@ final class TreemapCanvasView: NSView {
                 canvas: bounds.size,
                 dark: dark,
                 labels: true,
-                bottomCornerRadius: bottomCornerRadius()
+                bottomCornerRadius: bottomCornerRadius(),
+                style: paint
             )
             painted = frames.filter { $0.opacity > 0.05 }.map(\.tile)
         } else {
@@ -1714,7 +1842,8 @@ final class TreemapCanvasView: NSView {
                 in: context,
                 canvas: bounds.size,
                 dark: dark,
-                bottomCornerRadius: bottomCornerRadius()
+                bottomCornerRadius: bottomCornerRadius(),
+                style: paint
             )
             painted = tiles
         }
@@ -1772,6 +1901,11 @@ final class TreemapCanvasView: NSView {
 
     override func mouseExited(with event: NSEvent) {
         setHovered(nil, screenPoint: nil)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let tile = tile(at: convert(event.locationInWindow, from: nil)), !tile.isOther, tile.id != "other" else { return }
+        onRightClick?(tile, event)
     }
 
     override func mouseDown(with event: NSEvent) {

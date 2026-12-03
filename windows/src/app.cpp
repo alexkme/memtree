@@ -145,6 +145,7 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     treemap_.on_visibility = [this](bool) { note_ui(); };
     treemap_.on_panels = [this]() { note_ui(); };
     treemap_.on_settings = [this]() { show_settings(); };
+    treemap_.on_watches = [this](const std::vector<GroupWatch>& next) { apply_watches(next); };
     treemap_.on_resized = [this](int width, int height) { save_size(width, height); };
     treemap_.on_canvas = [this](double area) {
         if (settings_window_.visible()) {
@@ -155,8 +156,10 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     treemap_.is_companion = [this](HWND other) {
         return other == settings_window_.hwnd() || (settings_window_.hwnd() != nullptr && IsChild(settings_window_.hwnd(), other));
     };
+    treemap_.set_watches(watches_);
     treemap_.apply_layout(settings_, true);
     settings_window_.on_change = [this](const AppSettings& next) { apply_settings(next); };
+    settings_window_.on_watches = [this](const std::vector<GroupWatch>& next) { apply_watches(next); };
     settings_window_.on_hotkey = [this](const std::optional<HotKeyCombo>& combo) { apply_hotkey(combo); };
     settings_window_.on_startup = [this](bool enabled) { return set_startup(enabled); };
     settings_window_.on_closed = [this]() { note_ui(); };
@@ -730,6 +733,7 @@ bool App::cursor_on_tray() const {
 
 void App::load_state() {
     settings_ = load_settings();
+    watches_ = load_watches();
     hotkey_ = load_hotkey();
     const UpdateRecord record = load_update_record();
     if (settings_.check_for_updates && newer_than_installed(record.latest)) {
@@ -755,6 +759,7 @@ void App::apply_settings(const AppSettings& incoming) {
     const bool reset_page = next.page_size != settings_.page_size || next.dynamic_page_count != settings_.dynamic_page_count;
     const bool layout_changed = reset_page || next.page_coefficient != settings_.page_coefficient || next.area_exponent != settings_.area_exponent
         || next.animate_treemap != settings_.animate_treemap;
+    const bool style_changed = next.treemap_palette != settings_.treemap_palette || next.treemap_color_mode != settings_.treemap_color_mode;
     const bool tray_changed = next.show_cpu != settings_.show_cpu || next.show_menu_icon != settings_.show_menu_icon || next.menu_icon != settings_.menu_icon;
     settings_ = next;
     save_settings(settings_);
@@ -782,9 +787,16 @@ void App::apply_settings(const AppSettings& incoming) {
     } else if (checks_turned_on && next.notify_when_available) {
         deliver_update_notice(UpdateNoticeOccasion::Launch);
     }
-    if (layout_changed) {
+    if (layout_changed || style_changed) {
         treemap_.apply_layout(settings_, reset_page);
     }
+}
+
+void App::apply_watches(const std::vector<GroupWatch>& next) {
+    watches_ = next;
+    save_watches(watches_);
+    treemap_.set_watches(watches_);
+    settings_window_.set_watches(watches_);
 }
 
 void App::apply_hotkey(const std::optional<HotKeyCombo>& combo) {
@@ -953,6 +965,7 @@ void App::show_settings() {
     state.hotkey_conflict = hotkey_conflict_;
     state.startup = autostart_installed();
     state.canvas_area = treemap_.canvas_area();
+    state.watches = watches_;
     settings_window_.show(instance_, treemap_.visible() ? treemap_.hwnd() : hwnd_, state);
 }
 

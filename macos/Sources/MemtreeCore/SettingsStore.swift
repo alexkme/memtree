@@ -14,6 +14,8 @@ public struct AppSettings: Equatable, Sendable {
     public var notifyWhenAvailable: Bool
     /// Drill, back, and refresh. Reduce Motion turns the move off without changing this.
     public var animateTreemap: Bool
+    public var treemapPalette: String
+    public var treemapColorMode: String
 
     public static let `default` = AppSettings(
         showCPU: false,
@@ -26,7 +28,9 @@ public struct AppSettings: Equatable, Sendable {
         pageCoefficient: TreemapCount.coefficient,
         checkForUpdates: true,
         notifyWhenAvailable: true,
-        animateTreemap: true
+        animateTreemap: true,
+        treemapPalette: TreemapPalette.current.id,
+        treemapColorMode: TreemapColorMode.category.rawValue
     )
 
     public init(
@@ -40,7 +44,9 @@ public struct AppSettings: Equatable, Sendable {
         pageCoefficient: Double = TreemapCount.coefficient,
         checkForUpdates: Bool = true,
         notifyWhenAvailable: Bool = true,
-        animateTreemap: Bool = true
+        animateTreemap: Bool = true,
+        treemapPalette: String = TreemapPalette.current.id,
+        treemapColorMode: String = TreemapColorMode.category.rawValue
     ) {
         self.showCPU = showCPU
         self.refreshSeconds = refreshSeconds
@@ -53,6 +59,8 @@ public struct AppSettings: Equatable, Sendable {
         self.checkForUpdates = checkForUpdates
         self.notifyWhenAvailable = notifyWhenAvailable
         self.animateTreemap = animateTreemap
+        self.treemapPalette = treemapPalette
+        self.treemapColorMode = treemapColorMode
     }
 
     public static func normalized(
@@ -66,7 +74,9 @@ public struct AppSettings: Equatable, Sendable {
         pageCoefficient: Double = TreemapCount.coefficient,
         checkForUpdates: Bool = true,
         notifyWhenAvailable: Bool = true,
-        animateTreemap: Bool = true
+        animateTreemap: Bool = true,
+        treemapPalette: String = TreemapPalette.current.id,
+        treemapColorMode: String = TreemapColorMode.category.rawValue
     ) -> AppSettings {
         let seconds = [5, 8, 10].contains(refreshSeconds) ? refreshSeconds : 8
         return AppSettings(
@@ -80,7 +90,9 @@ public struct AppSettings: Equatable, Sendable {
             pageCoefficient: TreemapCount.clampedCoefficient(pageCoefficient),
             checkForUpdates: checkForUpdates,
             notifyWhenAvailable: notifyWhenAvailable,
-            animateTreemap: animateTreemap
+            animateTreemap: animateTreemap,
+            treemapPalette: TreemapPalette.resolved(treemapPalette).id,
+            treemapColorMode: TreemapColorMode.resolved(treemapColorMode).rawValue
         )
     }
 }
@@ -98,6 +110,9 @@ public final class SettingsStore: @unchecked Sendable {
     private let updatesKey = "checkForUpdates"
     private let notifyKey = "notifyWhenAvailable"
     private let animateKey = "animateTreemap"
+    private let paletteKey = "treemapPalette"
+    private let colorModeKey = "treemapColorMode"
+    private let watchKey = "groupWatches"
     private let hotKeyCodeKey = "treemapHotKeyCode"
     private let hotKeyModifiersKey = "treemapHotKeyModifiers"
 
@@ -117,6 +132,8 @@ public final class SettingsStore: @unchecked Sendable {
         let updates = defaults.object(forKey: updatesKey) as? Bool ?? true
         let notify = defaults.object(forKey: notifyKey) as? Bool ?? true
         let animate = defaults.object(forKey: animateKey) as? Bool ?? true
+        let palette = defaults.string(forKey: paletteKey) ?? TreemapPalette.current.id
+        let colorMode = defaults.string(forKey: colorModeKey) ?? TreemapColorMode.category.rawValue
         return AppSettings.normalized(
             showCPU: showCPU,
             refreshSeconds: refresh,
@@ -128,8 +145,18 @@ public final class SettingsStore: @unchecked Sendable {
             pageCoefficient: coefficient,
             checkForUpdates: updates,
             notifyWhenAvailable: notify,
-            animateTreemap: animate
+            animateTreemap: animate,
+            treemapPalette: palette,
+            treemapColorMode: colorMode
         )
+    }
+
+    public func loadWatches() -> [GroupWatch] {
+        GroupWatchList.decode(defaults.array(forKey: watchKey))
+    }
+
+    public func saveWatches(_ list: [GroupWatch]) {
+        defaults.set(GroupWatchList.encode(list), forKey: watchKey)
     }
 
     public func save(_ settings: AppSettings) {
@@ -144,7 +171,9 @@ public final class SettingsStore: @unchecked Sendable {
             pageCoefficient: settings.pageCoefficient,
             checkForUpdates: settings.checkForUpdates,
             notifyWhenAvailable: settings.notifyWhenAvailable,
-            animateTreemap: settings.animateTreemap
+            animateTreemap: settings.animateTreemap,
+            treemapPalette: settings.treemapPalette,
+            treemapColorMode: settings.treemapColorMode
         )
         defaults.set(normalized.showCPU, forKey: showCPUKey)
         defaults.set(normalized.refreshSeconds, forKey: refreshKey)
@@ -157,6 +186,8 @@ public final class SettingsStore: @unchecked Sendable {
         defaults.set(normalized.checkForUpdates, forKey: updatesKey)
         defaults.set(normalized.notifyWhenAvailable, forKey: notifyKey)
         defaults.set(normalized.animateTreemap, forKey: animateKey)
+        defaults.set(normalized.treemapPalette, forKey: paletteKey)
+        defaults.set(normalized.treemapColorMode, forKey: colorModeKey)
     }
 
     /// Nil when the user has not chosen a shortcut, or has cleared it.

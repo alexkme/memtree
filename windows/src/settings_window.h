@@ -18,6 +18,7 @@ public:
         bool hotkey_conflict = false;
         bool startup = false;
         double canvas_area = 0;
+        std::vector<GroupWatch> watches;
     };
 
     SettingsWindow();
@@ -30,6 +31,7 @@ public:
     void set_canvas_area(double area);
     void set_hotkey_conflict(bool conflict);
     void set_startup(bool enabled);
+    void set_watches(const std::vector<GroupWatch>& watches);
     void destroy();
     bool visible() const;
     HWND hwnd() const { return hwnd_; }
@@ -38,6 +40,7 @@ public:
     std::function<void(const std::optional<HotKeyCombo>&)> on_hotkey;
     std::function<bool(bool)> on_startup;
     std::function<void()> on_closed;
+    std::function<void(const std::vector<GroupWatch>&)> on_watches;
 
 private:
     enum Control : int {
@@ -57,6 +60,11 @@ private:
         kNotify,
         kStartup,
         kCoffee,
+        kTab,
+        kPalette,
+        kColorMode,
+        kWatchColor,
+        kWatchDelete,
     };
 
     struct Gfx;
@@ -87,6 +95,9 @@ private:
     void clamp_scroll();
     void reveal_focus();
     float scale() const;
+    float viewport() const;
+    void set_tab(int tab);
+    void choose_watch_color(int index);
     bool enabled(Control control) const;
     std::wstring preview_text() const;
 
@@ -99,6 +110,8 @@ private:
     bool hotkey_conflict_ = false;
     bool startup_ = false;
     double canvas_area_ = 0;
+    std::vector<GroupWatch> watches_;
+    int tab_ = 0;
     float scroll_ = 0;
     Control focus_ = kNone;
     int focus_index_ = 0;

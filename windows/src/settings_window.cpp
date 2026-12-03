@@ -1,6 +1,7 @@
 #include "settings_window.h"
 
 #include "com_ptr.h"
+#include "format.h"
 #include "glyphs.h"
 #include "resource.h"
 #include "window_chrome.h"
@@ -28,6 +29,8 @@ constexpr float kMargin = 20.f;
 constexpr float kLabelW = 72.f;
 constexpr float kControlX = kMargin + kLabelW + 12.f;
 constexpr float kNoteW = 320.f;
+constexpr float kTabH = 36.f;
+constexpr wchar_t kWatchEmpty[] = L"No watched groups. Right-click a treemap tile.";
 
 constexpr wchar_t kAreaNote[] =
     L"Shown sizes and percents stay the same. Lower values shrink large tiles and grow small ones.";
@@ -114,6 +117,12 @@ struct SettingsWindow::Gfx {
     D2D1_RECT_F shortcut{};
     D2D1_RECT_F clear{};
     D2D1_RECT_F coffee_button{};
+    D2D1_RECT_F tabs[4]{};
+    D2D1_RECT_F palette[6]{};
+    D2D1_RECT_F color_mode[2]{};
+    D2D1_RECT_F watch_color[8]{};
+    D2D1_RECT_F watch_delete[8]{};
+    int watch_rows = 0;
     D2D1_RECT_F thumb{};
     float content_height = 0;
     float view_w = kWidth;
@@ -135,6 +144,13 @@ SettingsWindow::~SettingsWindow() {
 
 bool SettingsWindow::visible() const {
     return hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE;
+}
+
+float SettingsWindow::viewport() const {
+    if (!gfx_) {
+        return 1.f;
+    }
+    return std::max(1.f, gfx_->view_h - kTabH);
 }
 
 float SettingsWindow::scale() const {
@@ -391,70 +407,113 @@ void SettingsWindow::layout() {
     const wchar_t* show_labels[] = {L"Memory", L"Memory + CPU"};
     const wchar_t* refresh_labels[] = {L"5s", L"8s", L"10s"};
     const wchar_t* tile_labels[] = {L"20", L"40", L"60", L"80", L"100"};
+    const wchar_t* mode_labels[] = {L"Category", L"Distinct"};
+    const float tab_w = gfx_->view_w / 4.f;
+    for (int index = 0; index < 4; ++index) {
+        gfx_->tabs[index] = D2D1::RectF(tab_w * static_cast<float>(index), 0.f, tab_w * static_cast<float>(index + 1), kTabH);
+    }
+    auto clear = [](D2D1_RECT_F& rect) { rect = {}; };
+    for (D2D1_RECT_F& rect : gfx_->show) clear(rect);
+    for (D2D1_RECT_F& rect : gfx_->refresh) clear(rect);
+    for (D2D1_RECT_F& rect : gfx_->tiles) clear(rect);
+    for (D2D1_RECT_F& rect : gfx_->icons) clear(rect);
+    for (D2D1_RECT_F& rect : gfx_->palette) clear(rect);
+    for (D2D1_RECT_F& rect : gfx_->color_mode) clear(rect);
+    for (D2D1_RECT_F& rect : gfx_->watch_color) clear(rect);
+    for (D2D1_RECT_F& rect : gfx_->watch_delete) clear(rect);
+    clear(gfx_->icon_toggle);
+    clear(gfx_->dynamic);
+    clear(gfx_->factor);
+    clear(gfx_->area);
+    clear(gfx_->factor_value);
+    clear(gfx_->area_value);
+    clear(gfx_->shortcut);
+    clear(gfx_->clear);
+    clear(gfx_->animation);
+    clear(gfx_->updates);
+    clear(gfx_->notify);
+    clear(gfx_->startup);
+    clear(gfx_->coffee_button);
+    gfx_->watch_rows = 0;
 
-    float y = 18.f;
-    y += 22.f;
-    y += 8.f;
-    segments(gfx_->show, 2, show_labels, y, 26.f);
-    y += 26.f + 10.f;
-    segments(gfx_->refresh, 3, refresh_labels, y, 26.f);
-    y += 26.f + 10.f;
-    gfx_->icon_toggle = D2D1::RectF(kControlX, y, kControlX + 120.f, y + 24.f);
-    y += 24.f + 8.f;
-    for (int index = 0; index < 12; ++index) {
-        const int column = index % 6;
-        const int row = index / 6;
-        const float left = kControlX + static_cast<float>(column) * 40.f;
-        const float top = y + static_cast<float>(row) * 30.f;
-        gfx_->icons[index] = D2D1::RectF(left, top, left + 36.f, top + 26.f);
+    float y = 16.f;
+    if (tab_ == 0) {
+        segments(gfx_->show, 2, show_labels, y, 26.f);
+        y += 26.f + 10.f;
+        segments(gfx_->refresh, 3, refresh_labels, y, 26.f);
+        y += 26.f + 16.f;
+        gfx_->startup = D2D1::RectF(kControlX, y, kControlX + 180.f, y + 24.f);
+        y += 24.f + 4.f;
+        y += gfx_->note_login + 40.f;
+        const float coffee_w = 188.f;
+        const float coffee_h = gfx_->coffee ? gfx_->coffee_height : 40.f;
+        gfx_->coffee_height = coffee_h;
+        const float coffee_x = (kWidth - coffee_w) / 2.f;
+        gfx_->coffee_button = D2D1::RectF(coffee_x, y, coffee_x + coffee_w, y + coffee_h);
+        y += coffee_h + 18.f;
+    } else if (tab_ == 1) {
+        gfx_->icon_toggle = D2D1::RectF(kControlX, y, kControlX + 120.f, y + 24.f);
+        y += 24.f + 8.f;
+        for (int index = 0; index < 12; ++index) {
+            const int column = index % 6;
+            const int row = index / 6;
+            const float left = kControlX + static_cast<float>(column) * 40.f;
+            const float top = y + static_cast<float>(row) * 30.f;
+            gfx_->icons[index] = D2D1::RectF(left, top, left + 36.f, top + 26.f);
+        }
+        y += 60.f + 16.f;
+    } else if (tab_ == 2) {
+        segments(gfx_->tiles, 5, tile_labels, y, 26.f);
+        y += 26.f + 10.f;
+        gfx_->dynamic = D2D1::RectF(kControlX, y, kControlX + 180.f, y + 24.f);
+        y += 24.f + 10.f;
+        gfx_->factor = D2D1::RectF(kControlX, y, kControlX + 220.f, y + 26.f);
+        gfx_->factor_value = D2D1::RectF(kControlX + 228.f, y, kControlX + 284.f, y + 26.f);
+        y += 26.f + 4.f;
+        y += 20.f + 8.f;
+        gfx_->area = D2D1::RectF(kControlX, y, kControlX + 220.f, y + 26.f);
+        gfx_->area_value = D2D1::RectF(kControlX + 228.f, y, kControlX + 284.f, y + 26.f);
+        y += 26.f + 4.f;
+        y += gfx_->note_area + 10.f;
+        gfx_->shortcut = D2D1::RectF(kControlX, y, kControlX + 168.f, y + 26.f);
+        const float clear_w = std::max(52.f, text_width(gfx_->write.get(), gfx_->button.get(), L"Clear") + 18.f);
+        gfx_->clear = D2D1::RectF(gfx_->shortcut.right + 8.f, y, gfx_->shortcut.right + 8.f + clear_w, y + 26.f);
+        y += 26.f + 4.f;
+        if (hotkey_conflict_) {
+            y += 18.f;
+        }
+        y += gfx_->note_shortcut + 10.f;
+        gfx_->animation = D2D1::RectF(kControlX, y, kControlX + 80.f, y + 24.f);
+        y += 24.f + 4.f;
+        y += gfx_->note_animation + 12.f;
+        const float palette_w = 56.f;
+        for (int index = 0; index < 6; ++index) {
+            const float left = kControlX + palette_w * static_cast<float>(index);
+            gfx_->palette[index] = D2D1::RectF(left, y, left + palette_w, y + 26.f);
+        }
+        y += 26.f + 10.f;
+        segments(gfx_->color_mode, 2, mode_labels, y, 26.f);
+        y += 26.f + 28.f;
+        gfx_->watch_rows = std::min(8, static_cast<int>(watches_.size()));
+        if (gfx_->watch_rows == 0) {
+            y += 36.f;
+        }
+        for (int index = 0; index < gfx_->watch_rows; ++index) {
+            gfx_->watch_color[index] = D2D1::RectF(kControlX + 160.f, y, kControlX + 250.f, y + 24.f);
+            gfx_->watch_delete[index] = D2D1::RectF(kControlX + 258.f, y, kControlX + 320.f, y + 24.f);
+            y += 28.f;
+        }
+        if (gfx_->watch_rows >= kWatchLimit) {
+            y += 36.f;
+        }
+        y += 12.f;
+    } else {
+        gfx_->updates = D2D1::RectF(kControlX, y, kControlX + 160.f, y + 24.f);
+        y += 24.f + 4.f;
+        y += gfx_->note_updates + 8.f;
+        gfx_->notify = D2D1::RectF(kControlX, y, kControlX + 240.f, y + 24.f);
+        y += 24.f + 16.f;
     }
-    y += 60.f + 12.f;
-    y += 12.f;
-    y += 22.f + 8.f;
-    segments(gfx_->tiles, 5, tile_labels, y, 26.f);
-    y += 26.f + 10.f;
-    gfx_->dynamic = D2D1::RectF(kControlX, y, kControlX + 180.f, y + 24.f);
-    y += 24.f + 10.f;
-    gfx_->factor = D2D1::RectF(kControlX, y, kControlX + 220.f, y + 26.f);
-    gfx_->factor_value = D2D1::RectF(kControlX + 228.f, y, kControlX + 284.f, y + 26.f);
-    y += 26.f + 4.f;
-    y += 20.f + 8.f;
-    gfx_->area = D2D1::RectF(kControlX, y, kControlX + 220.f, y + 26.f);
-    gfx_->area_value = D2D1::RectF(kControlX + 228.f, y, kControlX + 284.f, y + 26.f);
-    y += 26.f + 4.f;
-    y += gfx_->note_area + 10.f;
-    gfx_->shortcut = D2D1::RectF(kControlX, y, kControlX + 168.f, y + 26.f);
-    const float clear_w = std::max(52.f, text_width(gfx_->write.get(), gfx_->button.get(), L"Clear") + 18.f);
-    gfx_->clear = D2D1::RectF(gfx_->shortcut.right + 8.f, y, gfx_->shortcut.right + 8.f + clear_w, y + 26.f);
-    y += 26.f + 4.f;
-    if (hotkey_conflict_) {
-        y += 18.f;
-    }
-    y += gfx_->note_shortcut + 10.f;
-    gfx_->animation = D2D1::RectF(kControlX, y, kControlX + 80.f, y + 24.f);
-    y += 24.f + 4.f;
-    y += gfx_->note_animation + 12.f;
-    y += 12.f;
-    y += 22.f + 8.f;
-    gfx_->updates = D2D1::RectF(kControlX, y, kControlX + 160.f, y + 24.f);
-    y += 24.f + 4.f;
-    y += gfx_->note_updates + 8.f;
-    gfx_->notify = D2D1::RectF(kControlX, y, kControlX + 240.f, y + 24.f);
-    y += 24.f + 12.f;
-    y += 12.f;
-    y += 22.f + 8.f;
-    gfx_->startup = D2D1::RectF(kControlX, y, kControlX + 180.f, y + 24.f);
-    y += 24.f + 4.f;
-    y += gfx_->note_login + 16.f;
-    y += 12.f;
-    y += 18.f;
-    y += 12.f;
-    const float coffee_w = 188.f;
-    const float coffee_h = gfx_->coffee ? gfx_->coffee_height : 40.f;
-    gfx_->coffee_height = coffee_h;
-    const float coffee_x = (kWidth - coffee_w) / 2.f;
-    gfx_->coffee_button = D2D1::RectF(coffee_x, y, coffee_x + coffee_w, y + coffee_h);
-    y += coffee_h + 18.f;
     gfx_->content_height = y;
     clamp_scroll();
 }
@@ -464,17 +523,18 @@ void SettingsWindow::clamp_scroll() {
         scroll_ = 0;
         return;
     }
-    const float max_scroll = std::max(0.f, gfx_->content_height - gfx_->view_h);
+    const float view = viewport();
+    const float max_scroll = std::max(0.f, gfx_->content_height - view);
     scroll_ = std::min(max_scroll, std::max(0.f, scroll_));
     gfx_->scrollbar = max_scroll > 1.f;
     if (!gfx_->scrollbar) {
         gfx_->thumb = {};
         return;
     }
-    const float track_h = std::max(1.f, gfx_->view_h - 8.f);
-    const float thumb_h = std::max(28.f, track_h * gfx_->view_h / gfx_->content_height);
+    const float track_h = std::max(1.f, view - 8.f);
+    const float thumb_h = std::max(28.f, track_h * view / std::max(view, gfx_->content_height));
     const float travel = std::max(1.f, track_h - thumb_h);
-    const float top = 4.f + (scroll_ / max_scroll) * travel;
+    const float top = kTabH + 4.f + (scroll_ / max_scroll) * travel;
     gfx_->thumb = D2D1::RectF(gfx_->view_w - 10.f, top, gfx_->view_w - 4.f, top + thumb_h);
 }
 
@@ -489,7 +549,7 @@ void SettingsWindow::fit_window(UINT dpi, bool place, HWND anchor) {
         return;
     }
     const int client_w = MulDiv(static_cast<int>(kWidth), static_cast<int>(dpi), 96);
-    int client_h = MulDiv(static_cast<int>(std::ceil(gfx_->content_height)), static_cast<int>(dpi), 96);
+    int client_h = MulDiv(static_cast<int>(std::ceil(gfx_->content_height + kTabH)), static_cast<int>(dpi), 96);
     HMONITOR monitor = nullptr;
     if (anchor != nullptr) {
         monitor = MonitorFromWindow(anchor, MONITOR_DEFAULTTONEAREST);
@@ -553,6 +613,7 @@ void SettingsWindow::show(HINSTANCE instance, HWND anchor, const State& state) {
     hotkey_conflict_ = state.hotkey_conflict;
     startup_ = state.startup;
     canvas_area_ = state.canvas_area;
+    watches_ = state.watches;
     recording_ = false;
     applying_ = false;
     const bool was_visible = visible();
@@ -599,6 +660,68 @@ void SettingsWindow::set_hotkey_conflict(bool conflict) {
 void SettingsWindow::set_startup(bool enabled) {
     startup_ = enabled;
     invalidate();
+}
+
+void SettingsWindow::set_watches(const std::vector<GroupWatch>& watches) {
+    watches_ = watches;
+    if (visible() && tab_ == 2) {
+        layout();
+        invalidate();
+    }
+}
+
+void SettingsWindow::set_tab(int tab) {
+    tab_ = std::clamp(tab, 0, 3);
+    scroll_ = 0;
+    focus_ = kNone;
+    recording_ = false;
+    if (!visible()) {
+        return;
+    }
+    layout();
+    UINT dpi = hwnd_ != nullptr ? GetDpiForWindow(hwnd_) : 96;
+    fit_window(dpi == 0 ? 96 : dpi, false, nullptr);
+    invalidate();
+}
+
+void SettingsWindow::choose_watch_color(int index) {
+    if (index < 0 || index >= 8 || index >= static_cast<int>(watches_.size()) || hwnd_ == nullptr || !gfx_) {
+        return;
+    }
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING | (watches_[static_cast<std::size_t>(index)].color == "none" ? MF_CHECKED : 0), 1, L"None");
+    int preset_count = 0;
+    const WatchPreset* presets = watch_presets(preset_count);
+    for (int preset = 0; preset < preset_count; ++preset) {
+        UINT flags = MF_STRING;
+        if (watches_[static_cast<std::size_t>(index)].color == presets[preset].id) {
+            flags |= MF_CHECKED;
+        }
+        const std::wstring label = from_utf8(presets[preset].label);
+        AppendMenuW(menu, flags, static_cast<UINT_PTR>(2 + preset), label.c_str());
+    }
+    POINT origin{0, 0};
+    ClientToScreen(hwnd_, &origin);
+    const float dip = scale();
+    const D2D1_RECT_F box = gfx_ ? gfx_->watch_color[index] : D2D1::RectF();
+    const int x = origin.x + static_cast<int>(box.left * dip);
+    const int y = origin.y + static_cast<int>((box.bottom + kTabH - scroll_) * dip);
+    const int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, x, y, 0, hwnd_, nullptr);
+    DestroyMenu(menu);
+    if (command == 0) {
+        return;
+    }
+    std::vector<GroupWatch> next = watches_;
+    if (command == 1) {
+        next[static_cast<std::size_t>(index)].color = "none";
+    } else if (command >= 2 && command < 2 + preset_count) {
+        next[static_cast<std::size_t>(index)].color = presets[command - 2].id;
+    } else {
+        return;
+    }
+    if (on_watches) {
+        on_watches(next);
+    }
 }
 
 bool SettingsWindow::enabled(Control control) const {
@@ -656,7 +779,6 @@ void SettingsWindow::paint() {
     target->SetTransform(D2D1::Matrix3x2F::Identity());
     gfx_->brush->SetColor(D2D1::ColorF(0.11f, 0.11f, 0.12f));
     target->FillRectangle(D2D1::RectF(0, 0, gfx_->view_w, gfx_->view_h), gfx_->brush.get());
-    target->SetTransform(D2D1::Matrix3x2F::Translation(0, -scroll_));
 
     const D2D1_COLOR_F primary = D2D1::ColorF(0.95f, 0.95f, 0.96f);
     const D2D1_COLOR_F secondary = D2D1::ColorF(0.62f, 0.63f, 0.66f);
@@ -667,15 +789,8 @@ void SettingsWindow::paint() {
         gfx_->brush->SetColor(color);
         target->DrawText(value.c_str(), static_cast<UINT32>(value.size()), format, rect, gfx_->brush.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     };
-    auto heading_at = [&](const wchar_t* title, float top) {
-        text(gfx_->heading.get(), title, D2D1::RectF(kMargin, top, kWidth - kMargin, top + 20.f), primary);
-    };
     auto row_label = [&](const wchar_t* title, float top, float height) {
         text(gfx_->label.get(), title, D2D1::RectF(kMargin, top, kMargin + kLabelW, top + height), primary);
-    };
-    auto separator_at = [&](float top) {
-        gfx_->brush->SetColor(D2D1::ColorF(0.28f, 0.28f, 0.30f));
-        target->DrawLine(D2D1::Point2F(kMargin, top), D2D1::Point2F(kWidth - kMargin, top), gfx_->brush.get(), 1.f);
     };
     auto segments = [&](const D2D1_RECT_F* rects, int count, const wchar_t* const* labels, int selected, bool on) {
         const D2D1_RECT_F all = union_rect(rects, count);
@@ -732,50 +847,80 @@ void SettingsWindow::paint() {
         target->DrawRoundedRectangle(D2D1::RoundedRect(outer, 6.f, 6.f), gfx_->brush.get(), 1.5f);
     };
 
-    float y = 18.f;
-    heading_at(L"Tray", y);
-    y += 30.f;
-    row_label(L"Show", gfx_->show[0].top, 26.f);
-    const wchar_t* show_labels[] = {L"Memory", L"Memory + CPU"};
-    segments(gfx_->show, 2, show_labels, settings_.show_cpu ? 1 : 0, true);
-    if (focus_ == kShow) {
-        ring(union_rect(gfx_->show, 2));
+    const wchar_t* tab_titles[] = {L"General", L"Tray", L"Treemap", L"Updates"};
+    for (int index = 0; index < 4; ++index) {
+        const bool on = index == tab_;
+        const D2D1_RECT_F& tab = gfx_->tabs[index];
+        gfx_->brush->SetColor(on ? D2D1::ColorF(0.18f, 0.18f, 0.20f) : D2D1::ColorF(0.14f, 0.14f, 0.15f));
+        target->FillRectangle(tab, gfx_->brush.get());
+        gfx_->brush->SetColor(on ? accent : D2D1::ColorF(0.28f, 0.28f, 0.30f));
+        target->DrawLine(D2D1::Point2F(tab.left + 10.f, tab.bottom - 1.5f), D2D1::Point2F(tab.right - 10.f, tab.bottom - 1.5f), gfx_->brush.get(), on ? 2.f : 1.f);
+        text(gfx_->center.get(), tab_titles[index], tab, on ? primary : secondary);
     }
-    row_label(L"Refresh", gfx_->refresh[0].top, 26.f);
-    const wchar_t* refresh_labels[] = {L"5s", L"8s", L"10s"};
-    int refresh_index = 1;
-    for (int index = 0; index < 3; ++index) {
-        if (kRefreshChoices[index] == settings_.refresh_seconds) {
-            refresh_index = index;
-        }
-    }
-    segments(gfx_->refresh, 3, refresh_labels, refresh_index, true);
-    if (focus_ == kRefresh) {
-        ring(union_rect(gfx_->refresh, 3));
-    }
-    row_label(L"Icon", gfx_->icon_toggle.top, 24.f);
-    checkbox(gfx_->icon_toggle, L"Show", settings_.show_menu_icon);
-    if (focus_ == kIconToggle) {
-        ring(gfx_->icon_toggle);
-    }
-    const std::wstring selected_icon = resolve_menu_icon(settings_.menu_icon);
-    for (int index = 0; index < kMenuIconChoiceCount; ++index) {
-        const bool on = settings_.show_menu_icon && selected_icon == kMenuIconChoices[index].id;
-        D2D1_RECT_F rect = gfx_->icons[index];
-        gfx_->brush->SetColor(on ? D2D1::ColorF(0.10f, 0.28f, 0.48f) : D2D1::ColorF(0.17f, 0.17f, 0.19f));
-        target->FillRoundedRectangle(D2D1::RoundedRect(rect, 5.f, 5.f), gfx_->brush.get());
-        gfx_->brush->SetColor(on ? accent : (settings_.show_menu_icon ? secondary : tertiary));
-        D2D1_RECT_F glyph{rect.left + 8.f, rect.top + 4.f, rect.right - 8.f, rect.bottom - 4.f};
-        draw_menu_glyph(target, gfx_->brush.get(), glyph, kMenuIconChoices[index].id);
-        if (focus_ == kIcon && focus_index_ == index) {
-            ring(rect);
-        }
-    }
+    target->PushAxisAlignedClip(D2D1::RectF(0, kTabH, gfx_->view_w, gfx_->view_h), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    target->SetTransform(D2D1::Matrix3x2F::Translation(0, kTabH - scroll_));
 
-    const float tiles_top = gfx_->tiles[0].top;
-    separator_at(tiles_top - 36.f);
-    heading_at(L"Treemap", tiles_top - 26.f);
-    row_label(L"Tiles", tiles_top, 26.f);
+    if (tab_ == 0) {
+        row_label(L"Show", gfx_->show[0].top, 26.f);
+        const wchar_t* show_labels[] = {L"Memory", L"Memory + CPU"};
+        segments(gfx_->show, 2, show_labels, settings_.show_cpu ? 1 : 0, true);
+        if (focus_ == kShow) {
+            ring(union_rect(gfx_->show, 2));
+        }
+        row_label(L"Refresh", gfx_->refresh[0].top, 26.f);
+        const wchar_t* refresh_labels[] = {L"5s", L"8s", L"10s"};
+        int refresh_index = 1;
+        for (int index = 0; index < 3; ++index) {
+            if (kRefreshChoices[index] == settings_.refresh_seconds) {
+                refresh_index = index;
+            }
+        }
+        segments(gfx_->refresh, 3, refresh_labels, refresh_index, true);
+        if (focus_ == kRefresh) {
+            ring(union_rect(gfx_->refresh, 3));
+        }
+        row_label(L"Start", gfx_->startup.top, 24.f);
+        checkbox(gfx_->startup, L"Start at login", startup_);
+        if (focus_ == kStartup) {
+            ring(gfx_->startup);
+        }
+        text(gfx_->note.get(), kLoginNote, D2D1::RectF(kControlX, gfx_->startup.bottom + 4.f, kControlX + kNoteW, gfx_->coffee_button.top - 36.f), secondary);
+        text(
+            gfx_->center.get(),
+            L"If memtree helps, buy me a coffee :)",
+            D2D1::RectF(kMargin, gfx_->coffee_button.top - 30.f, kWidth - kMargin, gfx_->coffee_button.top - 8.f),
+            secondary);
+        if (gfx_->coffee) {
+            target->DrawBitmap(gfx_->coffee.get(), gfx_->coffee_button, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        } else {
+            gfx_->brush->SetColor(D2D1::ColorF(1.0f, 0.87f, 0.0f));
+            target->FillRoundedRectangle(D2D1::RoundedRect(gfx_->coffee_button, 8.f, 8.f), gfx_->brush.get());
+            text(gfx_->button.get(), L"Buy me a coffee", gfx_->coffee_button, D2D1::ColorF(0.12f, 0.10f, 0.08f));
+        }
+        if (focus_ == kCoffee) {
+            ring(gfx_->coffee_button);
+        }
+    } else if (tab_ == 1) {
+        row_label(L"Icon", gfx_->icon_toggle.top, 24.f);
+        checkbox(gfx_->icon_toggle, L"Show", settings_.show_menu_icon);
+        if (focus_ == kIconToggle) {
+            ring(gfx_->icon_toggle);
+        }
+        const std::wstring selected_icon = resolve_menu_icon(settings_.menu_icon);
+        for (int index = 0; index < kMenuIconChoiceCount; ++index) {
+            const bool on = settings_.show_menu_icon && selected_icon == kMenuIconChoices[index].id;
+            D2D1_RECT_F rect = gfx_->icons[index];
+            gfx_->brush->SetColor(on ? D2D1::ColorF(0.10f, 0.28f, 0.48f) : D2D1::ColorF(0.17f, 0.17f, 0.19f));
+            target->FillRoundedRectangle(D2D1::RoundedRect(rect, 5.f, 5.f), gfx_->brush.get());
+            gfx_->brush->SetColor(on ? accent : (settings_.show_menu_icon ? secondary : tertiary));
+            D2D1_RECT_F glyph{rect.left + 8.f, rect.top + 4.f, rect.right - 8.f, rect.bottom - 4.f};
+            draw_menu_glyph(target, gfx_->brush.get(), glyph, kMenuIconChoices[index].id);
+            if (focus_ == kIcon && focus_index_ == index) {
+                ring(rect);
+            }
+        }
+    } else if (tab_ == 2) {
+    row_label(L"Tiles", gfx_->tiles[0].top, 26.f);
     const wchar_t* tile_labels[] = {L"20", L"40", L"60", L"80", L"100"};
     int tile_index = 0;
     for (int index = 0; index < 5; ++index) {
@@ -839,48 +984,73 @@ void SettingsWindow::paint() {
     text(
         gfx_->note.get(),
         kAnimationNote,
-        D2D1::RectF(kControlX, gfx_->animation.bottom + 4.f, kControlX + kNoteW, gfx_->updates.top - 28.f),
+        D2D1::RectF(kControlX, gfx_->animation.bottom + 4.f, kControlX + kNoteW, gfx_->palette[0].top - 6.f),
         secondary);
-
-    separator_at(gfx_->updates.top - 30.f);
-    heading_at(L"Updates", gfx_->updates.top - 22.f);
-    row_label(L"Check", gfx_->updates.top, 24.f);
-    checkbox(gfx_->updates, L"Once a day", settings_.check_for_updates);
-    if (focus_ == kUpdates) {
-        ring(gfx_->updates);
+    row_label(L"Palette", gfx_->palette[0].top, 26.f);
+    const wchar_t* palette_labels[] = {L"Current", L"Pastel", L"Vivid", L"CVD", L"Mono", L"Dark"};
+    int palette_selected = 0;
+    const std::string palette_id = to_utf8(settings_.treemap_palette);
+    const std::vector<const Palette*>& palettes = shipped_palettes();
+    for (int index = 0; index < static_cast<int>(palettes.size()) && index < 6; ++index) {
+        if (palette_id == palettes[index]->id) {
+            palette_selected = index;
+        }
     }
-    text(gfx_->note.get(), kUpdateNote, D2D1::RectF(kControlX, gfx_->updates.bottom + 4.f, kControlX + kNoteW, gfx_->notify.top - 4.f), secondary);
-    row_label(L"Notify", gfx_->notify.top, 24.f);
-    checkbox(gfx_->notify, L"Notify when available", settings_.notify_when_available);
-    if (focus_ == kNotify) {
-        ring(gfx_->notify);
+    segments(gfx_->palette, 6, palette_labels, palette_selected, true);
+    if (focus_ == kPalette) {
+        ring(union_rect(gfx_->palette, 6));
     }
-
-    separator_at(gfx_->startup.top - 30.f);
-    heading_at(L"Login", gfx_->startup.top - 22.f);
-    row_label(L"Start", gfx_->startup.top, 24.f);
-    checkbox(gfx_->startup, L"Start at login", startup_);
-    if (focus_ == kStartup) {
-        ring(gfx_->startup);
+    row_label(L"Colors", gfx_->color_mode[0].top, 26.f);
+    const wchar_t* mode_labels[] = {L"Category", L"Distinct"};
+    segments(gfx_->color_mode, 2, mode_labels, settings_.treemap_color_mode == L"distinct" ? 1 : 0, true);
+    if (focus_ == kColorMode) {
+        ring(union_rect(gfx_->color_mode, 2));
     }
-    text(gfx_->note.get(), kLoginNote, D2D1::RectF(kControlX, gfx_->startup.bottom + 4.f, kControlX + kNoteW, gfx_->coffee_button.top - 36.f), secondary);
-
-    text(
-        gfx_->center.get(),
-        L"If memtree helps, buy me a coffee :)",
-        D2D1::RectF(kMargin, gfx_->coffee_button.top - 30.f, kWidth - kMargin, gfx_->coffee_button.top - 8.f),
-        secondary);
-    if (gfx_->coffee) {
-        target->DrawBitmap(gfx_->coffee.get(), gfx_->coffee_button, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    text(gfx_->label.get(), L"Watch", D2D1::RectF(kMargin, gfx_->color_mode[0].bottom + 12.f, kMargin + kLabelW, gfx_->color_mode[0].bottom + 32.f), primary);
+    if (gfx_->watch_rows == 0) {
+        text(gfx_->note.get(), kWatchEmpty, D2D1::RectF(kControlX, gfx_->color_mode[0].bottom + 12.f, kControlX + kNoteW, gfx_->color_mode[0].bottom + 48.f), secondary);
+    }
+    for (int index = 0; index < gfx_->watch_rows; ++index) {
+        const GroupWatch& watch = watches_[static_cast<std::size_t>(index)];
+        const std::wstring name = from_utf8(watch.name.empty() ? watch.id : watch.name);
+        text(gfx_->text.get(), name, D2D1::RectF(kControlX, gfx_->watch_color[index].top, gfx_->watch_color[index].left - 8.f, gfx_->watch_color[index].bottom), primary);
+        gfx_->brush->SetColor(track);
+        target->FillRoundedRectangle(D2D1::RoundedRect(gfx_->watch_color[index], 5.f, 5.f), gfx_->brush.get());
+        target->FillRoundedRectangle(D2D1::RoundedRect(gfx_->watch_delete[index], 5.f, 5.f), gfx_->brush.get());
+        std::wstring color_label = L"None";
+        if (const WatchPreset* preset = watch_preset(watch.color)) {
+            color_label = from_utf8(preset->label);
+        } else if (!watch.color.empty() && watch.color != "none") {
+            color_label = from_utf8(watch.color);
+        }
+        text(gfx_->button.get(), color_label, gfx_->watch_color[index], primary);
+        text(gfx_->button.get(), L"Delete", gfx_->watch_delete[index], primary);
+        if (focus_ == kWatchColor && focus_index_ == index) {
+            ring(gfx_->watch_color[index]);
+        }
+        if (focus_ == kWatchDelete && focus_index_ == index) {
+            ring(gfx_->watch_delete[index]);
+        }
+    }
+    if (gfx_->watch_rows >= kWatchLimit) {
+        const float note_top = gfx_->watch_delete[gfx_->watch_rows - 1].bottom + 8.f;
+        text(gfx_->note.get(), from_utf8(kWatchFullMessage), D2D1::RectF(kControlX, note_top, kControlX + kNoteW, note_top + 36.f), secondary);
+    }
     } else {
-        gfx_->brush->SetColor(D2D1::ColorF(1.0f, 0.87f, 0.0f));
-        target->FillRoundedRectangle(D2D1::RoundedRect(gfx_->coffee_button, 8.f, 8.f), gfx_->brush.get());
-        text(gfx_->button.get(), L"Buy me a coffee", gfx_->coffee_button, D2D1::ColorF(0.12f, 0.10f, 0.08f));
-    }
-    if (focus_ == kCoffee) {
-        ring(gfx_->coffee_button);
+        row_label(L"Check", gfx_->updates.top, 24.f);
+        checkbox(gfx_->updates, L"Once a day", settings_.check_for_updates);
+        if (focus_ == kUpdates) {
+            ring(gfx_->updates);
+        }
+        text(gfx_->note.get(), kUpdateNote, D2D1::RectF(kControlX, gfx_->updates.bottom + 4.f, kControlX + kNoteW, gfx_->notify.top - 4.f), secondary);
+        row_label(L"Notify", gfx_->notify.top, 24.f);
+        checkbox(gfx_->notify, L"Notify when available", settings_.notify_when_available);
+        if (focus_ == kNotify) {
+            ring(gfx_->notify);
+        }
     }
 
+    target->PopAxisAlignedClip();
     target->SetTransform(D2D1::Matrix3x2F::Identity());
     if (gfx_->scrollbar) {
         gfx_->brush->SetColor(D2D1::ColorF(0.40f, 0.42f, 0.46f, 0.85f));
@@ -900,7 +1070,16 @@ SettingsWindow::Control SettingsWindow::pick(float view_x, float view_y, int& in
     if (!gfx_) {
         return kNone;
     }
-    const float y = view_y + scroll_;
+    if (view_y < kTabH) {
+        for (int tab = 0; tab < 4; ++tab) {
+            if (inside(gfx_->tabs[tab], view_x, view_y)) {
+                index = tab;
+                return kTab;
+            }
+        }
+        return kNone;
+    }
+    const float y = view_y - kTabH + scroll_;
     for (int segment = 0; segment < 2; ++segment) {
         if (inside(gfx_->show[segment], view_x, y)) {
             index = segment;
@@ -945,6 +1124,28 @@ SettingsWindow::Control SettingsWindow::pick(float view_x, float view_y, int& in
     }
     if (inside(gfx_->animation, view_x, y)) {
         return kAnimation;
+    }
+    for (int segment = 0; segment < 6; ++segment) {
+        if (inside(gfx_->palette[segment], view_x, y)) {
+            index = segment;
+            return kPalette;
+        }
+    }
+    for (int segment = 0; segment < 2; ++segment) {
+        if (inside(gfx_->color_mode[segment], view_x, y)) {
+            index = segment;
+            return kColorMode;
+        }
+    }
+    for (int row = 0; row < gfx_->watch_rows; ++row) {
+        if (inside(gfx_->watch_color[row], view_x, y)) {
+            index = row;
+            return kWatchColor;
+        }
+        if (inside(gfx_->watch_delete[row], view_x, y)) {
+            index = row;
+            return kWatchDelete;
+        }
     }
     if (inside(gfx_->updates, view_x, y)) {
         return kUpdates;
@@ -1011,6 +1212,20 @@ void SettingsWindow::reveal_focus() {
     case kAnimation:
         rect = gfx_->animation;
         break;
+    case kPalette:
+        rect = union_rect(gfx_->palette, 6);
+        break;
+    case kColorMode:
+        rect = union_rect(gfx_->color_mode, 2);
+        break;
+    case kWatchColor:
+        rect = gfx_->watch_color[std::clamp(focus_index_, 0, 7)];
+        break;
+    case kWatchDelete:
+        rect = gfx_->watch_delete[std::clamp(focus_index_, 0, 7)];
+        break;
+    case kTab:
+        return;
     case kUpdates:
         rect = gfx_->updates;
         break;
@@ -1029,13 +1244,16 @@ void SettingsWindow::reveal_focus() {
     if (rect.top - 8.f < scroll_) {
         scroll_ = std::max(0.f, rect.top - 8.f);
     }
-    if (rect.bottom + 8.f > scroll_ + gfx_->view_h) {
-        scroll_ = rect.bottom + 8.f - gfx_->view_h;
+    if (rect.bottom + 8.f > scroll_ + viewport()) {
+        scroll_ = rect.bottom + 8.f - viewport();
     }
     clamp_scroll();
 }
 
 void SettingsWindow::move_focus(int direction) {
+    if (!gfx_) {
+        return;
+    }
     struct Stop {
         Control control;
         int index;
@@ -1047,29 +1265,41 @@ void SettingsWindow::move_focus(int direction) {
             stops[count++] = {control, index};
         }
     };
-    add(kShow, 0);
-    add(kRefresh, 0);
-    add(kIconToggle, 0);
-    for (int index = 0; index < kMenuIconChoiceCount; ++index) {
-        add(kIcon, index);
+    if (tab_ == 0) {
+        add(kShow, 0);
+        add(kRefresh, 0);
+        add(kStartup, 0);
+        add(kCoffee, 0);
+    } else if (tab_ == 1) {
+        add(kIconToggle, 0);
+        for (int index = 0; index < kMenuIconChoiceCount; ++index) {
+            add(kIcon, index);
+        }
+    } else if (tab_ == 2) {
+        add(kTiles, 0);
+        add(kDynamic, 0);
+        add(kFactor, 0);
+        add(kArea, 0);
+        add(kShortcut, 0);
+        add(kClear, 0);
+        add(kAnimation, 0);
+        add(kPalette, 0);
+        add(kColorMode, 0);
+        for (int index = 0; index < gfx_->watch_rows; ++index) {
+            add(kWatchColor, index);
+            add(kWatchDelete, index);
+        }
+    } else {
+        add(kUpdates, 0);
+        add(kNotify, 0);
     }
-    add(kTiles, 0);
-    add(kDynamic, 0);
-    add(kFactor, 0);
-    add(kArea, 0);
-    add(kShortcut, 0);
-    add(kClear, 0);
-    add(kAnimation, 0);
-    add(kUpdates, 0);
-    add(kNotify, 0);
-    add(kStartup, 0);
-    add(kCoffee, 0);
     if (count == 0) {
         return;
     }
     int current = -1;
     for (int index = 0; index < count; ++index) {
-        if (stops[index].control == focus_ && (focus_ != kIcon || stops[index].index == focus_index_)) {
+        const bool indexed = focus_ == kIcon || focus_ == kWatchColor || focus_ == kWatchDelete || focus_ == kPalette;
+        if (stops[index].control == focus_ && (!indexed || stops[index].index == focus_index_)) {
             current = index;
             break;
         }
@@ -1116,6 +1346,25 @@ void SettingsWindow::change_segment(int delta) {
         }
         focus_index_ = index;
         settings_.menu_icon = kMenuIconChoices[index].id;
+        emit();
+    } else if (focus_ == kPalette) {
+        const std::vector<const Palette*>& palettes = shipped_palettes();
+        int index = 0;
+        const std::string id = to_utf8(settings_.treemap_palette);
+        for (int choice = 0; choice < static_cast<int>(palettes.size()); ++choice) {
+            if (id == palettes[choice]->id) {
+                index = choice;
+            }
+        }
+        index = std::clamp(index + delta, 0, static_cast<int>(palettes.size()) - 1);
+        settings_.treemap_palette = from_utf8(palettes[index]->id);
+        focus_index_ = index;
+        emit();
+    } else if (focus_ == kColorMode) {
+        int index = settings_.treemap_color_mode == L"distinct" ? 1 : 0;
+        index = std::clamp(index + delta, 0, 1);
+        settings_.treemap_color_mode = index == 1 ? L"distinct" : L"category";
+        focus_index_ = index;
         emit();
     }
     invalidate();
@@ -1204,6 +1453,34 @@ void SettingsWindow::activate_focus() {
     case kCoffee:
         open_coffee();
         break;
+    case kTab:
+        set_tab(focus_index_);
+        break;
+    case kPalette: {
+        const std::vector<const Palette*>& palettes = shipped_palettes();
+        const int index = std::clamp(focus_index_, 0, std::max(0, static_cast<int>(palettes.size()) - 1));
+        if (!palettes.empty()) {
+            settings_.treemap_palette = from_utf8(palettes[index]->id);
+            emit();
+        }
+        break;
+    }
+    case kColorMode:
+        settings_.treemap_color_mode = focus_index_ == 1 ? L"distinct" : L"category";
+        emit();
+        break;
+    case kWatchColor:
+        choose_watch_color(focus_index_);
+        break;
+    case kWatchDelete:
+        if (focus_index_ >= 0 && focus_index_ < static_cast<int>(watches_.size())) {
+            std::vector<GroupWatch> next = watches_;
+            watch_remove(next, next[static_cast<std::size_t>(focus_index_)].id);
+            if (on_watches) {
+                on_watches(next);
+            }
+        }
+        break;
     case kShortcut:
         recording_ = true;
         break;
@@ -1284,7 +1561,7 @@ void SettingsWindow::click(float x, float y, bool press) {
         return;
     }
     if (gfx_ && gfx_->scrollbar && x >= gfx_->view_w - 14.f) {
-        scroll_ += y < gfx_->thumb.top ? -gfx_->view_h * 0.8f : gfx_->view_h * 0.8f;
+        scroll_ += y < gfx_->thumb.top ? -viewport() * 0.8f : viewport() * 0.8f;
         clamp_scroll();
         invalidate();
         return;
@@ -1375,6 +1652,7 @@ void SettingsWindow::destroy() {
     on_hotkey = nullptr;
     on_startup = nullptr;
     on_closed = nullptr;
+    on_watches = nullptr;
     if (hwnd_ != nullptr) {
         closing_ = true;
         HWND hwnd = hwnd_;
@@ -1435,9 +1713,10 @@ LRESULT SettingsWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const float x = static_cast<float>(GET_X_LPARAM(lp)) / dip;
         const float y = static_cast<float>(GET_Y_LPARAM(lp)) / dip;
         if (scroll_drag_ && gfx_) {
-            const float max_scroll = std::max(0.f, gfx_->content_height - gfx_->view_h);
-            const float thumb_h = std::max(28.f, (gfx_->view_h - 8.f) * gfx_->view_h / std::max(1.f, gfx_->content_height));
-            const float travel = std::max(1.f, gfx_->view_h - 8.f - thumb_h);
+            const float view = viewport();
+            const float max_scroll = std::max(0.f, gfx_->content_height - view);
+            const float thumb_h = std::max(28.f, (view - 8.f) * view / std::max(1.f, gfx_->content_height));
+            const float travel = std::max(1.f, view - 8.f - thumb_h);
             scroll_ = scroll_anchor_ + (y - scroll_anchor_y_) * max_scroll / travel;
             clamp_scroll();
             invalidate();
@@ -1543,13 +1822,13 @@ LRESULT SettingsWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == VK_PRIOR) {
-            scroll_ -= gfx_ ? gfx_->view_h * 0.85f : 80.f;
+            scroll_ -= viewport() * 0.85f;
             clamp_scroll();
             invalidate();
             return 0;
         }
         if (wp == VK_NEXT) {
-            scroll_ += gfx_ ? gfx_->view_h * 0.85f : 80.f;
+            scroll_ += viewport() * 0.85f;
             clamp_scroll();
             invalidate();
             return 0;

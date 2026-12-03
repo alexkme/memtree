@@ -1,5 +1,6 @@
 #include "settings.h"
 
+#include "format.h"
 #include "glyphs.h"
 
 #include <algorithm>
@@ -185,6 +186,8 @@ AppSettings normalize_settings(AppSettings settings) {
     settings.menu_icon = resolve_menu_icon(settings.menu_icon);
     settings.page_size = normalized_page_size(settings.page_size);
     settings.page_coefficient = clamp_coefficient(settings.page_coefficient);
+    settings.treemap_palette = from_utf8(normalize_palette_id(to_utf8(settings.treemap_palette)));
+    settings.treemap_color_mode = from_utf8(normalize_color_mode(to_utf8(settings.treemap_color_mode)));
     return settings;
 }
 
@@ -232,6 +235,12 @@ AppSettings load_settings() {
     if (read_dword(key, L"animateTreemap", value)) {
         settings.animate_treemap = value != 0;
     }
+    if (read_string(key, L"treemapPalette", text)) {
+        settings.treemap_palette = text;
+    }
+    if (read_string(key, L"treemapColorMode", text)) {
+        settings.treemap_color_mode = text;
+    }
     RegCloseKey(key);
     return normalize_settings(settings);
 }
@@ -253,6 +262,31 @@ void save_settings(const AppSettings& incoming) {
     write_dword(key, L"checkForUpdates", settings.check_for_updates ? 1u : 0u);
     write_dword(key, L"notifyWhenAvailable", settings.notify_when_available ? 1u : 0u);
     write_dword(key, L"animateTreemap", settings.animate_treemap ? 1u : 0u);
+    write_string(key, L"treemapPalette", settings.treemap_palette);
+    write_string(key, L"treemapColorMode", settings.treemap_color_mode);
+    RegCloseKey(key);
+}
+
+std::vector<GroupWatch> load_watches() {
+    HKEY key = open_settings_key(KEY_QUERY_VALUE);
+    if (key == nullptr) {
+        return {};
+    }
+    std::wstring text;
+    const bool ok = read_string(key, L"groupWatches", text);
+    RegCloseKey(key);
+    if (!ok || text.empty()) {
+        return {};
+    }
+    return decode_watches(to_utf8(text));
+}
+
+void save_watches(const std::vector<GroupWatch>& watches) {
+    HKEY key = open_settings_key(KEY_SET_VALUE);
+    if (key == nullptr) {
+        return;
+    }
+    write_string(key, L"groupWatches", from_utf8(encode_watches(watches)));
     RegCloseKey(key);
 }
 

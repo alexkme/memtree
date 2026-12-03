@@ -3,6 +3,7 @@
 #include "cli_adapt.h"
 #include "cli_contract.h"
 #include "format.h"
+#include "treemap_style.h"
 
 #include <algorithm>
 #include <cmath>
@@ -191,8 +192,11 @@ std::vector<TreemapItem> items_from_groups(const std::vector<ProcessGroup>& grou
     return items;
 }
 
-std::vector<TreemapItem> page_items(const std::vector<TreemapItem>& items, int offset, int page_size) {
-    const int size = std::max(1, page_size);
+std::vector<TreemapItem> page_items(
+    const std::vector<TreemapItem>& items,
+    int offset,
+    int page_size,
+    const std::vector<std::wstring>& watched) {
     std::vector<TreemapItem> ranked;
     ranked.reserve(items.size());
     for (const TreemapItem& item : items) {
@@ -201,23 +205,31 @@ std::vector<TreemapItem> page_items(const std::vector<TreemapItem>& items, int o
         }
     }
     std::sort(ranked.begin(), ranked.end(), by_value_desc);
-    if (offset < 0 || static_cast<size_t>(offset) >= ranked.size()) {
-        return {};
+    std::vector<unsigned char> flags(ranked.size(), 0);
+    for (size_t index = 0; index < ranked.size(); ++index) {
+        if (std::find(watched.begin(), watched.end(), ranked[index].id) != watched.end()) {
+            flags[index] = 1;
+        }
     }
-    const int end = std::min(offset + size, static_cast<int>(ranked.size()));
-    std::vector<TreemapItem> visible(ranked.begin() + offset, ranked.begin() + end);
-    if (end < static_cast<int>(ranked.size())) {
+    const PageSelection selection = select_page(static_cast<int>(ranked.size()), offset, page_size, flags);
+    std::vector<TreemapItem> visible;
+    visible.reserve(selection.shown.size() + 1);
+    for (int index : selection.shown) {
+        visible.push_back(ranked[static_cast<size_t>(index)]);
+    }
+    if (!selection.other.empty()) {
         TreemapItem other;
         other.id = L"other";
         other.name = L"Other";
         other.is_other = true;
         other.category = ProcessCategory::Other;
-        for (int index = end; index < static_cast<int>(ranked.size()); ++index) {
-            other.value += ranked[static_cast<size_t>(index)].value;
-            other.process_count += ranked[static_cast<size_t>(index)].process_count;
-            other.memory += ranked[static_cast<size_t>(index)].memory;
-            if (ranked[static_cast<size_t>(index)].cpu_known) {
-                other.cpu += ranked[static_cast<size_t>(index)].cpu;
+        for (int index : selection.other) {
+            const TreemapItem& item = ranked[static_cast<size_t>(index)];
+            other.value += item.value;
+            other.process_count += item.process_count;
+            other.memory += item.memory;
+            if (item.cpu_known) {
+                other.cpu += item.cpu;
                 other.cpu_known = true;
             }
         }

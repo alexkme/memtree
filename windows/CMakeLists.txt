@@ -27,6 +27,7 @@ add_executable(memtree WIN32
     src/inspector.cpp
     src/settings_window.cpp
     src/settings.cpp
+    src/treemap_style.cpp
     src/glyphs.cpp
     src/update_check.cpp
     src/update_notice.cpp

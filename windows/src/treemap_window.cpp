@@ -2,6 +2,7 @@
 
 #include "com_ptr.h"
 #include "format.h"
+#include "treemap_style.h"
 #include "inspector.h"
 #include "process_list.h"
 #include "settings.h"
@@ -23,12 +24,6 @@ namespace {
 constexpr UINT_PTR kMotionTimer = 7;
 constexpr unsigned kMotionMs = 250;
 constexpr float kToolbar = 44.f;
-
-struct Rgb {
-    float r;
-    float g;
-    float b;
-};
 
 bool inside(const D2D1_RECT_F& rect, float x, float y) {
     return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
@@ -54,26 +49,22 @@ TreemapRect lerp_rect(const TreemapRect& from, const TreemapRect& to, double t) 
     };
 }
 
-Rgb color_for(ProcessCategory category) {
+StyleCategory style_category(ProcessCategory category) {
     switch (category) {
     case ProcessCategory::Browser:
-        return {0.90f, 0.45f, 0.18f};
+        return StyleCategory::Browser;
     case ProcessCategory::Developer:
-        return {0.42f, 0.36f, 0.78f};
+        return StyleCategory::Developer;
     case ProcessCategory::Vm:
-        return {0.12f, 0.55f, 0.58f};
+        return StyleCategory::Vm;
     case ProcessCategory::System:
-        return {0.42f, 0.45f, 0.48f};
+        return StyleCategory::System;
     case ProcessCategory::Other:
-        return {0.55f, 0.48f, 0.40f};
+        return StyleCategory::Other;
     case ProcessCategory::App:
         break;
     }
-    return {0.22f, 0.45f, 0.78f};
-}
-
-bool dark_label(ProcessCategory category) {
-    return category == ProcessCategory::System || category == ProcessCategory::Other;
+    return StyleCategory::App;
 }
 
 }  // namespace
@@ -591,8 +582,114 @@ void TreemapWindow::begin_motion(
     invalidate();
 }
 
+void TreemapWindow::set_watches(const std::vector<GroupWatch>& watches) {
+    watches_ = watches;
+    if (visible()) {
+        stop_motion();
+        rebuild();
+        invalidate();
+    }
+}
+
+Rgb TreemapWindow::tile_color(const TileVisual& tile) const {
+    const std::string id = to_utf8(tile.id);
+    std::string watch_color;
+    if (const GroupWatch* watch = watch_find(watches_, id)) {
+        watch_color = watch->color;
+    }
+    return resolve_fill(
+        palette_from_id(palette_id_),
+        color_mode_,
+        style_category(tile.category),
+        tile.is_other,
+        id,
+        watch_color);
+}
+
+WatchOutline TreemapWindow::tile_outline(const TileVisual& tile) const {
+    const GroupWatch* watch = watch_find(watches_, to_utf8(tile.id));
+    return watch == nullptr ? WatchOutline::None : watch_outline(watch->outline);
+}
+
+void TreemapWindow::show_watch_menu(const TileVisual& tile, int screen_x, int screen_y) {
+    if (tile.is_other || tile.id == L"other" || hwnd_ == nullptr) {
+        return;
+    }
+    const std::string id = to_utf8(tile.id);
+    const GroupWatch* existing = watch_find(watches_, id);
+    HMENU menu = CreatePopupMenu();
+    HMENU colors = CreatePopupMenu();
+    HMENU outlines = CreatePopupMenu();
+    if (existing == nullptr) {
+        AppendMenuW(menu, MF_STRING, 1, L"Watch");
+    }
+    AppendMenuW(colors, MF_STRING | (existing != nullptr && existing->color == "none" ? MF_CHECKED : 0), 10, L"None");
+    int preset_count = 0;
+    const WatchPreset* presets = watch_presets(preset_count);
+    for (int index = 0; index < preset_count; ++index) {
+        UINT flags = MF_STRING;
+        if (existing != nullptr && existing->color == presets[index].id) {
+            flags |= MF_CHECKED;
+        }
+        const std::wstring label = from_utf8(presets[index].label);
+        AppendMenuW(colors, flags, static_cast<UINT_PTR>(11 + index), label.c_str());
+    }
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(colors), L"Color");
+    const wchar_t* outline_labels[] = {L"None", L"Stroke", L"Thick"};
+    const char* outline_ids[] = {"none", "stroke", "thick"};
+    for (int index = 0; index < 3; ++index) {
+        UINT flags = MF_STRING;
+        if (existing != nullptr && existing->outline == outline_ids[index]) {
+            flags |= MF_CHECKED;
+        }
+        AppendMenuW(outlines, flags, static_cast<UINT_PTR>(20 + index), outline_labels[index]);
+    }
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(outlines), L"Outline");
+    if (existing != nullptr) {
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, 30, L"Remove");
+    }
+    const int command = TrackPopupMenu(
+        menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, screen_x, screen_y, 0, hwnd_, nullptr);
+    DestroyMenu(menu);
+    if (command == 0) {
+        return;
+    }
+    std::vector<GroupWatch> next = watches_;
+    if (command == 30) {
+        watch_remove(next, id);
+    } else {
+        GroupWatch watch;
+        watch.id = id;
+        watch.name = to_utf8(tile.name);
+        watch.color = existing != nullptr ? existing->color : "none";
+        watch.outline = existing != nullptr ? existing->outline : "stroke";
+        if (command == 1) {
+            watch.color = "none";
+            watch.outline = "stroke";
+        } else if (command == 10) {
+            watch.color = "none";
+        } else if (command >= 11 && command < 11 + preset_count) {
+            watch.color = presets[command - 11].id;
+        } else if (command >= 20 && command <= 22) {
+            watch.outline = outline_ids[command - 20];
+        } else {
+            return;
+        }
+        if (watch_upsert(next, watch) == WatchWrite::Full) {
+            MessageBoxW(hwnd_, from_utf8(kWatchFullMessage).c_str(), L"memtree", MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+    }
+    if (on_watches) {
+        on_watches(next);
+    }
+}
+
 void TreemapWindow::apply_layout(const AppSettings& settings, bool reset_page) {
     animate_ = settings.animate_treemap;
+    palette_id_ = to_utf8(settings.treemap_palette);
+    color_mode_ = color_mode_from_id(to_utf8(settings.treemap_color_mode));
     area_exponent_ = clamp_exponent(settings.area_exponent);
     dynamic_page_ = settings.dynamic_page_count;
     page_coefficient_ = clamp_coefficient(settings.page_coefficient);
@@ -800,7 +897,12 @@ std::vector<TreemapWindow::TileVisual> TreemapWindow::layout_tiles() {
         total += item.value;
     }
     sync_page_size();
-    const std::vector<TreemapItem> page = page_items(ranked, page_offset_, page_size_);
+    std::vector<std::wstring> watched_ids;
+    watched_ids.reserve(watches_.size());
+    for (const GroupWatch& watch : watches_) {
+        watched_ids.push_back(from_utf8(watch.id));
+    }
+    const std::vector<TreemapItem> page = page_items(ranked, page_offset_, page_size_, watched_ids);
     const float body_height = gfx_->height - gfx_->body_top;
     if (body_height < 8.f || page.empty()) {
         return tiles;
@@ -1056,9 +1158,16 @@ void TreemapWindow::paint() {
         if (cell.right - cell.left < 1.f || cell.bottom - cell.top < 1.f) {
             continue;
         }
-        const Rgb rgb = color_for(frame.category);
+        const Rgb rgb = tile_color(frame);
         gfx_->brush->SetColor(D2D1::ColorF(rgb.r, rgb.g, rgb.b, frame.opacity));
         target->FillRectangle(cell, gfx_->brush.get());
+        const WatchOutline outline = tile_outline(frame);
+        const float width = outline_width(outline);
+        if (width > 0.f && frame.opacity > 0.8f) {
+            const Rgb ink = ink_for(rgb);
+            gfx_->brush->SetColor(D2D1::ColorF(ink.r, ink.g, ink.b, frame.opacity));
+            target->DrawRectangle(cell, gfx_->brush.get(), width);
+        }
         const bool hot = frame.id == gfx_->hover || frame.id == pinned_;
         if (hot && frame.opacity > 0.8f) {
             D2D1_RECT_F stroke = cell;
@@ -1093,8 +1202,8 @@ void TreemapWindow::paint() {
                 }
             }
         }
-        const D2D1_COLOR_F ink = dark_label(frame.category) ? D2D1::ColorF(0.10f, 0.10f, 0.10f, frame.opacity)
-                                                            : D2D1::ColorF(1.f, 1.f, 1.f, frame.opacity);
+        const Rgb label = ink_for(rgb);
+        const D2D1_COLOR_F ink = D2D1::ColorF(label.r, label.g, label.b, frame.opacity);
         gfx_->brush->SetColor(ink);
         draw(name_format, title, D2D1::RectF(cell.left + 5.f, cell.top + 3.f, cell.right - 5.f, cell.top + 20.f));
         if (content_h >= 26.f && content_w >= 28.f) {
@@ -1358,6 +1467,28 @@ LRESULT TreemapWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             gfx_->hover_settings = false;
             gfx_->tracking = false;
             invalidate();
+        }
+        return 0;
+    case WM_RBUTTONUP:
+        if (gfx_) {
+            const float scale = dpi_scale();
+            const float x = static_cast<float>(GET_X_LPARAM(lp)) / scale;
+            const float y = static_cast<float>(GET_Y_LPARAM(lp)) / scale;
+            const std::vector<TileVisual> frames = current_frames();
+            for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
+                const D2D1_RECT_F rect{
+                    static_cast<float>(it->rect.x),
+                    static_cast<float>(it->rect.y),
+                    static_cast<float>(it->rect.x + it->rect.width),
+                    static_cast<float>(it->rect.y + it->rect.height)};
+                if (it->opacity < 0.5f || !inside(rect, x, y)) {
+                    continue;
+                }
+                POINT screen{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                ClientToScreen(hwnd, &screen);
+                show_watch_menu(*it, screen.x, screen.y);
+                break;
+            }
         }
         return 0;
     case WM_LBUTTONUP:

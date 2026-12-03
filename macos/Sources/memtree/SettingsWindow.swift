@@ -2,13 +2,17 @@ import AppKit
 import MemtreeCore
 
 @MainActor
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     var onChange: ((AppSettings) -> Void)?
     var onHotKey: ((HotKeyCombo?) -> Void)?
+    var onWatches: (([GroupWatch]) -> Void)?
 
     private var settings = AppSettings.default
+    private var watches: [GroupWatch] = []
     private var applying = false
     private var canvasArea: Double = 0
+    private var pageStacks: [NSToolbarItem.Identifier: NSStackView] = [:]
+    private var currentTab: NSToolbarItem.Identifier = .settingsGeneral
     private let displayControl = NSSegmentedControl(
         labels: ["Memory", "Memory + CPU"],
         trackingMode: .selectOne,
@@ -27,13 +31,25 @@ final class SettingsWindowController: NSWindowController {
         target: nil,
         action: nil
     )
+    private let paletteControl = NSSegmentedControl(
+        labels: TreemapPalette.shipped.map(\.title),
+        trackingMode: .selectOne,
+        target: nil,
+        action: nil
+    )
+    private let colorModeControl = NSSegmentedControl(
+        labels: ["Category", "Distinct"],
+        trackingMode: .selectOne,
+        target: nil,
+        action: nil
+    )
     private let iconToggle = NSButton(checkboxWithTitle: "Show", target: nil, action: nil)
     private let dynamicToggle = NSButton(checkboxWithTitle: "Fit to window", target: nil, action: nil)
     private let updateToggle = NSButton(checkboxWithTitle: "Once a day", target: nil, action: nil)
     private let notifyToggle = NSButton(checkboxWithTitle: "Notify when available", target: nil, action: nil)
     private let notifyHint = NSTextField(wrappingLabelWithString: "")
     private let animationToggle = NSButton(checkboxWithTitle: "On", target: nil, action: nil)
-    private var formStack: NSStackView?
+    private let watchStack = NSStackView()
     private var iconButtons: [NSButton] = []
     private let scaleSlider = NSSlider(
         value: TreemapScale.exponent,
@@ -57,20 +73,28 @@ final class SettingsWindowController: NSWindowController {
 
     convenience init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 420),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: true
         )
         window.title = "Settings"
+        window.toolbarStyle = .preference
         window.isReleasedWhenClosed = false
         self.init(window: window)
         build()
     }
 
-    func show(_ settings: AppSettings, hotKey: HotKeyCombo?, canvasArea: Double, near parent: NSWindow?) {
+    func show(
+        _ settings: AppSettings,
+        watches: [GroupWatch],
+        hotKey: HotKeyCombo?,
+        canvasArea: Double,
+        near parent: NSWindow?
+    ) {
         applying = true
         self.settings = settings
+        self.watches = watches
         self.canvasArea = canvasArea
         displayControl.selectedSegment = settings.showCPU ? 1 : 0
         intervalControl.selectedSegment = intervals.firstIndex(of: settings.refreshSeconds) ?? 1
@@ -81,12 +105,16 @@ final class SettingsWindowController: NSWindowController {
         updateToggle.state = settings.checkForUpdates ? .on : .off
         notifyToggle.state = settings.notifyWhenAvailable ? .on : .off
         animationToggle.state = settings.animateTreemap ? .on : .off
+        let paletteID = TreemapPalette.resolved(settings.treemapPalette).id
+        paletteControl.selectedSegment = TreemapPalette.shipped.firstIndex { $0.id == paletteID } ?? 0
+        colorModeControl.selectedSegment = TreemapColorMode.resolved(settings.treemapColorMode) == .distinct ? 1 : 0
         scaleSlider.doubleValue = TreemapScale.clamped(settings.areaExponent)
         coefficientSlider.doubleValue = TreemapCount.clampedCoefficient(settings.pageCoefficient)
         shortcutRecorder.setCombo(hotKey)
         showNumbers()
         refreshIcons()
         refreshCountState()
+        rebuildWatches()
         applying = false
         present(near: parent)
     }
@@ -94,6 +122,11 @@ final class SettingsWindowController: NSWindowController {
     func setCanvasArea(_ area: Double) {
         canvasArea = area
         refreshCountPreview()
+    }
+
+    func setWatches(_ watches: [GroupWatch]) {
+        self.watches = watches
+        rebuildWatches()
     }
 
     private func present(near parent: NSWindow?) {
@@ -132,6 +165,15 @@ final class SettingsWindowController: NSWindowController {
         countControl.target = self
         countControl.action = #selector(countChanged)
         countControl.controlSize = .small
+        paletteControl.target = self
+        paletteControl.action = #selector(paletteChanged)
+        paletteControl.controlSize = .small
+        paletteControl.segmentDistribution = .fillEqually
+        paletteControl.translatesAutoresizingMaskIntoConstraints = false
+        paletteControl.widthAnchor.constraint(equalToConstant: 336).isActive = true
+        colorModeControl.target = self
+        colorModeControl.action = #selector(colorModeChanged)
+        colorModeControl.controlSize = .small
         iconToggle.target = self
         iconToggle.action = #selector(iconToggleChanged)
         dynamicToggle.target = self
@@ -161,16 +203,17 @@ final class SettingsWindowController: NSWindowController {
         iconBlock.orientation = .vertical
         iconBlock.alignment = .leading
         iconBlock.spacing = 6
-        let indentedIcons = indented(iconBlock)
+        watchStack.orientation = .vertical
+        watchStack.alignment = .leading
+        watchStack.spacing = 6
 
         let coffeeNote = NSTextField(labelWithString: "If memtree helps, buy me a coffee :)")
         coffeeNote.font = NSFont.systemFont(ofSize: 12)
         coffeeNote.textColor = .secondaryLabelColor
         coffeeNote.alignment = .center
         coffeeNote.translatesAutoresizingMaskIntoConstraints = false
-        coffeeNote.widthAnchor.constraint(equalToConstant: 420).isActive = true
+        coffeeNote.widthAnchor.constraint(equalToConstant: 400).isActive = true
 
-        // Never use Bundle.module here: it traps when the bundle is not at the build path.
         let coffeeImage = ResourceLocator.main?.image(forResource: "bmc-button")
         let coffee: NSButton
         if let coffeeImage, coffeeImage.size.width > 0 {
@@ -189,21 +232,22 @@ final class SettingsWindowController: NSWindowController {
         }
         coffee.setAccessibilityLabel("Buy me a coffee")
         coffee.toolTip = "Buy me a coffee"
-
         let coffeeBlock = NSStackView(views: [coffeeNote, coffee])
         coffeeBlock.orientation = .vertical
         coffeeBlock.alignment = .centerX
         coffeeBlock.spacing = 12
-        coffeeBlock.edgeInsets = NSEdgeInsets(top: 10, left: 0, bottom: 8, right: 0)
+        coffeeBlock.edgeInsets = NSEdgeInsets(top: 18, left: 0, bottom: 8, right: 0)
 
-        let stack = NSStackView(views: [
-            heading("Menu Bar"),
+        let general = stack([
             row("Show", displayControl),
             row("Refresh", intervalControl),
+            coffeeBlock
+        ])
+        let menu = stack([
             row("Icon", iconToggle),
-            indentedIcons,
-            separator(),
-            heading("Treemap"),
+            indented(iconBlock)
+        ])
+        let treemap = stack([
             row("Tiles", countControl),
             row("Dynamic", dynamicToggle),
             row("Factor", sliderRow(coefficientSlider, coefficientValue)),
@@ -214,35 +258,148 @@ final class SettingsWindowController: NSWindowController {
             indented(note("Opens the treemap, like a menu bar click. No shortcut until you set one. Delete or Clear turns it off.")),
             row("Animation", animationToggle),
             indented(note("A quarter-second move when drilling, going back, or refreshing. Off when Reduce Motion is on. Switching Memory and CPU does not move.")),
-            separator(),
-            heading("Updates"),
+            row("Palette", paletteControl),
+            row("Colors", colorModeControl),
+            indented(note("Category uses one color per kind. Distinct keeps a stable color for each group. Current with Category matches the original colors.")),
+            row("Watch", watchStack)
+        ])
+        let updates = stack([
             row("Check", updateToggle),
             indented(note("Asks GitHub for the latest release. Nothing is downloaded or installed.")),
             row("Notify", notifyToggle),
-            indented(notifyHint),
-            separator(),
-            coffeeBlock
+            indented(notifyHint)
         ])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        formStack = stack
-        content.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18)
-        ])
-        let height = stack.fittingSize.height + 36
-        window?.setContentSize(NSSize(width: 460, height: max(height, 520)))
+        let built: [(NSToolbarItem.Identifier, NSStackView)] = [
+            (.settingsGeneral, general),
+            (.settingsMenuBar, menu),
+            (.settingsTreemap, treemap),
+            (.settingsUpdates, updates)
+        ]
+        var scrolls: [NSToolbarItem.Identifier: NSScrollView] = [:]
+        for (identifier, page) in built {
+            let scroll = scrollPage(page)
+            scroll.translatesAutoresizingMaskIntoConstraints = false
+            scroll.isHidden = identifier != currentTab
+            content.addSubview(scroll)
+            NSLayoutConstraint.activate([
+                scroll.topAnchor.constraint(equalTo: content.topAnchor),
+                scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor)
+            ])
+            scrolls[identifier] = scroll
+            pageStacks[identifier] = page
+        }
+        setPages(scrolls)
+        let toolbar = NSToolbar(identifier: "memtree.settings")
+        toolbar.delegate = self
+        toolbar.allowsUserCustomization = false
+        toolbar.autosavesConfiguration = false
+        toolbar.displayMode = .iconAndLabel
+        window?.toolbar = toolbar
+        toolbar.selectedItemIdentifier = currentTab
         showNumbers()
         refreshIcons()
         refreshCountState()
+        rebuildWatches()
         shortcutRecorder.onChange = { [weak self] combo in
             self?.onHotKey?(combo)
         }
+        fitWindow()
+    }
+
+    private var storedPages: [NSToolbarItem.Identifier: NSScrollView] = [:]
+
+    private func setPages(_ pages: [NSToolbarItem.Identifier: NSScrollView]) {
+        storedPages = pages
+    }
+
+    private func stack(_ views: [NSView]) -> NSStackView {
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        return stack
+    }
+
+    private func scrollPage(_ stack: NSStackView) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        let document = NSView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -20),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -16)
+        ])
+        scroll.documentView = document
+        document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
+        return scroll
+    }
+
+    private func fitWindow() {
+        guard let window, let stack = pageStacks[currentTab] else { return }
+        let fitting = stack.fittingSize.height + 32
+        let screen = (window.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
+        let limit = max(280, screen - 120)
+        window.setContentSize(NSSize(width: 460, height: min(max(fitting, 240), limit)))
+    }
+
+    private func showPage(_ identifier: NSToolbarItem.Identifier) {
+        currentTab = identifier
+        window?.toolbar?.selectedItemIdentifier = identifier
+        for (key, scroll) in storedPages {
+            scroll.isHidden = key != identifier
+        }
+        fitWindow()
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar,
+        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        switch itemIdentifier {
+        case .settingsGeneral:
+            item.label = "General"
+            item.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "General")
+        case .settingsMenuBar:
+            item.label = "Menu Bar"
+            item.image = NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: "Menu Bar")
+        case .settingsTreemap:
+            item.label = "Treemap"
+            item.image = NSImage(systemSymbolName: "square.grid.3x3", accessibilityDescription: "Treemap")
+        case .settingsUpdates:
+            item.label = "Updates"
+            item.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: "Updates")
+        default:
+            return nil
+        }
+        item.target = self
+        item.action = #selector(tabChosen(_:))
+        return item
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.settingsGeneral, .settingsMenuBar, .settingsTreemap, .settingsUpdates]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    @objc private func tabChosen(_ sender: NSToolbarItem) {
+        showPage(sender.itemIdentifier)
     }
 
     private func configure(_ slider: NSSlider, action: Selector) {
@@ -250,12 +407,6 @@ final class SettingsWindowController: NSWindowController {
         slider.controlSize = .small
         slider.target = self
         slider.action = action
-    }
-
-    private func heading(_ text: String) -> NSTextField {
-        let field = NSTextField(labelWithString: text)
-        field.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        return field
     }
 
     private func note(_ text: String) -> NSTextField {
@@ -315,14 +466,6 @@ final class SettingsWindowController: NSWindowController {
         line.alignment = .centerY
         line.spacing = 8
         return line
-    }
-
-    private func separator() -> NSBox {
-        let box = NSBox()
-        box.boxType = .separator
-        box.translatesAutoresizingMaskIntoConstraints = false
-        box.widthAnchor.constraint(equalToConstant: 420).isActive = true
-        return box
     }
 
     private func iconGrid() -> [NSStackView] {
@@ -399,6 +542,62 @@ final class SettingsWindowController: NSWindowController {
         onChange?(settings)
     }
 
+    private func emitWatches() {
+        guard !applying else { return }
+        onWatches?(watches)
+    }
+
+    private func rebuildWatches() {
+        watchStack.arrangedSubviews.forEach { view in
+            watchStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        if watches.isEmpty {
+            watchStack.addArrangedSubview(note("No watched groups. Right-click a treemap tile."))
+        }
+        for (index, watch) in watches.enumerated() {
+            let name = NSTextField(labelWithString: watch.name.isEmpty ? watch.id : watch.name)
+            name.lineBreakMode = .byTruncatingTail
+            name.toolTip = watch.id
+            name.translatesAutoresizingMaskIntoConstraints = false
+            name.widthAnchor.constraint(equalToConstant: 150).isActive = true
+            let popup = NSPopUpButton()
+            popup.controlSize = .small
+            popup.font = NSFont.systemFont(ofSize: 12)
+            popup.addItem(withTitle: "None")
+            popup.lastItem?.representedObject = GroupWatchPreset.noneID
+            for preset in GroupWatchPreset.all {
+                popup.addItem(withTitle: preset.label)
+                popup.lastItem?.representedObject = preset.id
+            }
+            if let item = popup.itemArray.first(where: { ($0.representedObject as? String) == watch.color }) {
+                popup.select(item)
+            } else {
+                popup.addItem(withTitle: GroupWatchPreset.label(for: watch.color))
+                popup.lastItem?.representedObject = watch.color
+                popup.select(popup.lastItem)
+            }
+            popup.tag = index
+            popup.target = self
+            popup.action = #selector(watchColorChanged(_:))
+            let delete = NSButton(title: "Delete", target: self, action: #selector(deleteWatch(_:)))
+            delete.bezelStyle = .rounded
+            delete.controlSize = .small
+            delete.tag = index
+            let line = NSStackView(views: [name, popup, delete])
+            line.orientation = .horizontal
+            line.alignment = .centerY
+            line.spacing = 8
+            watchStack.addArrangedSubview(line)
+        }
+        if watches.count >= GroupWatchList.limit {
+            watchStack.addArrangedSubview(note(GroupWatchList.fullMessage))
+        }
+        if currentTab == .settingsTreemap {
+            fitWindow()
+        }
+    }
+
     @objc private func displayChanged() {
         settings.showCPU = displayControl.selectedSegment == 1
         emit()
@@ -424,13 +623,26 @@ final class SettingsWindowController: NSWindowController {
         emit()
     }
 
+    @objc private func paletteChanged() {
+        let index = min(max(paletteControl.selectedSegment, 0), TreemapPalette.shipped.count - 1)
+        settings.treemapPalette = TreemapPalette.shipped[index].id
+        emit()
+    }
+
+    @objc private func colorModeChanged() {
+        settings.treemapColorMode = colorModeControl.selectedSegment == 1
+            ? TreemapColorMode.distinct.rawValue
+            : TreemapColorMode.category.rawValue
+        emit()
+    }
+
     func setUpdateNotificationHint(_ text: String?) {
         let value = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         notifyHint.stringValue = value
         notifyHint.isHidden = value.isEmpty
-        guard let window, let stack = formStack else { return }
-        let height = stack.fittingSize.height + 36
-        window.setContentSize(NSSize(width: 460, height: max(height, 520)))
+        if currentTab == .settingsUpdates {
+            fitWindow()
+        }
     }
 
     @objc private func updateToggleChanged() {
@@ -475,7 +687,30 @@ final class SettingsWindowController: NSWindowController {
         emit()
     }
 
+    @objc private func watchColorChanged(_ sender: NSPopUpButton) {
+        guard watches.indices.contains(sender.tag) else { return }
+        let color = sender.selectedItem?.representedObject as? String ?? GroupWatchPreset.noneID
+        let watch = watches[sender.tag]
+        _ = GroupWatchList.upsert(&watches, id: watch.id, name: watch.name, color: color)
+        rebuildWatches()
+        emitWatches()
+    }
+
+    @objc private func deleteWatch(_ sender: NSButton) {
+        guard watches.indices.contains(sender.tag) else { return }
+        _ = GroupWatchList.remove(&watches, id: watches[sender.tag].id)
+        rebuildWatches()
+        emitWatches()
+    }
+
     @objc private func openCoffee() {
         NSWorkspace.shared.open(SupportLink.url)
     }
+}
+
+private extension NSToolbarItem.Identifier {
+    static let settingsGeneral = NSToolbarItem.Identifier("general")
+    static let settingsMenuBar = NSToolbarItem.Identifier("menuBar")
+    static let settingsTreemap = NSToolbarItem.Identifier("treemap")
+    static let settingsUpdates = NSToolbarItem.Identifier("updates")
 }

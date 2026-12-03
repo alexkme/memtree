@@ -88,21 +88,29 @@ public enum TreemapPaging {
         }
     }
 
-    public static func page(items: [TreemapItem], offset: Int, pageSize: Int = TreemapPaging.pageSize) -> [TreemapItem] {
+    public static func page(
+        items: [TreemapItem],
+        offset: Int,
+        pageSize: Int = TreemapPaging.pageSize,
+        watched: Set<String> = []
+    ) -> [TreemapItem] {
         let size = max(1, pageSize)
         let ranked = items.filter { !$0.isOther && $0.value > 0 }.sorted { $0.value > $1.value }
         guard offset >= 0, offset < ranked.count else { return [] }
         let end = min(offset + size, ranked.count)
         var visible = Array(ranked[offset..<end])
-        if end < ranked.count {
-            let rest = ranked[end...]
+        let rest = ranked[end...]
+        let promoted = rest.filter { watched.contains($0.id) }
+        let rolled = rest.filter { !watched.contains($0.id) }
+        visible.append(contentsOf: promoted)
+        if !rolled.isEmpty {
             visible.append(
                 TreemapItem(
                     id: "other",
                     name: "Other",
-                    value: rest.reduce(0) { $0 + $1.value },
+                    value: rolled.reduce(0) { $0 + $1.value },
                     category: .other,
-                    childCount: rest.reduce(0) { $0 + $1.childCount },
+                    childCount: rolled.reduce(0) { $0 + $1.childCount },
                     pid: nil,
                     isOther: true
                 )

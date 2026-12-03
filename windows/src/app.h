@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace memtree {
 
@@ -49,6 +50,7 @@ private:
     void save_size(int width, int height) const;
     void show_settings();
     void apply_settings(const AppSettings& next);
+    void apply_watches(const std::vector<GroupWatch>& next);
     void apply_hotkey(const std::optional<HotKeyCombo>& combo);
     void register_hotkey();
     void schedule_update();
@@ -78,6 +80,7 @@ private:
     SettingsWindow settings_window_;
     HostMetrics latest_;
     AppSettings settings_{};
+    std::vector<GroupWatch> watches_;
     std::optional<HotKeyCombo> hotkey_;
     bool hotkey_conflict_ = false;
     std::wstring update_version_;
