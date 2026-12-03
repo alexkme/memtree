@@ -10,6 +10,8 @@ final class MenuBarController: NSObject {
     private var previousTicks: CPUTicks?
     private var latest: HostSnapshot?
     private let history: HistoryStore
+    private let groupsStore: GroupSeriesStore
+    private var groupCaptureInFlight = false
     private let settingsStore: SettingsStore
     private var settings: AppSettings
     private var treemap: TreemapWindowController?
@@ -26,7 +28,9 @@ final class MenuBarController: NSObject {
     private var shownToolTip: String?
 
     override init() {
-        history = HistoryStore(directory: AppPaths.supportDirectory())
+        let support = AppPaths.supportDirectory()
+        history = HistoryStore(directory: support)
+        groupsStore = GroupSeriesStore(directory: support)
         settingsStore = SettingsStore(defaults: .standard)
         settings = settingsStore.load()
         super.init()
@@ -219,6 +223,36 @@ final class MenuBarController: NSObject {
     private func recordHistory() {
         guard let latest else { return }
         history.record(HistorySample(snapshot: latest))
+        recordGroups()
+    }
+
+    /// Group samples are due every five minutes, and only from this history path.
+    /// The 5/8/10 second menu tick does not call here, and a minute that is not due
+    /// does not walk processes.
+    private func recordGroups() {
+        let nowMs = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+        guard groupsStore.isDue(nowMs: nowMs) else {
+            groupsStore.flushIfPending()
+            return
+        }
+        if let reused = treemap?.reusableGroups() {
+            groupsStore.record(reused.map(GroupObservation.init(group:)), nowMs: nowMs)
+            return
+        }
+        guard !groupCaptureInFlight else { return }
+        groupCaptureInFlight = true
+        Task { [weak self] in
+            let snapshot = await Task.detached(priority: .utility) {
+                ProcessSnapshotter.capture(previous: nil, waitIfNeeded: true)
+            }.value
+            let observations = snapshot.groups.map { GroupObservation(group: $0) }
+            let stamped = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.groupCaptureInFlight = false
+                self.groupsStore.record(observations, nowMs: stamped)
+            }
+        }
     }
 
     @objc private func handleClick(_ sender: NSStatusBarButton) {

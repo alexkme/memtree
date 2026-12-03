@@ -204,6 +204,57 @@ final class GroupSeriesTests: XCTestCase {
         XCTAssertEqual(GroupRetention.operating.fiveCapacity, 2016)
     }
 
+    func testPackedAppendMatchesTheObjectCodec() throws {
+        let now = Int64(1_700_000_000_000)
+        var series = GroupSeries()
+        GroupSeriesCodec.appendOperatingSample([
+            GroupObservation(id: "app:old", name: "Old", memoryBytes: 64 * mb, cpuPercent: nil)
+        ], at: now - 8 * GroupSeriesCodec.dayMs, into: &series)
+        GroupSeriesCodec.appendOperatingSample([
+            GroupObservation(id: "app:big", name: "Big", memoryBytes: 40 * mb, cpuPercent: 1.5),
+            GroupObservation(id: "app:mid", name: "Mid", memoryBytes: 32 * mb, cpuPercent: nil)
+        ], at: now - GroupSeriesCodec.fiveMs, into: &series)
+        let base = try XCTUnwrap(GroupSeriesCodec.encode(series))
+        XCTAssertEqual(GroupSeriesCodec.inspect(base)?.lastFiveMs, now - GroupSeriesCodec.fiveMs)
+        let observations = [
+            GroupObservation(id: "app:big", name: "Bigger", memoryBytes: 80 * mb, cpuPercent: 9),
+            GroupObservation(id: "app:hot", name: "Hot", memoryBytes: mb, cpuPercent: 12),
+            GroupObservation(id: "app:tiny", name: "Tiny", memoryBytes: mb, cpuPercent: 0.5)
+        ]
+        let packed = try XCTUnwrap(GroupSeriesCodec.operatingPacked(appending: observations, at: now, to: base))
+        var object = try XCTUnwrap(GroupSeriesCodec.decode(base))
+        GroupSeriesCodec.appendOperatingSample(observations, at: now, into: &object)
+        XCTAssertEqual(packed, GroupSeriesCodec.encode(object))
+        let replaced = try XCTUnwrap(GroupSeriesCodec.operatingPacked(
+            appending: observations, at: now, to: Data([0, 1, 2, 3])
+        ))
+        var fresh = GroupSeries()
+        GroupSeriesCodec.appendOperatingSample(observations, at: now, into: &fresh)
+        XCTAssertEqual(replaced, GroupSeriesCodec.encode(fresh))
+    }
+
+    func testPackedAppendCapsTheRingLikeTheObjectCodec() throws {
+        let now = Int64(1_700_000_000_000)
+        var series = GroupSeries()
+        for index in 0..<2016 {
+            let stamp = now - Int64(2015 - index) * GroupSeriesCodec.fiveMs
+            GroupSeriesCodec.appendOperatingSample([
+                GroupObservation(id: "app:a", name: "A", memoryBytes: 40 * mb, cpuPercent: nil)
+            ], at: stamp, into: &series)
+        }
+        let base = try XCTUnwrap(GroupSeriesCodec.encode(series))
+        let next = GroupObservation(id: "app:a", name: "A", memoryBytes: 48 * mb, cpuPercent: nil)
+        let at = now + GroupSeriesCodec.fiveMs
+        let packed = try XCTUnwrap(GroupSeriesCodec.operatingPacked(appending: [next], at: at, to: base))
+        var object = try XCTUnwrap(GroupSeriesCodec.decode(base))
+        GroupSeriesCodec.appendOperatingSample([next], at: at, into: &object)
+        XCTAssertEqual(packed, GroupSeriesCodec.encode(object))
+        let decoded = try XCTUnwrap(GroupSeriesCodec.decode(packed))
+        XCTAssertEqual(decoded.fiveMinute.count, 2016)
+        XCTAssertEqual(decoded.fiveMinute.first?.timestampMs, now - Int64(2014) * GroupSeriesCodec.fiveMs)
+        XCTAssertEqual(decoded.fiveMinute.last?.entries.first?.memoryBytes, 48 * mb)
+    }
+
     func testRollupAveragesIdsSeenAtLeastTwice() {
         let rolled = GroupSeriesCodec.rollupFive([
             minute(1_000, [entry(0, 10, 100, true), entry(1, 7, 0, false)]),

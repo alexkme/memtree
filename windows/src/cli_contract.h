@@ -1,5 +1,6 @@
 #pragma once
 
+#include "groups_codec.h"
 #include "history_codec.h"
 #include "json_write.h"
 
@@ -231,13 +232,23 @@ struct FindResult {
 
 FindResult find_matches(const std::vector<TopGroup>& groups, const std::string& query, bool cpu, int count);
 
+// Operating point: five-minute samples. A null series with missing=true is the
+// default, so a caller that has not loaded groups.bin reports coverage "missing".
+struct FindSeries {
+    const GroupSeries* series = nullptr;
+    bool missing = true;
+    bool corrupt = false;
+    std::optional<std::int64_t> since_unix_s;
+};
+
 std::string find_json(
     const FindResult& found,
     const std::string& query,
     bool cpu,
     int count,
     std::string_view tool_version,
-    std::int64_t now_unix_s);
+    std::int64_t now_unix_s,
+    const FindSeries& series = {});
 
 std::string version_json(
     std::string_view version,

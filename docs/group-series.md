@@ -1,6 +1,6 @@
 # Group series (`groups.bin`)
 
-M3 decides the on-disk layout and the collection settings. The menu bar and tray apps do not read or write `groups.bin` yet. M4 does that.
+M3 decides the on-disk layout and the collection settings. M4 records and reads `groups.bin` at the operating point below.
 
 The same little-endian layout is used on macOS and Windows. Members, paths, and arguments are not stored.
 
@@ -264,16 +264,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure-idle.ps1 -Se
 
 That prints private working set and CPU percent of one core. It does not write `groups.bin`. Add the scan CPU from `groups_scan_measure.exe` (the 5-minute projection) to that idle CPU. The sum should stay under 0.1%. Private working set plus about 557,056 bytes for the packed series should stay under 20 MB. If either fails, continue the ladder from K=15 at 5 minutes, then 3-day retention (864 five-minute samples) if memory is still over, and stop rather than dropping the series.
 
-`groups_codec.cpp` is not in the `memtree` CMake target yet, so `build.cmd` does not start writing `groups.bin`.
+`groups_codec.cpp` and `groups_store.cpp` are in the `memtree` CMake target, so a tray build writes `groups.bin`. That build was not run on the Mac.
 
 ## Code
 
 | Piece | Role |
 | --- | --- |
-| `windows/src/groups_codec.h`, `groups_codec.cpp` | Portable encode, decode, select, rollup, trim, coverage. No Win32 headers |
+| `windows/src/groups_codec.h`, `groups_codec.cpp` | Portable encode, decode, select, rollup, trim, coverage, trend. No Win32 headers |
+| `windows/src/groups_store.h`, `groups_store.cpp` | Tray ring, 10-minute flush, file read |
 | `windows/tests/groups_codec_test.cpp` | Host test, including the golden file |
 | `windows/tests/fixtures/groups-mgp1.hex` | Golden bytes |
-| `macos/Sources/MemtreeCore/GroupSeries.swift` | Same behavior, not called by the app or the CLI |
+| `macos/Sources/MemtreeCore/GroupSeries.swift` | Same codec. The menu bar app and the CLI call it |
+| `macos/Sources/MemtreeCore/GroupSeriesStore.swift` | Menu bar packed ring and file |
 | `macos/Tests/MemtreeTests/GroupSeriesTests.swift` | Same cases, plus the full-file size |
 | `macos/Tests/MemtreeTests/GroupSeriesMeasureTests.swift` | Skipped unless `MEMTREE_MEASURE=1` |
 

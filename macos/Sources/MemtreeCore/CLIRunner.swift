@@ -109,12 +109,14 @@ public enum CLIRunner {
             )
         case .treeImage(let png, let openAfterWrite, let cpu):
             return treeImage(png: png, openAfterWrite: openAfterWrite, cpu: cpu)
-        case .find(let query, let count, let sort, _):
+        case .find(let query, let count, let sort, let since):
             return find(
                 query: query,
                 count: count ?? CLIDefaults.findCount,
                 sort: sort,
                 json: invocation.json,
+                since: since,
+                directory: directory,
                 toolVersion: version,
                 now: now
             )
@@ -236,6 +238,8 @@ public enum CLIRunner {
         count: Int,
         sort: TopSort,
         json: Bool,
+        since: Date?,
+        directory: URL,
         toolVersion: String,
         now: Date
     ) -> CLIResult {
@@ -247,7 +251,9 @@ public enum CLIRunner {
             sort: sort,
             json: json,
             toolVersion: toolVersion,
-            now: now
+            now: now,
+            since: since,
+            series: GroupSeriesFile.load(directory: directory)
         )
     }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Packed `groups.bin` (`MGP1`). The menu bar app does not read or write this yet.
+/// Packed `groups.bin` (`MGP1`). The menu bar app keeps one packed buffer.
 /// Byte layout, selection, and coverage: `docs/group-series.md`.
 public struct GroupObservation: Equatable, Sendable {
     public var id: String
@@ -13,6 +13,10 @@ public struct GroupObservation: Equatable, Sendable {
         self.name = name
         self.memoryBytes = memoryBytes
         self.cpuPercent = cpuPercent
+    }
+
+    public init(group: ProcessGroup) {
+        self.init(id: group.id, name: group.name, memoryBytes: group.footprint, cpuPercent: group.cpuPercent)
     }
 }
 
@@ -144,6 +148,38 @@ public struct GroupCoverage: Equatable, Sendable {
         self.fromMs = fromMs
         self.toMs = toMs
         self.reason = reason
+    }
+}
+
+public struct GroupTrendPoint: Equatable, Sendable {
+    public var timestampMs: Int64
+    public var memoryBytes: UInt64
+    public var cpuCenti: Int
+    public var cpuValid: Bool
+
+    public init(timestampMs: Int64, memoryBytes: UInt64, cpuCenti: Int, cpuValid: Bool) {
+        self.timestampMs = timestampMs
+        self.memoryBytes = memoryBytes
+        self.cpuCenti = cpuCenti
+        self.cpuValid = cpuValid
+    }
+}
+
+public struct GroupFileInfo: Equatable, Sendable {
+    public var lastFiveMs: Int64?
+
+    public init(lastFiveMs: Int64?) {
+        self.lastFiveMs = lastFiveMs
+    }
+}
+
+public struct GroupTrend: Equatable, Sendable {
+    public var available: Bool
+    public var points: [GroupTrendPoint]
+
+    public init(available: Bool, points: [GroupTrendPoint]) {
+        self.available = available
+        self.points = points
     }
 }
 
@@ -396,13 +432,135 @@ public enum GroupSeriesCodec {
         )
     }
 
+    /// Valid file, or nil when the bytes are not MGP1. Does not build per-entry objects.
+    public static func inspect(_ data: Data) -> GroupFileInfo? {
+        guard let parsed = parsePack([UInt8](data)) else { return nil }
+        return GroupFileInfo(lastFiveMs: parsed.five.last?.stamp)
+    }
+
+    /// Appends one operating-point sample by copying kept sample bytes.
+    /// A buffer that does not parse is replaced with a fresh file.
+    public static func operatingPacked(appending observations: [GroupObservation], at nowMs: Int64, to packed: Data) -> Data? {
+        guard nowMs > 0 else { return nil }
+        let bytes = [UInt8](packed)
+        var ids: [String] = []
+        var names: [String] = []
+        var spans: [PackSpan] = []
+        if let parsed = bytes.isEmpty ? nil : parsePack(bytes) {
+            ids = parsed.ids
+            names = parsed.names
+            spans = parsed.five
+        }
+        let retention = GroupRetention.operating
+        var kept: [PackSpan] = []
+        kept.reserveCapacity(spans.count)
+        for span in spans {
+            if span.stamp <= 0 || span.stamp > nowMs + futureSlackMs { continue }
+            if span.stamp + retention.fiveWindowMs < nowMs { continue }
+            kept.append(span)
+        }
+        var entries: [GroupEntry] = []
+        for group in select(observations, config: .operating) {
+            guard let index = internPacked(group, ids: &ids, names: &names) else { return nil }
+            let cpu = centi(group.cpuPercent)
+            entries.append(GroupEntry(
+                idIndex: index,
+                memoryBytes: group.memoryBytes,
+                cpuCenti: cpu.value,
+                cpuValid: cpu.valid
+            ))
+        }
+        if kept.count + 1 > retention.fiveCapacity {
+            kept.removeFirst(kept.count + 1 - retention.fiveCapacity)
+        }
+        var table: [UInt8] = []
+        for index in ids.indices {
+            let id = Array(ids[index].utf8)
+            let name = Array(names[index].utf8)
+            if id.isEmpty || id.count > 65_535 || name.count > 65_535 { return nil }
+            appendU16(id.count, to: &table)
+            table.append(contentsOf: id)
+            appendU16(name.count, to: &table)
+            table.append(contentsOf: name)
+        }
+        var samples: [UInt8] = []
+        samples.reserveCapacity(kept.count * sampleHeaderBytes + sampleHeaderBytes + entries.count * entryBytes)
+        for span in kept {
+            samples.append(contentsOf: bytes[span.start..<span.end])
+        }
+        guard appendSample(GroupSample(timestampMs: nowMs, entries: entries), idCount: ids.count, to: &samples) else {
+            return nil
+        }
+        guard table.count <= Int(UInt32.max), headerBytes + table.count + samples.count <= maxFileBytes else { return nil }
+        var out: [UInt8] = []
+        out.reserveCapacity(headerBytes + table.count + samples.count)
+        out.append(contentsOf: [0x4d, 0x47, 0x50, 0x31])
+        appendU16(version, to: &out)
+        appendU16(0, to: &out)
+        appendU16(0, to: &out)
+        appendU16(kept.count + 1, to: &out)
+        appendU32(table.count, to: &out)
+        out.append(contentsOf: table)
+        out.append(contentsOf: samples)
+        return Data(out)
+    }
+
+    /// Operating point. Appends the current selection as one 5-minute sample.
+    public static func appendOperatingSample(
+        _ observations: [GroupObservation],
+        at nowMs: Int64,
+        into series: inout GroupSeries
+    ) {
+        guard nowMs > 0 else { return }
+        var entries: [GroupEntry] = []
+        for group in select(observations, config: .operating) {
+            let index = intern(group, into: &series)
+            let cpu = centi(group.cpuPercent)
+            entries.append(GroupEntry(
+                idIndex: index,
+                memoryBytes: group.memoryBytes,
+                cpuCenti: cpu.value,
+                cpuValid: cpu.valid
+            ))
+        }
+        series.fiveMinute.append(GroupSample(timestampMs: nowMs, entries: entries))
+        trim(&series, nowMs: nowMs, retention: .operating)
+    }
+
+    /// `none` or reason `short` is unavailable. An unknown id is unavailable.
+    /// A partial series with a gap still returns the points that exist.
+    public static func trend(series: GroupSeries?, id: String, query: GroupCoverageQuery) -> GroupTrend {
+        let reported = coverage(series: series, query: query)
+        if reported.status == "none" || reported.reason == "short" {
+            return GroupTrend(available: false, points: [])
+        }
+        guard let series, !query.missing, !query.corrupt, let idIndex = series.ids.firstIndex(of: id) else {
+            return GroupTrend(available: false, points: [])
+        }
+        let horizon = query.nowMs + futureSlackMs
+        let samples = usesFive(series: series, query: query, horizon: horizon) ? series.fiveMinute : series.oneMinute
+        var points: [GroupTrendPoint] = []
+        for sample in samples {
+            guard sample.timestampMs > 0, sample.timestampMs >= query.sinceMs, sample.timestampMs <= horizon else { continue }
+            guard let entry = sample.entries.last(where: { $0.idIndex == idIndex }) else { continue }
+            points.append(GroupTrendPoint(
+                timestampMs: sample.timestampMs,
+                memoryBytes: entry.memoryBytes,
+                cpuCenti: entry.cpuValid ? entry.cpuCenti : 0,
+                cpuValid: entry.cpuValid
+            ))
+        }
+        points.sort { $0.timestampMs < $1.timestampMs }
+        if points.isEmpty {
+            return GroupTrend(available: false, points: [])
+        }
+        return GroupTrend(available: true, points: points)
+    }
+
     public static func coverage(series: GroupSeries?, query: GroupCoverageQuery) -> GroupCoverage {
         let horizon = query.nowMs + futureSlackMs
-        let longWindow = query.nowMs > query.sinceMs && query.nowMs - query.sinceMs > dayMs
         let usable = (query.corrupt || query.missing) ? nil : series
-        let oneInWindow = count(in: usable?.oneMinute ?? [], sinceMs: query.sinceMs, horizonMs: horizon)
-        let fiveInWindow = count(in: usable?.fiveMinute ?? [], sinceMs: query.sinceMs, horizonMs: horizon)
-        let useFive = !query.oneMinuteEnabled || longWindow || (oneInWindow == 0 && fiveInWindow > 0)
+        let useFive = usesFive(series: series, query: query, horizon: horizon)
         let resolution = useFive ? "5m" : "1m"
         let bucket = useFive ? fiveMs : minuteMs
         if query.corrupt {
@@ -506,6 +664,116 @@ public enum GroupSeriesCodec {
             kept.removeFirst(kept.count - capacity)
         }
         return kept
+    }
+
+    private static func usesFive(series: GroupSeries?, query: GroupCoverageQuery, horizon: Int64) -> Bool {
+        let longWindow = query.nowMs > query.sinceMs && query.nowMs - query.sinceMs > dayMs
+        let usable = (query.corrupt || query.missing) ? nil : series
+        let oneInWindow = count(in: usable?.oneMinute ?? [], sinceMs: query.sinceMs, horizonMs: horizon)
+        let fiveInWindow = count(in: usable?.fiveMinute ?? [], sinceMs: query.sinceMs, horizonMs: horizon)
+        return !query.oneMinuteEnabled || longWindow || (oneInWindow == 0 && fiveInWindow > 0)
+    }
+
+    private struct PackSpan {
+        var start: Int
+        var end: Int
+        var stamp: Int64
+    }
+
+    private struct ParsedPack {
+        var ids: [String]
+        var names: [String]
+        var five: [PackSpan]
+    }
+
+    /// Walks the file and checks entry indices without retaining them.
+    private static func parsePack(_ bytes: [UInt8]) -> ParsedPack? {
+        guard bytes.count >= headerBytes, bytes.count <= maxFileBytes else { return nil }
+        guard bytes[0] == 0x4d, bytes[1] == 0x47, bytes[2] == 0x50, bytes[3] == 0x31 else { return nil }
+        guard readU16(bytes, 4) == version else { return nil }
+        let oneCount = readU16(bytes, 8)
+        let fiveCount = readU16(bytes, 10)
+        let tableBytes = Int(readU32(bytes, 12))
+        var offset = headerBytes
+        guard offset + tableBytes <= bytes.count else { return nil }
+        let tableEnd = offset + tableBytes
+        var parsed = ParsedPack(ids: [], names: [], five: [])
+        parsed.ids.reserveCapacity(64)
+        while offset < tableEnd {
+            guard offset + 2 <= tableEnd else { return nil }
+            let idLength = readU16(bytes, offset)
+            offset += 2
+            guard idLength > 0, offset + idLength + 2 <= tableEnd else { return nil }
+            guard let id = String(bytes: bytes[offset..<(offset + idLength)], encoding: .utf8) else { return nil }
+            offset += idLength
+            let nameLength = readU16(bytes, offset)
+            offset += 2
+            guard offset + nameLength <= tableEnd else { return nil }
+            guard let name = String(bytes: bytes[offset..<(offset + nameLength)], encoding: .utf8) else { return nil }
+            offset += nameLength
+            parsed.ids.append(id)
+            parsed.names.append(name)
+        }
+        guard offset == tableEnd, parsed.ids.count <= 65_535 else { return nil }
+        var seen = [Bool](repeating: false, count: parsed.ids.count)
+        for _ in 0..<oneCount {
+            guard skipSample(bytes, &offset, seen: &seen) != nil else { return nil }
+        }
+        parsed.five.reserveCapacity(fiveCount)
+        for _ in 0..<fiveCount {
+            let start = offset
+            guard let stamp = skipSample(bytes, &offset, seen: &seen) else { return nil }
+            parsed.five.append(PackSpan(start: start, end: offset, stamp: stamp))
+        }
+        guard offset == bytes.count else { return nil }
+        return parsed
+    }
+
+    private static func skipSample(_ bytes: [UInt8], _ offset: inout Int, seen: inout [Bool]) -> Int64? {
+        guard offset + sampleHeaderBytes <= bytes.count else { return nil }
+        let stamp = readI64(bytes, offset)
+        let count = readU16(bytes, offset + 8)
+        offset += sampleHeaderBytes
+        guard stamp > 0, count <= maxEntriesPerSample, offset + count * entryBytes <= bytes.count else { return nil }
+        for index in seen.indices { seen[index] = false }
+        for _ in 0..<count {
+            let idIndex = readU16(bytes, offset)
+            if idIndex >= seen.count || seen[idIndex] { return nil }
+            seen[idIndex] = true
+            offset += entryBytes
+        }
+        return stamp
+    }
+
+    private static func internPacked(_ group: GroupObservation, ids: inout [String], names: inout [String]) -> Int? {
+        if let index = ids.firstIndex(of: group.id) {
+            if !group.name.isEmpty {
+                names[index] = group.name
+            }
+            return index
+        }
+        guard ids.count < 65_535 else { return nil }
+        ids.append(group.id)
+        names.append(group.name)
+        return ids.count - 1
+    }
+
+    private static func intern(_ group: GroupObservation, into series: inout GroupSeries) -> Int {
+        if let index = series.ids.firstIndex(of: group.id) {
+            if !group.name.isEmpty {
+                series.names[index] = group.name
+            }
+            return index
+        }
+        series.ids.append(group.id)
+        series.names.append(group.name)
+        return series.ids.count - 1
+    }
+
+    private static func centi(_ percent: Double?) -> (value: Int, valid: Bool) {
+        guard let percent, percent.isFinite, percent >= 0 else { return (0, false) }
+        let rounded = Int((percent * 100).rounded())
+        return (min(max(rounded, 0), 65_535), true)
     }
 
     private static func count(in samples: [GroupSample], sinceMs: Int64, horizonMs: Int64) -> Int {

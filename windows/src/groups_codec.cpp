@@ -261,6 +261,161 @@ int count_in_window(const std::vector<GroupSample>& samples, std::int64_t since_
     return count;
 }
 
+struct RingPick {
+    bool use_five = false;
+    const char* resolution = "1m";
+    std::int64_t bucket = kGroupSeriesMinuteMs;
+    std::int64_t horizon = 0;
+};
+
+RingPick pick_ring(const GroupSeries* series, const GroupCoverageQuery& query) {
+    RingPick pick;
+    pick.horizon = query.now_ms + kGroupSeriesFutureSlackMs;
+    const bool long_window = query.now_ms > query.since_ms && (query.now_ms - query.since_ms) > kGroupSeriesDayMs;
+    const GroupSeries* usable = query.corrupt || query.missing ? nullptr : series;
+    const int one_in_window = usable == nullptr ? 0 : count_in_window(usable->one, query.since_ms, pick.horizon);
+    const int five_in_window = usable == nullptr ? 0 : count_in_window(usable->five, query.since_ms, pick.horizon);
+    pick.use_five = !query.one_minute_enabled || long_window || (one_in_window == 0 && five_in_window > 0);
+    pick.resolution = pick.use_five ? "5m" : "1m";
+    pick.bucket = pick.use_five ? kGroupSeriesFiveMs : kGroupSeriesMinuteMs;
+    return pick;
+}
+
+void write_cpu(const GroupObservation& group, GroupEntry& entry) {
+    entry.cpu_centi = 0;
+    entry.cpu_valid = false;
+    if (!group.cpu_known || !std::isfinite(group.cpu_percent) || group.cpu_percent < 0.0) {
+        return;
+    }
+    const long long rounded = std::lround(group.cpu_percent * 100.0);
+    if (rounded < 0) {
+        return;
+    }
+    entry.cpu_centi = static_cast<std::uint16_t>(std::min<long long>(rounded, 65535));
+    entry.cpu_valid = true;
+}
+
+struct SampleSpan {
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    std::int64_t stamp = 0;
+};
+
+struct ParsedPack {
+    std::vector<std::string> ids;
+    std::vector<std::string> names;
+    std::vector<SampleSpan> five;
+};
+
+bool skip_sample(const unsigned char* data, std::size_t size, std::size_t& offset, std::size_t id_count, SampleSpan* span) {
+    if (offset + static_cast<std::size_t>(kGroupSampleHeaderBytes) > size) {
+        return false;
+    }
+    const std::size_t begin = offset;
+    const std::uint64_t stamp = read_u64(data + offset);
+    if (stamp == 0 || stamp > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        return false;
+    }
+    const unsigned count = read_u16(data + offset + 8);
+    offset += static_cast<std::size_t>(kGroupSampleHeaderBytes);
+    if (count > static_cast<unsigned>(kGroupSeriesMaxEntries)) {
+        return false;
+    }
+    const std::size_t bytes = static_cast<std::size_t>(count) * static_cast<std::size_t>(kGroupEntryBytes);
+    if (offset + bytes > size) {
+        return false;
+    }
+    std::vector<char> seen(id_count, 0);
+    for (unsigned index = 0; index < count; ++index) {
+        const unsigned id_index = read_u16(data + offset);
+        if (id_index >= id_count || seen[id_index]) {
+            return false;
+        }
+        seen[id_index] = 1;
+        offset += static_cast<std::size_t>(kGroupEntryBytes);
+    }
+    if (span != nullptr) {
+        span->begin = begin;
+        span->end = offset;
+        span->stamp = static_cast<std::int64_t>(stamp);
+    }
+    return true;
+}
+
+std::optional<ParsedPack> parse_pack(const unsigned char* data, std::size_t size) {
+    if (data == nullptr || size < static_cast<std::size_t>(kGroupSeriesHeaderBytes) || size > kGroupSeriesMaxBytes) {
+        return std::nullopt;
+    }
+    if (std::memcmp(data, "MGP1", 4) != 0 || read_u16(data + 4) != static_cast<unsigned>(kGroupSeriesVersion)) {
+        return std::nullopt;
+    }
+    const int one_count = static_cast<int>(read_u16(data + 8));
+    const int five_count = static_cast<int>(read_u16(data + 10));
+    const std::uint32_t table_bytes = read_u32(data + 12);
+    std::size_t offset = static_cast<std::size_t>(kGroupSeriesHeaderBytes);
+    if (static_cast<std::size_t>(table_bytes) > size - offset) {
+        return std::nullopt;
+    }
+    const std::size_t table_end = offset + table_bytes;
+    ParsedPack parsed;
+    while (offset < table_end) {
+        if (offset + 2 > table_end) {
+            return std::nullopt;
+        }
+        const unsigned id_len = read_u16(data + offset);
+        offset += 2;
+        if (id_len == 0 || offset + id_len + 2 > table_end || !utf8_ok(data + offset, id_len)) {
+            return std::nullopt;
+        }
+        parsed.ids.emplace_back(reinterpret_cast<const char*>(data + offset), id_len);
+        offset += id_len;
+        const unsigned name_len = read_u16(data + offset);
+        offset += 2;
+        if (offset + name_len > table_end || !utf8_ok(data + offset, name_len)) {
+            return std::nullopt;
+        }
+        parsed.names.emplace_back(reinterpret_cast<const char*>(data + offset), name_len);
+        offset += name_len;
+    }
+    if (offset != table_end || parsed.ids.size() > 65535) {
+        return std::nullopt;
+    }
+    for (int index = 0; index < one_count; ++index) {
+        if (!skip_sample(data, size, offset, parsed.ids.size(), nullptr)) {
+            return std::nullopt;
+        }
+    }
+    parsed.five.reserve(static_cast<std::size_t>(five_count));
+    for (int index = 0; index < five_count; ++index) {
+        SampleSpan span;
+        if (!skip_sample(data, size, offset, parsed.ids.size(), &span)) {
+            return std::nullopt;
+        }
+        parsed.five.push_back(span);
+    }
+    if (offset != size) {
+        return std::nullopt;
+    }
+    return parsed;
+}
+
+int intern_strings(std::vector<std::string>& ids, std::vector<std::string>& names, const GroupObservation& group) {
+    for (std::size_t index = 0; index < ids.size(); ++index) {
+        if (ids[index] == group.id) {
+            if (!group.name.empty()) {
+                names[index] = group.name;
+            }
+            return static_cast<int>(index);
+        }
+    }
+    if (ids.size() >= 65535) {
+        return -1;
+    }
+    ids.push_back(group.id);
+    names.push_back(group.name);
+    return static_cast<int>(ids.size() - 1);
+}
+
 }  // namespace
 
 std::vector<GroupObservation> select_groups(
@@ -424,6 +579,19 @@ std::optional<GroupSeries> decode_groups(const unsigned char* data, std::size_t 
     return series;
 }
 
+GroupFileInfo inspect_groups(const unsigned char* data, std::size_t size) {
+    GroupFileInfo info;
+    const auto parsed = parse_pack(data, size);
+    if (!parsed) {
+        return info;
+    }
+    info.valid = true;
+    if (!parsed->five.empty()) {
+        info.last_five_ms = parsed->five.back().stamp;
+    }
+    return info;
+}
+
 GroupSample rollup_five(const std::vector<GroupSample>& minutes) {
     GroupSample out;
     if (minutes.empty()) {
@@ -508,15 +676,12 @@ void trim_groups(GroupSeries& series, std::int64_t now_ms, const GroupRetention&
 }
 
 GroupCoverage coverage_for(const GroupSeries* series, const GroupCoverageQuery& query) {
-    const std::int64_t horizon = query.now_ms + kGroupSeriesFutureSlackMs;
-    const bool long_window = query.now_ms > query.since_ms && (query.now_ms - query.since_ms) > kGroupSeriesDayMs;
+    const RingPick pick = pick_ring(series, query);
+    const std::int64_t horizon = pick.horizon;
     const GroupSeries* usable = query.corrupt || query.missing ? nullptr : series;
-    const int one_in_window = usable == nullptr ? 0 : count_in_window(usable->one, query.since_ms, horizon);
-    const int five_in_window = usable == nullptr ? 0 : count_in_window(usable->five, query.since_ms, horizon);
-    const bool use_five = !query.one_minute_enabled || long_window || (one_in_window == 0 && five_in_window > 0);
     GroupCoverage coverage;
-    coverage.resolution = use_five ? "5m" : "1m";
-    const std::int64_t bucket = use_five ? kGroupSeriesFiveMs : kGroupSeriesMinuteMs;
+    coverage.resolution = pick.resolution;
+    const std::int64_t bucket = pick.bucket;
     if (query.corrupt) {
         coverage.status = "none";
         coverage.reason = "corrupt";
@@ -527,7 +692,7 @@ GroupCoverage coverage_for(const GroupSeries* series, const GroupCoverageQuery& 
         coverage.reason = "missing";
         return coverage;
     }
-    const std::vector<GroupSample>& chosen = use_five ? usable->five : usable->one;
+    const std::vector<GroupSample>& chosen = pick.use_five ? usable->five : usable->one;
     std::vector<GroupSample> stored;
     for (const GroupSample& sample : chosen) {
         if (sample.timestamp_ms > 0 && sample.timestamp_ms <= horizon) {
@@ -568,6 +733,148 @@ GroupCoverage coverage_for(const GroupSeries* series, const GroupCoverageQuery& 
     coverage.status = "full";
     coverage.reason = nullptr;
     return coverage;
+}
+
+bool group_buffer_due(const GroupBuffer& buffer, std::int64_t now_ms) {
+    if (!buffer.last_five_ms) {
+        return true;
+    }
+    if (*buffer.last_five_ms > now_ms + kGroupSeriesFutureSlackMs) {
+        return true;
+    }
+    return now_ms - *buffer.last_five_ms >= kGroupSeriesFiveMs;
+}
+
+bool group_buffer_record(GroupBuffer& buffer, const std::vector<GroupObservation>& groups, std::int64_t now_ms) {
+    if (now_ms <= 0 || !group_buffer_due(buffer, now_ms)) {
+        return false;
+    }
+    std::vector<std::string> ids;
+    std::vector<std::string> names;
+    std::vector<SampleSpan> kept;
+    if (!buffer.missing && !buffer.corrupt && !buffer.packed.empty()) {
+        if (auto parsed = parse_pack(buffer.packed.data(), buffer.packed.size())) {
+            ids = std::move(parsed->ids);
+            names = std::move(parsed->names);
+            const GroupRetention retention = group_retention_operating();
+            for (const SampleSpan& span : parsed->five) {
+                if (span.stamp <= 0 || span.stamp > now_ms + kGroupSeriesFutureSlackMs) {
+                    continue;
+                }
+                if (span.stamp + retention.five_window_ms < now_ms) {
+                    continue;
+                }
+                kept.push_back(span);
+            }
+            if (static_cast<int>(kept.size()) + 1 > retention.five_capacity) {
+                kept.erase(kept.begin(), kept.end() - (retention.five_capacity - 1));
+            }
+        }
+    }
+    GroupSample sample;
+    sample.timestamp_ms = now_ms;
+    for (const GroupObservation& group : select_groups(groups, group_select_operating())) {
+        const int index = intern_strings(ids, names, group);
+        if (index < 0) {
+            continue;
+        }
+        GroupEntry entry;
+        entry.id_index = static_cast<std::uint16_t>(index);
+        entry.memory_bytes = group.memory_bytes;
+        write_cpu(group, entry);
+        sample.entries.push_back(entry);
+    }
+    std::vector<unsigned char> table;
+    for (std::size_t index = 0; index < ids.size(); ++index) {
+        if (ids[index].empty() || ids[index].size() > 65535 || names[index].size() > 65535) {
+            return false;
+        }
+        append_u16(table, static_cast<unsigned>(ids[index].size()));
+        table.insert(table.end(), ids[index].begin(), ids[index].end());
+        append_u16(table, static_cast<unsigned>(names[index].size()));
+        table.insert(table.end(), names[index].begin(), names[index].end());
+    }
+    std::vector<unsigned char> samples;
+    for (const SampleSpan& span : kept) {
+        samples.insert(
+            samples.end(),
+            buffer.packed.begin() + static_cast<std::ptrdiff_t>(span.begin),
+            buffer.packed.begin() + static_cast<std::ptrdiff_t>(span.end));
+    }
+    if (!append_sample(samples, sample, ids.size())) {
+        return false;
+    }
+    if (table.size() > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()) ||
+        static_cast<std::size_t>(kGroupSeriesHeaderBytes) + table.size() + samples.size() > kGroupSeriesMaxBytes) {
+        return false;
+    }
+    std::vector<unsigned char> bytes;
+    bytes.reserve(static_cast<std::size_t>(kGroupSeriesHeaderBytes) + table.size() + samples.size());
+    bytes.insert(bytes.end(), {'M', 'G', 'P', '1'});
+    append_u16(bytes, static_cast<unsigned>(kGroupSeriesVersion));
+    append_u16(bytes, 0);
+    append_u16(bytes, 0);
+    append_u16(bytes, static_cast<unsigned>(kept.size() + 1));
+    append_u32(bytes, static_cast<std::uint32_t>(table.size()));
+    bytes.insert(bytes.end(), table.begin(), table.end());
+    bytes.insert(bytes.end(), samples.begin(), samples.end());
+    buffer.packed = std::move(bytes);
+    buffer.missing = false;
+    buffer.corrupt = false;
+    buffer.dirty = true;
+    buffer.last_five_ms = now_ms;
+    return true;
+}
+
+GroupTrend trend_for(const GroupSeries* series, std::string_view id, const GroupCoverageQuery& query) {
+    GroupTrend trend;
+    const GroupCoverage coverage = coverage_for(series, query);
+    if (std::strcmp(coverage.status, "none") == 0) {
+        return trend;
+    }
+    if (coverage.reason != nullptr && std::strcmp(coverage.reason, "short") == 0) {
+        return trend;
+    }
+    if (series == nullptr || query.missing || query.corrupt || id.empty()) {
+        return trend;
+    }
+    int id_index = -1;
+    for (std::size_t index = 0; index < series->ids.size(); ++index) {
+        if (series->ids[index] == id) {
+            id_index = static_cast<int>(index);
+            break;
+        }
+    }
+    if (id_index < 0) {
+        return trend;
+    }
+    const RingPick pick = pick_ring(series, query);
+    const std::vector<GroupSample>& chosen = pick.use_five ? series->five : series->one;
+    for (const GroupSample& sample : chosen) {
+        if (sample.timestamp_ms <= 0 || sample.timestamp_ms < query.since_ms || sample.timestamp_ms > pick.horizon) {
+            continue;
+        }
+        const GroupEntry* found = nullptr;
+        for (const GroupEntry& entry : sample.entries) {
+            if (entry.id_index == id_index) {
+                found = &entry;
+            }
+        }
+        if (found == nullptr) {
+            continue;
+        }
+        GroupTrendPoint point;
+        point.timestamp_ms = sample.timestamp_ms;
+        point.memory_bytes = found->memory_bytes;
+        point.cpu_centi = found->cpu_valid ? found->cpu_centi : 0;
+        point.cpu_valid = found->cpu_valid;
+        trend.points.push_back(point);
+    }
+    std::sort(trend.points.begin(), trend.points.end(), [](const GroupTrendPoint& left, const GroupTrendPoint& right) {
+        return left.timestamp_ms < right.timestamp_ms;
+    });
+    trend.available = !trend.points.empty();
+    return trend;
 }
 
 }  // namespace memtree

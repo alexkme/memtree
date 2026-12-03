@@ -384,6 +384,92 @@ int main() {
     const auto five_mode = memtree::coverage_for(&covered, five_only);
     expect(std::string(five_mode.resolution) == "5m", "five-minute mode");
 
+    const std::int64_t recorded = 1'700'000'000'000LL;
+    memtree::GroupBuffer buffer;
+    expect(memtree::group_buffer_due(buffer, recorded), "empty buffer is due");
+    memtree::GroupObservation small{"app:tiny", "Tiny", 16ull << 20, 0, false};
+    memtree::GroupObservation kept{"app:big", "Big", 40ull << 20, 1.5, true};
+    memtree::GroupObservation cpu_only{"app:hot", "Hot", 1ull << 20, 9.0, true};
+    expect(memtree::group_buffer_record(buffer, {small, kept, cpu_only}, recorded), "first sample records");
+    expect(!memtree::group_buffer_record(buffer, {kept}, recorded + 60'000), "a minute later is not due");
+    auto stored = memtree::decode_groups(buffer.packed.data(), buffer.packed.size());
+    expect(stored && stored->one.empty() && stored->five.size() == 1, "operating point keeps one five-minute sample");
+    expect(stored && stored->five[0].entries.size() == 2, "32MiB floor drops 16MiB and keeps a hot group");
+    expect(stored && stored->ids[0] == "app:big" && stored->five[0].entries[0].memory_bytes == (40ull << 20), "memory order");
+    expect(stored && stored->five[0].entries[0].cpu_valid && stored->five[0].entries[0].cpu_centi == 150, "cpu centi");
+    expect(memtree::group_buffer_record(buffer, {kept}, recorded + memtree::kGroupSeriesFiveMs), "five minutes records again");
+    stored = memtree::decode_groups(buffer.packed.data(), buffer.packed.size());
+    expect(stored && stored->five.size() == 2, "second five-minute sample");
+
+    memtree::GroupBuffer broken;
+    broken.missing = false;
+    broken.corrupt = true;
+    broken.packed = {1, 2, 3, 4};
+    expect(memtree::group_buffer_record(broken, {kept}, recorded), "corrupt buffer is replaced");
+    expect(!broken.corrupt && !broken.missing, "replaced buffer is a real series");
+    auto healed = memtree::decode_groups(broken.packed.data(), broken.packed.size());
+    expect(healed && healed->five.size() == 1 && healed->ids.size() == 1, "healed series decodes");
+
+    memtree::GroupSeries aged;
+    aged.ids = {"app:big"};
+    aged.names = {"Big"};
+    const std::int64_t trim_now = recorded;
+    aged.one.push_back(minute(trim_now, {{0, 1, 0, false}}));
+    for (int index = 0; index < 2017; ++index) {
+        aged.five.push_back(minute(trim_now - static_cast<std::int64_t>(2016 - index) * memtree::kGroupSeriesFiveMs, {{0, static_cast<std::uint64_t>(index + 1), 0, false}}));
+    }
+    aged.five.push_back(minute(trim_now - 8 * memtree::kGroupSeriesDayMs, {{0, 9, 0, false}}));
+    memtree::trim_groups(aged, trim_now, memtree::group_retention_operating());
+    expect(aged.five.size() == 2016, "operating retention caps five-minute samples");
+    expect(aged.five.front().entries[0].memory_bytes == 2, "cap keeps the newest samples");
+    expect(aged.one.empty(), "operating retention drops the one-minute ring");
+
+    memtree::GroupSeries trend_series;
+    trend_series.ids = {"app:cursor", "app:other"};
+    trend_series.names = {"Cursor", "Other"};
+    const std::int64_t trend_now = 1'700'000'300'000LL;
+    for (int index = 0; index < 4; ++index) {
+        memtree::GroupSample sample;
+        sample.timestamp_ms = trend_now - static_cast<std::int64_t>(3 - index) * memtree::kGroupSeriesFiveMs;
+        sample.entries.push_back(memtree::GroupEntry{0, 1000ull + static_cast<std::uint64_t>(index) * 100, 150, true});
+        trend_series.five.push_back(sample);
+    }
+    memtree::GroupCoverageQuery trend_query;
+    trend_query.one_minute_enabled = false;
+    trend_query.since_ms = trend_series.five.front().timestamp_ms;
+    trend_query.now_ms = trend_series.five.back().timestamp_ms;
+    const auto points = memtree::trend_for(&trend_series, "app:cursor", trend_query);
+    expect(points.available && points.points.size() == 4 && points.points[0].memory_bytes == 1000, "trend points");
+    const auto unknown = memtree::trend_for(&trend_series, "app:missing", trend_query);
+    expect(!unknown.available && unknown.points.empty(), "unknown id has no trend");
+    memtree::GroupCoverageQuery early_query = trend_query;
+    early_query.since_ms = trend_query.since_ms - 60 * memtree::kGroupSeriesMinuteMs;
+    const auto too_short = memtree::trend_for(&trend_series, "app:cursor", early_query);
+    expect(!too_short.available && too_short.points.empty(), "short buffer hides the trend");
+    memtree::GroupSeries one_minute = trend_series;
+    one_minute.five.clear();
+    one_minute.one.push_back(minute(trend_now, {{0, 50, 100, true}}));
+    memtree::GroupCoverageQuery minute_query;
+    minute_query.since_ms = trend_now;
+    minute_query.now_ms = trend_now;
+    const auto minute_trend = memtree::trend_for(&one_minute, "app:cursor", minute_query);
+    expect(minute_trend.available && minute_trend.points.size() == 1 && minute_trend.points[0].cpu_centi == 100, "one-minute trend when that ring is enabled");
+
+    memtree::GroupBuffer ring;
+    const std::int64_t ring_now = 1'700'000'000'000LL;
+    for (int index = 0; index < 2017; ++index) {
+        memtree::GroupObservation group;
+        group.id = "app:a";
+        group.name = "A";
+        group.memory_bytes = static_cast<std::uint64_t>(40 + index) << 20;
+        const std::int64_t stamp = ring_now - static_cast<std::int64_t>(2016 - index) * memtree::kGroupSeriesFiveMs;
+        expect(memtree::group_buffer_record(ring, {group}, stamp), "packed ring accepts each sample");
+    }
+    const auto ring_series = memtree::decode_groups(ring.packed.data(), ring.packed.size());
+    expect(ring_series && ring_series->one.empty() && ring_series->five.size() == 2016, "packed record caps at 2016");
+    expect(ring_series && ring_series->five.front().entries[0].memory_bytes == (41ull << 20), "packed record drops the oldest");
+    expect(ring_series && ring_series->five.back().entries[0].memory_bytes == (static_cast<std::uint64_t>(40 + 2016) << 20), "packed record keeps the newest");
+
     const auto full_bytes = memtree::encode_groups(sized_series(1440, 2016, 40));
     expect(full_bytes.has_value(), "full series encodes");
     if (full_bytes) {

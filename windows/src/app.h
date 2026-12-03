@@ -1,5 +1,6 @@
 #pragma once
 
+#include "groups_store.h"
 #include "history.h"
 #include "ipc.h"
 #include "process_collector.h"
@@ -66,6 +67,7 @@ private:
     HostSampler sampler_;
     ProcessCollector collector_;
     HistoryStore history_;
+    GroupSeriesStore groups_;
     IpcServer ipc_;
     TrayIcon tray_;
     TreemapWindow treemap_;

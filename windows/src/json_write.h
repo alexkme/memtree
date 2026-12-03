@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -18,6 +20,9 @@ public:
     static Value string(std::string value);
     static Value array(std::vector<Value> values);
     static Value object(std::vector<std::pair<std::string, Value>> fields);
+
+    std::optional<std::string> object_string(std::string_view key) const;
+    void set_object_field(std::string key, Value value);
 
     std::string dump() const;
 

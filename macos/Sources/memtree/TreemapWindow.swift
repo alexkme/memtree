@@ -51,6 +51,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private var afterLoad: (() -> Void)?
     private static let allProcessesGroupID = "memtree.all-processes"
     private var groups: [ProcessGroup] = []
+    private var hasProcessSnapshot = false
     private var baseline: ProcessCPUBaseline?
     private var mode: TreemapMode = .memory
     private var nav = TreemapNavState()
@@ -857,6 +858,14 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         }
     }
 
+    /// The groups from a treemap that is on screen. Nil when the window has no snapshot,
+    /// so the history path scans once instead of reusing a stale list.
+    func reusableGroups() -> [ProcessGroup]? {
+        let showing = window?.isVisible == true || detailWindow?.isVisible == true
+        guard hasProcessSnapshot, showing else { return nil }
+        return groups
+    }
+
     private func apply(_ snapshot: ProcessSnapshot) {
         loading = false
         guard !closed else { return }
@@ -866,6 +875,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         let listVisible = detailWindow?.isVisible == true
         guard visible || listVisible || pending != nil else { return }
         groups = snapshot.groups
+        hasProcessSnapshot = true
         baseline = snapshot.baseline
         if visible {
             let kind: TreemapMotion.Kind? = animateNextRefresh && motionAllowed ? .refresh : nil
@@ -1337,6 +1347,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         detailSource.reset()
         detailWindow?.close()
         groups = []
+        hasProcessSnapshot = false
         baseline = nil
         ProcessPresentationCache.shared.removeAll()
         canvas.update(page: [], mode: .memory, total: 0)

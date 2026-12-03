@@ -297,7 +297,9 @@ public enum FindFormat {
         sort: TopSort,
         json: Bool,
         toolVersion: String = AppVersion.current,
-        now: Date = Date()
+        now: Date = Date(),
+        since: Date? = nil,
+        series: GroupSeriesLoad = .missing
     ) -> CLIResult {
         let found = matches(groups: groups, query: query, sort: sort, count: count)
         if found.isEmpty {
@@ -319,7 +321,16 @@ public enum FindFormat {
         }
         if json {
             return CLIResult(
-                stdout: jsonText(query: query, count: count, sort: sort, matches: found, toolVersion: toolVersion, now: now) + "\n",
+                stdout: jsonText(
+                    query: query,
+                    count: count,
+                    sort: sort,
+                    matches: found,
+                    toolVersion: toolVersion,
+                    now: now,
+                    since: since,
+                    series: series
+                ) + "\n",
                 stderr: "",
                 code: 0
             )
@@ -340,11 +351,23 @@ public enum FindFormat {
         sort: TopSort,
         matches: [Match],
         toolVersion: String,
-        now: Date
+        now: Date,
+        since: Date? = nil,
+        series: GroupSeriesLoad = .missing
     ) -> String {
+        let windowStart = since ?? now.addingTimeInterval(-3_600)
+        let trendQuery = GroupCoverageQuery(
+            missing: series.missing,
+            corrupt: series.corrupt,
+            oneMinuteEnabled: false,
+            sinceMs: milliseconds(windowStart),
+            nowMs: milliseconds(now)
+        )
+        let reported = GroupSeriesCodec.coverage(series: series.series, query: trendQuery)
         let data: [String: Any] = [
             "count": count,
-            "matches": matches.map(row),
+            "coverage": coverageObject(reported),
+            "matches": matches.map { row($0, query: trendQuery, series: series, since: windowStart) },
             "memoryMetric": CLIJSON.memoryMetric,
             "query": query,
             "sort": sort.rawValue
@@ -368,10 +391,16 @@ public enum FindFormat {
         return lines.joined(separator: "\n")
     }
 
-    private static func row(_ match: Match) -> [String: Any] {
+    private static func row(
+        _ match: Match,
+        query: GroupCoverageQuery,
+        series: GroupSeriesLoad,
+        since: Date
+    ) -> [String: Any] {
         switch match {
         case .group(let group):
             let started = group.members.compactMap(\.startedAt).min()
+            let trend = GroupSeriesCodec.trend(series: series.series, id: group.id, query: query)
             return [
                 "cpuPercent": CLIJSON.decimal(group.cpuPercent),
                 "groupName": group.name,
@@ -380,10 +409,11 @@ public enum FindFormat {
                 "memoryBytes": group.footprint,
                 "name": group.name,
                 "startedAt": started.map { CLIJSON.iso($0) } ?? NSNull(),
-                "trend": NSNull(),
-                "trendAvailable": false
+                "trend": trendObject(trend, since: since),
+                "trendAvailable": trend.available
             ]
         case .process(let member, let group):
+            let trend = GroupSeriesCodec.trend(series: series.series, id: "pid:\(member.pid)", query: query)
             return [
                 "cpuPercent": CLIJSON.decimal(member.cpuPercent),
                 "groupName": group.name,
@@ -393,10 +423,41 @@ public enum FindFormat {
                 "name": member.name,
                 "pid": Int(member.pid),
                 "startedAt": member.startedAt.map { CLIJSON.iso($0) } ?? NSNull(),
-                "trend": NSNull(),
-                "trendAvailable": false
+                "trend": trendObject(trend, since: since),
+                "trendAvailable": trend.available
             ]
         }
+    }
+
+    static func coverageObject(_ coverage: GroupCoverage) -> [String: Any] {
+        [
+            "from": coverage.fromMs.map { CLIJSON.iso(Date(timeIntervalSince1970: Double($0) / 1000)) } ?? NSNull(),
+            "reason": coverage.reason ?? NSNull(),
+            "resolution": coverage.resolution,
+            "sampleCount": coverage.sampleCount,
+            "status": coverage.status,
+            "to": coverage.toMs.map { CLIJSON.iso(Date(timeIntervalSince1970: Double($0) / 1000)) } ?? NSNull()
+        ]
+    }
+
+    private static func trendObject(_ trend: GroupTrend, since: Date) -> Any {
+        guard trend.available else { return NSNull() }
+        let points: [[String: Any]] = trend.points.map { point in
+            let cpu = point.cpuValid ? Double(point.cpuCenti) / 100 : nil
+            return [
+                "cpuPercent": CLIJSON.decimal(cpu),
+                "memoryBytes": point.memoryBytes,
+                "timestamp": CLIJSON.iso(Date(timeIntervalSince1970: Double(point.timestampMs) / 1000))
+            ]
+        }
+        return [
+            "points": points,
+            "since": CLIJSON.iso(since)
+        ]
+    }
+
+    private static func milliseconds(_ date: Date) -> Int64 {
+        Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
 
     private static func collect(groups: [ProcessGroup], query: String) -> [Match] {

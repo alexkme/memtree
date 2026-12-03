@@ -168,6 +168,11 @@ final class CLIJSONContractTests: XCTestCase {
         XCTAssertEqual(matches[0]["memoryBytes"] as? Int, 500)
         XCTAssertEqual(matches[0]["trendAvailable"] as? Bool, false)
         XCTAssertTrue(matches[0]["trend"] is NSNull)
+        let coverage = try XCTUnwrap(payload["coverage"] as? [String: Any])
+        XCTAssertEqual(coverage["status"] as? String, "none")
+        XCTAssertEqual(coverage["reason"] as? String, "missing")
+        XCTAssertEqual(coverage["resolution"] as? String, "5m")
+        XCTAssertEqual(coverage["sampleCount"] as? Int, 0)
         XCTAssertNil(matches[0]["pid"])
         XCTAssertEqual(matches[1]["kind"] as? String, "process")
         XCTAssertEqual(matches[1]["pid"] as? Int, 42)
@@ -188,6 +193,101 @@ final class CLIJSONContractTests: XCTestCase {
         XCTAssertEqual(error["ok"] as? Bool, false)
         XCTAssertNil(error["data"])
         XCTAssertEqual((error["error"] as? [String: Any])?["code"] as? String, "not_found")
+    }
+
+    func testFindTrendUsesFiveMinuteSamplesAndHidesAShortBuffer() throws {
+        let cursor = processGroup(id: "app:cursor", name: "Cursor", footprint: 500, cpu: 3.2, members: [
+            member(pid: 42, name: "Cursor Helper", footprint: 400, cpu: 1, startedAt: Date(timeIntervalSince1970: 1_700_000_000))
+        ])
+        let sinceMs = Int64(now.timeIntervalSince1970 - 900) * 1000
+        let centi = [150, 160, 0, 320]
+        let valid = [true, true, false, true]
+        var series = GroupSeries(ids: ["app:cursor"], names: ["Cursor"])
+        for index in 0..<4 {
+            series.fiveMinute.append(GroupSample(timestampMs: sinceMs + Int64(index) * 300_000, entries: [
+                GroupEntry(
+                    idIndex: 0,
+                    memoryBytes: UInt64(1000 + index * 100),
+                    cpuCenti: centi[index],
+                    cpuValid: valid[index]
+                )
+            ]))
+        }
+        let loaded = GroupSeriesLoad(series: series, missing: false, corrupt: false)
+        let found = FindFormat.result(
+            groups: [cursor],
+            query: "cursor",
+            count: 20,
+            sort: .memory,
+            json: true,
+            toolVersion: version,
+            now: now,
+            since: now.addingTimeInterval(-900),
+            series: loaded
+        )
+        let payload = try data(try decode(found.stdout))
+        let coverage = try XCTUnwrap(payload["coverage"] as? [String: Any])
+        XCTAssertEqual(coverage["status"] as? String, "full")
+        XCTAssertEqual(coverage["resolution"] as? String, "5m")
+        XCTAssertEqual(coverage["sampleCount"] as? Int, 4)
+        XCTAssertEqual(coverage["reason"] as? NSNull, NSNull())
+        let matches = try XCTUnwrap(payload["matches"] as? [[String: Any]])
+        XCTAssertEqual(matches[0]["trendAvailable"] as? Bool, true)
+        let trend = try XCTUnwrap(matches[0]["trend"] as? [String: Any])
+        XCTAssertEqual(trend["since"] as? String, "2025-11-30T02:29:21Z")
+        let points = try XCTUnwrap(trend["points"] as? [[String: Any]])
+        XCTAssertEqual(points.count, 4)
+        XCTAssertEqual(points[0]["memoryBytes"] as? Int, 1000)
+        XCTAssertEqual(points[0]["cpuPercent"] as? Double, 1.5)
+        XCTAssertTrue(points[2]["cpuPercent"] is NSNull)
+        XCTAssertEqual(points[3]["cpuPercent"] as? Double, 3.2)
+        XCTAssertEqual(matches[1]["trendAvailable"] as? Bool, false)
+        XCTAssertTrue(matches[1]["trend"] is NSNull)
+
+        let recent = GroupSeries(
+            ids: ["app:cursor"],
+            names: ["Cursor"],
+            fiveMinute: [GroupSample(timestampMs: Int64(now.timeIntervalSince1970) * 1000, entries: [
+                GroupEntry(idIndex: 0, memoryBytes: 10, cpuCenti: 100, cpuValid: true)
+            ])]
+        )
+        let short = FindFormat.result(
+            groups: [cursor],
+            query: "cursor",
+            count: 20,
+            sort: .memory,
+            json: true,
+            toolVersion: version,
+            now: now,
+            series: GroupSeriesLoad(series: recent, missing: false, corrupt: false)
+        )
+        let shortData = try data(try decode(short.stdout))
+        XCTAssertEqual((shortData["coverage"] as? [String: Any])?["reason"] as? String, "short")
+        let shortMatches = try XCTUnwrap(shortData["matches"] as? [[String: Any]])
+        XCTAssertEqual(shortMatches[0]["trendAvailable"] as? Bool, false)
+        XCTAssertTrue(shortMatches[0]["trend"] is NSNull)
+        let defaultTrend = try XCTUnwrap(shortMatches[0]["trend"] as? NSNull)
+        XCTAssertNotNil(defaultTrend)
+
+        let hourStart = Int64(now.timeIntervalSince1970 - 3600) * 1000
+        var hour = GroupSeries(ids: ["app:cursor"], names: ["Cursor"])
+        for index in 0..<13 {
+            hour.fiveMinute.append(GroupSample(timestampMs: hourStart + Int64(index) * 300_000, entries: [
+                GroupEntry(idIndex: 0, memoryBytes: 10, cpuCenti: 100, cpuValid: true)
+            ]))
+        }
+        let implied = FindFormat.result(
+            groups: [cursor],
+            query: "cursor",
+            count: 20,
+            sort: .memory,
+            json: true,
+            toolVersion: version,
+            now: now,
+            series: GroupSeriesLoad(series: hour, missing: false, corrupt: false)
+        )
+        let impliedTrend = try XCTUnwrap((try data(try decode(implied.stdout))["matches"] as? [[String: Any]])?.first?["trend"] as? [String: Any])
+        XCTAssertEqual(impliedTrend["since"] as? String, "2025-11-30T01:44:21Z")
     }
 
     func testPressureAddsUnusedBytesAndHistoryPeaks() throws {

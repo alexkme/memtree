@@ -1,7 +1,7 @@
 #pragma once
 
 // Portable MGP1 group-series codec. No Win32 headers.
-// The menu bar / tray app does not call this until M4.
+// The tray keeps one packed buffer and flushes it; the CLI reads that file.
 //
 // Little-endian, packed, no alignment padding. Layout: docs/group-series.md.
 //   header 16 bytes: MGP1, u16 version=1, u16 flags, u16 one_count,
@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace memtree {
@@ -95,6 +96,25 @@ struct GroupRetention {
     std::int64_t five_window_ms = kGroupSeriesWeekMs;
 };
 
+inline GroupSelectConfig group_select_operating() {
+    GroupSelectConfig config;
+    config.k = kGroupSeriesOperatingK;
+    config.k_max = kGroupSeriesOperatingKMax;
+    config.cpu_union = kGroupSeriesOperatingCpuUnion;
+    config.memory_floor = kGroupSeriesOperatingMemoryFloor;
+    config.cpu_floor = kGroupSeriesCpuFloor;
+    return config;
+}
+
+inline GroupRetention group_retention_operating() {
+    GroupRetention retention;
+    retention.one_capacity = 0;
+    retention.five_capacity = kGroupSeriesFiveCapacity;
+    retention.one_window_ms = 0;
+    retention.five_window_ms = kGroupSeriesWeekMs;
+    return retention;
+}
+
 struct GroupCoverage {
     const char* status = "none";
     const char* resolution = "1m";
@@ -126,6 +146,14 @@ std::optional<std::vector<unsigned char>> encode_groups(const GroupSeries& serie
 // A 16-byte header with zero counts is a valid empty series.
 std::optional<GroupSeries> decode_groups(const unsigned char* data, std::size_t size);
 
+// Validity and the last 5-minute timestamp. Does not build per-entry objects.
+struct GroupFileInfo {
+    bool valid = false;
+    std::optional<std::int64_t> last_five_ms;
+};
+
+GroupFileInfo inspect_groups(const unsigned char* data, std::size_t size);
+
 // Average ids that appear in at least two of the samples. Timestamp is the last
 // sample. Memory is an integer mean. CPU is the mean of valid centi values.
 GroupSample rollup_five(const std::vector<GroupSample>& minutes);
@@ -143,5 +171,40 @@ struct GroupSeriesFold {
 void trim_groups(GroupSeries& series, std::int64_t now_ms, const GroupRetention& retention);
 
 GroupCoverage coverage_for(const GroupSeries* series, const GroupCoverageQuery& query);
+
+struct GroupTrendPoint {
+    std::int64_t timestamp_ms = 0;
+    std::uint64_t memory_bytes = 0;
+    std::uint16_t cpu_centi = 0;
+    bool cpu_valid = false;
+};
+
+struct GroupTrend {
+    bool available = false;
+    std::vector<GroupTrendPoint> points;
+};
+
+// Resident form: the same packed bytes as groups.bin. `last_five_ms` answers
+// "is a sample due?" without decoding on the UI tick.
+struct GroupBuffer {
+    std::vector<unsigned char> packed;
+    std::optional<std::int64_t> last_five_ms;
+    bool missing = true;
+    bool corrupt = false;
+    bool dirty = false;
+};
+
+bool group_buffer_due(const GroupBuffer& buffer, std::int64_t now_ms);
+
+// Operating point: one 5-minute sample of the current selection, not an average.
+// A call closer than 5 minutes is ignored. A missing or corrupt buffer starts empty.
+bool group_buffer_record(
+    GroupBuffer& buffer,
+    const std::vector<GroupObservation>& groups,
+    std::int64_t now_ms);
+
+// Points for `id` on the same ring coverage_for would choose.
+// `none` or reason `short` yields an unavailable trend. An unknown id does too.
+GroupTrend trend_for(const GroupSeries* series, std::string_view id, const GroupCoverageQuery& query);
 
 }  // namespace memtree

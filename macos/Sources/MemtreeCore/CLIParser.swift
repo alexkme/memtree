@@ -411,7 +411,8 @@ public enum CLIHelp {
                                     --group lists that group's processes (all, unless --count is set).
                                     --include-members adds processes to JSON groups.
       memtree find <name|pid> [--count N] [--mem|--cpu] [--since <when>]
-                                    Current matches for a name or PID. Trend data is not available yet.
+                                    Current matches for a name or PID. JSON adds a group trend.
+                                    --since defaults to 1h. Samples are kept every 5 minutes.
       memtree pressure [--since <when>]
                                     Pressure, unused memory, and optional history peaks.
       memtree tree [pid|name] [--depth N] [--min-mem SIZE] [--sort mem|cpu|pid]

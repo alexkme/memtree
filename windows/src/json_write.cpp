@@ -125,6 +125,34 @@ Value Value::object(std::vector<std::pair<std::string, Value>> fields) {
     return out;
 }
 
+std::optional<std::string> Value::object_string(std::string_view key) const {
+    if (kind_ != Kind::Object) {
+        return std::nullopt;
+    }
+    for (const auto& field : object_) {
+        if (field.first == key && field.second.kind_ == Kind::String) {
+            return field.second.text_;
+        }
+    }
+    return std::nullopt;
+}
+
+void Value::set_object_field(std::string key, Value value) {
+    if (kind_ != Kind::Object) {
+        return;
+    }
+    for (auto& field : object_) {
+        if (field.first == key) {
+            field.second = std::move(value);
+            return;
+        }
+    }
+    object_.emplace_back(std::move(key), std::move(value));
+    std::sort(object_.begin(), object_.end(), [](const auto& left, const auto& right) {
+        return left.first < right.first;
+    });
+}
+
 std::string Value::dump() const {
     switch (kind_) {
     case Kind::Null:

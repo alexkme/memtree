@@ -28,6 +28,7 @@ public:
     void destroy();
     bool visible() const;
     bool needs_processes() const;
+    const std::vector<ProcessGroup>& groups() const { return groups_; }
     bool panels_open() const;
     void set_groups(std::vector<ProcessGroup> groups);
     void set_mode(TreemapMode mode);

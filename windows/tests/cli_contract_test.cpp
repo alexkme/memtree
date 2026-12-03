@@ -124,6 +124,50 @@ void test_golden_envelopes() {
     cursor.pids.push_back(42);
     const auto found = memtree::find_matches({cursor}, "cursor", false, 20);
     expect_fixture("find.json", memtree::find_json(found, "cursor", false, 20, kVersion, kNow));
+    memtree::GroupSeries trend_series;
+    trend_series.ids = {"app:cursor"};
+    trend_series.names = {"Cursor"};
+    const std::uint16_t centi[] = {150, 160, 0, 320};
+    const bool valid[] = {true, true, false, true};
+    const std::int64_t trend_since = (kNow - 900) * 1000LL;
+    for (int index = 0; index < 4; ++index) {
+        memtree::GroupSample sample;
+        sample.timestamp_ms = trend_since + static_cast<std::int64_t>(index) * 300'000;
+        sample.entries.push_back(memtree::GroupEntry{
+            0, 1000ull + static_cast<std::uint64_t>(index) * 100, centi[index], valid[index]});
+        trend_series.five.push_back(sample);
+    }
+    memtree::FindSeries view;
+    view.series = &trend_series;
+    view.missing = false;
+    view.since_unix_s = kNow - 900;
+    expect_fixture("find-trend.json", memtree::find_json(found, "cursor", false, 20, kVersion, kNow, view));
+    memtree::GroupSeries hour = trend_series;
+    hour.five.clear();
+    for (int index = 0; index < 13; ++index) {
+        memtree::GroupSample sample;
+        sample.timestamp_ms = (kNow - 3600) * 1000LL + static_cast<std::int64_t>(index) * 300'000;
+        sample.entries.push_back(memtree::GroupEntry{0, 10, 100, true});
+        hour.five.push_back(sample);
+    }
+    memtree::FindSeries hour_view;
+    hour_view.series = &hour;
+    hour_view.missing = false;
+    const std::string hour_json = memtree::find_json(found, "cursor", false, 20, kVersion, kNow, hour_view);
+    expect(hour_json.find("\"since\":\"2025-11-30T01:44:21Z\"") != std::string::npos, "find trend defaults to 1h");
+    expect(hour_json.find("\"trendAvailable\":true") != std::string::npos, "default window trend");
+    memtree::GroupSeries recent;
+    recent.ids = {"app:cursor"};
+    recent.names = {"Cursor"};
+    recent.five.push_back(memtree::GroupSample{});
+    recent.five.back().timestamp_ms = kNow * 1000LL;
+    recent.five.back().entries.push_back(memtree::GroupEntry{0, 10, 100, true});
+    memtree::FindSeries short_view;
+    short_view.series = &recent;
+    short_view.missing = false;
+    const std::string short_json = memtree::find_json(found, "cursor", false, 20, kVersion, kNow, short_view);
+    expect(short_json.find("\"reason\":\"short\"") != std::string::npos, "short coverage");
+    expect(short_json.find("\"trend\":null") != std::string::npos && short_json.find("\"trendAvailable\":true") == std::string::npos, "short buffer has no trend");
     expect(found.text.find("pid 42") != std::string::npos, "find text has pid");
     const auto missing = memtree::find_matches({cursor}, "missing", false, 20);
     expect(missing.code == 1, "find miss exit");

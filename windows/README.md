@@ -49,7 +49,7 @@ memtree status
 memtree --json status
 memtree top [--mem|--cpu] [--count N]
 memtree --json top [--include-members]
-memtree find <name|pid> [--count N] [--mem|--cpu]
+memtree find <name|pid> [--count N] [--mem|--cpu] [--since <when>]
 memtree pressure [--since <when>]
 memtree history --1m|--5m [--count N] [--since <when>]
 memtree open treemap [mem|cpu]
@@ -62,7 +62,7 @@ memtree uninstall-autostart
 memtree --help
 ```
 
-`--json` may come before or after the command. It prints one schema v1 object on stdout, including usage errors. Bytes are integers. `--count` is the only size flag (`0` means all). `top` defaults to 20 groups plus an Other row, without process members unless `--include-members` is set. `history` defaults to 60 rows. `--since` is an ISO 8601 time or a duration such as `30m`, `1h`, or `7d`, and it is applied before `--count`. `find` reports current matches only. `pressure` reports unused memory and commit headroom. There is no `tree`, `top --group`, or `stop` command.
+`--json` may come before or after the command. It prints one schema v1 object on stdout, including usage errors. Bytes are integers. `--count` is the only size flag (`0` means all). `top` defaults to 20 groups plus an Other row, without process members unless `--include-members` is set. `history` defaults to 60 rows. `--since` is an ISO 8601 time or a duration such as `30m`, `1h`, or `7d`, and it is applied before `--count`. `find` reports current matches. Its JSON adds `coverage` and, for a recorded group, `trend` (default `--since 1h`, 5-minute samples). `pressure` reports unused memory and commit headroom. There is no `tree`, `top --group`, or `stop` command.
 
 Exit 0 is success. Exit 1 means the command ran but missed or failed, and also that `update-check` found a newer release (`data.status` is `update_available`; a non-zero exit is not by itself a failure). Exit 2 is a usage error. Exit 3 means `update-check` could not reach GitHub or parse the response.
 
@@ -78,7 +78,7 @@ The task is named `memtree`, runs as the current user at logon with highest priv
 
 `memtree update-check` asks GitHub for `alexkme/memtree` `releases/latest` and prints the result. Exit 0 means this build is current or no release exists, 1 means a newer release exists, and 3 means the check failed. Nothing is downloaded. `--json update-check` prints the same result inside the schema v1 envelope. A newer release keeps exit 1 with `data.status` set to `update_available`.
 
-Settings are stored in `HKCU\Software\memtree` and applied as they change. The window follows the macOS layout: Tray (Show, Refresh, Icon), Treemap (page size, Fit to window, page coefficient, area exponent, shortcut, animation), Updates, then a Windows-only Login row, then the coffee note. Window size is stored there too. History samples are stored in `%LOCALAPPDATA%\memtree\history.bin`.
+Settings are stored in `HKCU\Software\memtree` and applied as they change. The window follows the macOS layout: Tray (Show, Refresh, Icon), Treemap (page size, Fit to window, page coefficient, area exponent, shortcut, animation), Updates, then a Windows-only Login row, then the coffee note. Window size is stored there too. History samples are stored in `%LOCALAPPDATA%\memtree\history.bin`. Group samples are stored in `%LOCALAPPDATA%\memtree\groups.bin` (about every 5 minutes, flushed about every 10 minutes and on exit). `find` reads that ring from the running tray, then from the file.
 
 The refresh interval (5, 8, or 10 seconds, default 8) is the tray and history timer. History still keeps about one sample a minute. While the treemap is visible it refreshes process groups once a second, and those extra samples are not written into history. `memtree history` asks the running tray over the pipe when it is up, and otherwise reads `%LOCALAPPDATA%\memtree\history.bin` (MTW2, with MTW1 still accepted). While the treemap, process list, inspector, and settings are all closed, the app releases the Direct2D devices and process caches. Closing Settings releases its Direct2D, WIC, and tooltip resources. The window stays hidden so it can open again.
 

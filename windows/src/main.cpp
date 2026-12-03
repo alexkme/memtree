@@ -226,6 +226,7 @@ int run_find(const memtree::ParsedCli& cli) {
     query.cpu = cli.cpu;
     query.count = memtree::resolved_count(cli);
     query.query = cli.query;
+    query.since_unix_s = cli.since_unix_s;
     if (const auto remote = ask_ipc(query)) {
         return emit(cli.json, remote->code, remote->body);
     }
@@ -233,7 +234,22 @@ int run_find(const memtree::ParsedCli& cli) {
     const memtree::FindResult found = memtree::find_matches(memtree::top_groups(sample_groups()), cli.query, cli.cpu, count);
     const std::int64_t now = now_seconds();
     if (cli.json) {
-        return emit(true, found.code, memtree::find_json(found, cli.query, cli.cpu, count, MEMTREE_VERSION_STRING, now));
+        const memtree::GroupBuffer stored = memtree::read_groups_file();
+        std::optional<memtree::GroupSeries> decoded;
+        memtree::FindSeries view;
+        view.missing = stored.missing;
+        view.corrupt = stored.corrupt;
+        view.since_unix_s = cli.since_unix_s;
+        if (!stored.missing && !stored.corrupt) {
+            decoded = memtree::decode_groups(stored.packed.data(), stored.packed.size());
+            if (!decoded) {
+                view.corrupt = true;
+            } else {
+                view.series = &*decoded;
+                view.missing = false;
+            }
+        }
+        return emit(true, found.code, memtree::find_json(found, cli.query, cli.cpu, count, MEMTREE_VERSION_STRING, now, view));
     }
     if (found.code != 0) {
         write_stderr(memtree::from_utf8(found.message));

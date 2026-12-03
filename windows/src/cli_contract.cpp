@@ -21,8 +21,9 @@ Usage:
                               Top process groups. Default --count is 20, plus an Other row.
                               --count 0 lists every group and omits Other.
                               --include-members adds processes to JSON groups.
-  memtree find <name|pid> [--count N] [--mem|--cpu]
-                              Current matches for a name or PID. Trend data is not available yet.
+  memtree find <name|pid> [--count N] [--mem|--cpu] [--since <when>]
+                              Current matches for a name or PID. JSON adds a group trend.
+                              --since defaults to 1h. Samples are kept every 5 minutes.
   memtree pressure [--since <when>]
                               Unused memory and commit headroom. Windows has no pressure level.
   memtree history --1m|--5m [--count N] [--since <when>]
@@ -1581,19 +1582,81 @@ FindResult find_matches(const std::vector<TopGroup>& groups, const std::string& 
     return result;
 }
 
+json::Value coverage_json(const GroupCoverage& coverage) {
+    json::Value from = json::Value::nul();
+    json::Value to = json::Value::nul();
+    if (coverage.from_ms) {
+        const std::int64_t seconds = *coverage.from_ms >= 0 ? *coverage.from_ms / 1000 : 0;
+        from = json::Value::string(iso_utc(seconds));
+    }
+    if (coverage.to_ms) {
+        const std::int64_t seconds = *coverage.to_ms >= 0 ? *coverage.to_ms / 1000 : 0;
+        to = json::Value::string(iso_utc(seconds));
+    }
+    return json::Value::object({
+        {"from", std::move(from)},
+        {"reason", coverage.reason == nullptr ? json::Value::nul() : json::Value::string(coverage.reason)},
+        {"resolution", json::Value::string(coverage.resolution)},
+        {"sampleCount", json::Value::integer(coverage.sample_count)},
+        {"status", json::Value::string(coverage.status)},
+        {"to", std::move(to)},
+    });
+}
+
+json::Value trend_json(const GroupTrend& trend, std::int64_t since_unix_s) {
+    if (!trend.available) {
+        return json::Value::nul();
+    }
+    std::vector<json::Value> points;
+    points.reserve(trend.points.size());
+    for (const GroupTrendPoint& point : trend.points) {
+        std::optional<double> cpu;
+        if (point.cpu_valid) {
+            cpu = static_cast<double>(point.cpu_centi) / 100.0;
+        }
+        const std::int64_t seconds = point.timestamp_ms >= 0 ? point.timestamp_ms / 1000 : 0;
+        points.push_back(json::Value::object({
+            {"cpuPercent", cpu_value(cpu)},
+            {"memoryBytes", json::Value::uinteger(point.memory_bytes)},
+            {"timestamp", json::Value::string(iso_utc(seconds))},
+        }));
+    }
+    return json::Value::object({
+        {"points", json::Value::array(std::move(points))},
+        {"since", json::Value::string(iso_utc(since_unix_s))},
+    });
+}
+
 std::string find_json(
     const FindResult& found,
     const std::string& query,
     bool cpu,
     int count,
     std::string_view tool_version,
-    std::int64_t now_unix_s) {
+    std::int64_t now_unix_s,
+    const FindSeries& series) {
     if (found.code != 0) {
         return failure_json("find", kErrorNotFound, found.message, tool_version, now_unix_s);
     }
+    const std::int64_t since_s = series.since_unix_s.value_or(now_unix_s >= 3600 ? now_unix_s - 3600 : 0);
+    GroupCoverageQuery window;
+    window.missing = series.missing;
+    window.corrupt = series.corrupt;
+    window.one_minute_enabled = false;
+    window.since_ms = since_s * 1000;
+    window.now_ms = now_unix_s * 1000;
+    const GroupCoverage coverage = coverage_for(series.series, window);
+    auto matches = found.matches;
+    for (json::Value& match : matches) {
+        const std::string id = match.object_string("id").value_or("");
+        const GroupTrend trend = trend_for(series.series, id, window);
+        match.set_object_field("trendAvailable", json::Value::boolean(trend.available));
+        match.set_object_field("trend", trend_json(trend, since_s));
+    }
     const json::Value data = json::Value::object({
         {"count", json::Value::integer(count)},
-        {"matches", json::Value::array(found.matches)},
+        {"coverage", coverage_json(coverage)},
+        {"matches", json::Value::array(std::move(matches))},
         {"memoryMetric", json::Value::string(kProcessMemoryMetric)},
         {"query", json::Value::string(trim_copy(query))},
         {"sort", json::Value::string(cpu ? "cpu" : "memory")},

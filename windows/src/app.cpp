@@ -288,9 +288,11 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_ENDSESSION:
         history_.save();
+        groups_.save();
         return 0;
     case WM_QUERYENDSESSION:
         history_.save();
+        groups_.save();
         return TRUE;
     case WM_DESTROY:
         if (!quitting_) {
@@ -385,8 +387,26 @@ std::wstring App::answer_ipc(const std::wstring& command) {
         const int count = query->count.value_or(kFindCount);
         const FindResult found = find_matches(groups, query->query, query->cpu, count);
         code = found.code;
-        body = query->json ? find_json(found, query->query, query->cpu, count, MEMTREE_VERSION_STRING, now_s)
-                           : (found.code == 0 ? found.text : found.message);
+        if (query->json) {
+            const GroupBuffer stored = groups_.state();
+            std::optional<GroupSeries> decoded;
+            FindSeries view;
+            view.missing = stored.missing;
+            view.corrupt = stored.corrupt;
+            view.since_unix_s = query->since_unix_s;
+            if (!stored.missing && !stored.corrupt) {
+                decoded = decode_groups(stored.packed.data(), stored.packed.size());
+                if (!decoded) {
+                    view.corrupt = true;
+                } else {
+                    view.series = &*decoded;
+                    view.missing = false;
+                }
+            }
+            body = find_json(found, query->query, query->cpu, count, MEMTREE_VERSION_STRING, now_s, view);
+        } else {
+            body = found.code == 0 ? found.text : found.message;
+        }
         break;
     }
     case CliCommand::Pressure: {
@@ -415,11 +435,21 @@ void App::sample_host() {
     refresh_tray();
     const std::int64_t now = current_time_ms();
     history_.record(latest_, now);
+    if (groups_.due(now)) {
+        std::vector<ProcessGroup> snapshot;
+        if (treemap_.visible() && !treemap_.groups().empty()) {
+            snapshot = treemap_.groups();
+        } else {
+            snapshot = group_processes(collector_.sample());
+        }
+        groups_.record(observations_from_groups(snapshot), now);
+    }
     if (last_save_ms_ == 0) {
         last_save_ms_ = now;
     }
     if (now - last_save_ms_ >= 10 * 60 * 1000) {
         history_.save();
+        groups_.save();
         last_save_ms_ = now;
     }
 }
@@ -603,6 +633,7 @@ void App::quit() {
         }
     }
     history_.save();
+    groups_.save();
     tray_.remove();
     settings_window_.destroy();
     treemap_.destroy();
