@@ -31,15 +31,15 @@ macOS 26 or later, Apple Silicon. Homebrew builds from source, so it needs Xcode
 - **The same memory number as Activity Monitor.** Memory Used, not a raw RSS sum. Per-app memory is `phys_footprint`, with helpers rolled into their parent app. [Details](#memory-)
 - **Treemap drill-down.** The top 20 apps plus an "Other" tile. Double-click "Other" for the next page or an app for its processes, then double-click a process for an Activity Monitor style info window. Quit or force quit after a confirmation. Switch between memory and CPU, and search with ⌘F.
 - **24 hours and 7 days of history.** One-minute and five-minute samples are kept on disk, so a spike you missed is still there. [Details](#history)
-- **A CLI that shares the same binary, with JSON.** `memtree status`, `memtree top`, `memtree tree`, `memtree history`, and `memtree --json <command>`.
+- **A CLI that shares the same binary, with JSON.** `status`, `top`, `tree`, `history`, `find`, `diff`, `leak`, `spike`, and `pressure`. `--json` prints one schema v1 object. See [AI agents](#ai-agents).
 
 <p align="center"><img src="docs/images/process-list.png" alt="Process list for Google Chrome, opened from a treemap tile" width="720"></p>
 
 ```sh
 memtree status                 # memory, pressure, swap, CPU
-memtree top --mem              # top app groups by memory
+memtree top --mem              # top 20 app groups, plus Other
 memtree tree node --depth 2    # matching process subtrees
-memtree --json status | jq .   # machine-readable output
+memtree --json status          # one schema v1 object
 ```
 
 ## Install
@@ -110,10 +110,15 @@ memtree start           # start the menu bar app in the background (no-op if run
 memtree stop            # quit the menu bar app
 memtree                 # menu bar app, attached to this terminal
 memtree status
-memtree top [--mem|--cpu] [--group <name>]
+memtree top [--mem|--cpu] [--count N] [--group <name>] [--include-members]
+memtree find <name|pid> [--count N] [--mem|--cpu] [--since <when>]
+memtree diff [--mem|--cpu] [--count N] [--since <when>]
+memtree leak [--count N] [--since <when>]
+memtree spike [--count N] [--since <when>]
+memtree pressure [--since <when>]
 memtree tree [pid|name] [--depth N] [--min-mem SIZE] [--sort mem|cpu|pid]
 memtree tree --png out.png [--open] [--cpu]
-memtree history --1m|--5m
+memtree history --1m|--5m [--count N] [--since <when>]
 memtree open treemap [mem|cpu]
 memtree open tree [PID]
 memtree --json status
@@ -122,16 +127,18 @@ memtree update-check
 memtree --help
 ```
 
-`top --group <name>` lists the processes in that app group, including arguments and elapsed time.
+`--json` prints one object (`schema_version` 1). The 0.1.2 JSON shape is gone, and there is no flag that brings it back. Bytes are integers under `memoryBytes` (a group or process) or `usedBytes` (the host). `top` defaults to 20 groups plus an Other row, without process members unless you pass `--group` or `--include-members`. `history` text and JSON both default to the newest 60 samples. `--count N` is the only size flag (`0` means the whole window). `--limit` and `--all` are rejected. `update-check` still exits 1 when a newer release exists. That is not a failed command: read `data.status`. The field tables are in [docs/cli-json.md](docs/cli-json.md).
+
+`top --group <name>` lists the processes in that app group, including arguments and elapsed time. The JSON command name for that listing is `group`.
 
 `tree` prints the process tree under a `PID`, `SELF`, `TOTAL`, `CPU`, `NAME` header, with the columns aligned. `--json` leaves the header out. A number selects that PID. Any other word matches the display name or executable and prints each matching subtree. Siblings are ordered by the total including children. `--depth 2` shows two levels, and `--min-mem 50M` hides smaller subtrees. Values that can't be read are `-`. Color is used only when stdout is a terminal. `tree --png` still writes a treemap image.
 
 ```sh
 memtree tree
-memtree tree 123
+memtree tree Cursor --depth 2
 memtree tree node --depth 2
 memtree tree --min-mem 50M --sort cpu
-memtree --json tree
+memtree --json tree --depth 2
 ```
 
 Start at login is toggled from the menu or Settings. It is registered only when you run `Memtree.app`. You may need to approve it once in System Settings.
@@ -184,7 +191,9 @@ memtree://tree/123
 
 ## History
 
-1,440 one-minute samples (24 hours) and 2,016 five-minute samples (7 days) are kept in memory and overwritten into a same-sized `history.bin`. The file lives in the `memtree` directory under Application Support for the current user. Gaps caused by sleep are not mixed into the 5-minute averages. When the menu bar app wakes, it rereads the numbers immediately.
+1,440 one-minute samples (24 hours) and 2,016 five-minute samples (7 days) are kept in memory and overwritten into a same-sized `history.bin`. The file lives in the `memtree` directory under Application Support for the current user. Gaps caused by sleep are not mixed into the 5-minute averages. When the menu bar app wakes, it rereads the numbers immediately. `memtree history` prints the newest 60 samples unless you pass `--count`.
+
+The same directory holds `groups.bin`, a separate series of the top 20 groups. The menu bar app writes one sample about every 5 minutes (groups at or above 32 MiB, or at least 3% CPU, Kmax 25, no CPU-union fill, no 1-minute group ring, 2,016 samples / 7 days). Paths and arguments are not stored. `find`, `diff`, `leak`, and `spike` read it. A missing file does not fail those commands. See [docs/group-series.md](docs/group-series.md).
 
 ## Measurements
 
@@ -198,6 +207,10 @@ Early-run figures for a **v0.1.0** release binary, taken before the window was o
 | One-shot CLI | the process is gone when it finishes | |
 
 The idle target is under 20MB and under 0.1% CPU. After the window has been opened once, memory does not return to 13MB immediately, because list strings and graphics buffers remain.
+
+## AI agents
+
+Follow [skills/memtree/SKILL.md](skills/memtree/SKILL.md). Pass `--json`, then read `ok` before the numbers. Field tables are in [docs/cli-json.md](docs/cli-json.md). `memtree mcp` (stdio, the same envelope) is planned for this release and is not in the binary yet.
 
 ## Releasing
 

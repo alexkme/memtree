@@ -65,7 +65,7 @@ memtree uninstall-autostart
 memtree --help
 ```
 
-`--json` may come before or after the command. It prints one schema v1 object on stdout, including usage errors. Bytes are integers. `--count` is the only size flag (`0` means all). `top` defaults to 20 groups plus an Other row, without process members unless `--include-members` is set. `history` defaults to 60 rows. `--since` is an ISO 8601 time or a duration such as `30m`, `1h`, or `7d`, and it is applied before `--count`. `find` reports current matches. Its JSON adds `coverage` and, for a recorded group, `trend` (default `--since 1h`, 5-minute samples). `pressure` reports unused memory and commit headroom. `diff` compares the first and last group sample in the window (default `--since 1h`, `--count 20`). A group missing at the start is appeared, and one missing at the end is disappeared. `leak` lists groups whose memory rose steadily (default `--since 24h`, `--count 10`). `spike` lists host memory or CPU jumps and the groups that moved with them. There is no `tree`, `top --group`, or `stop` command.
+`--json` may come before or after the command. It prints one schema v1 object on stdout, including usage errors. This replaces the 0.1.2 JSON. There is no flag that returns the old objects, and process memory is `memoryBytes` rather than a footprint field. Bytes are integers. `--count` is the only size flag (`0` means all). `top` defaults to 20 groups plus an Other row, without process members unless `--include-members` is set. `history` defaults to 60 rows. `--since` is an ISO 8601 time or a duration such as `30m`, `1h`, or `7d`, and it is applied before `--count`. `find` reports current matches. Its JSON adds `coverage` and, for a recorded group, `trend` (default `--since 1h`, 5-minute samples). `pressure` reports unused memory and commit headroom. `diff` compares the first and last group sample in the window (default `--since 1h`, `--count 20`). A group missing at the start is appeared, and one missing at the end is disappeared. `leak` lists groups whose memory rose steadily (default `--since 24h`, `--count 10`). `spike` lists host memory or CPU jumps and the groups that moved with them. There is no `tree`, `top --group`, or `stop` command. `update-check` still exits 1 when a newer release exists. Read `data.status`. That exit is not a failed command.
 
 Exit 0 is success. Exit 1 means the command ran but missed or failed, and also that `update-check` found a newer release (`data.status` is `update_available`; a non-zero exit is not by itself a failure). Exit 2 is a usage error. Exit 3 means `update-check` could not reach GitHub or parse the response.
 
@@ -81,7 +81,7 @@ The task is named `memtree`, runs as the current user at logon with highest priv
 
 `memtree update-check` asks GitHub for `alexkme/memtree` `releases/latest` and prints the result. Exit 0 means this build is current or no release exists, 1 means a newer release exists, and 3 means the check failed. Nothing is downloaded. `--json update-check` prints the same result inside the schema v1 envelope. A newer release keeps exit 1 with `data.status` set to `update_available`.
 
-Settings are stored in `HKCU\Software\memtree` and applied as they change. The window follows the macOS layout: Tray (Show, Refresh, Icon), Treemap (page size, Fit to window, page coefficient, area exponent, shortcut, animation), Updates, then a Windows-only Login row, then the coffee note. Window size is stored there too. History samples are stored in `%LOCALAPPDATA%\memtree\history.bin`. Group samples are stored in `%LOCALAPPDATA%\memtree\groups.bin` (about every 5 minutes, flushed about every 10 minutes and on exit). `find` reads that ring from the running tray, then from the file.
+Settings are stored in `HKCU\Software\memtree` and applied as they change. The window follows the macOS layout: Tray (Show, Refresh, Icon), Treemap (page size, Fit to window, page coefficient, area exponent, shortcut, animation), Updates, then a Windows-only Login row, then the coffee note. Window size is stored there too. History samples are stored in `%LOCALAPPDATA%\memtree\history.bin`. Group samples are stored in `%LOCALAPPDATA%\memtree\groups.bin` (about every 5 minutes, top 20 groups at or above 32 MiB or 3% CPU, Kmax 25, no 1-minute group ring, 2,016 samples / 7 days). The tray flushes that file about every 10 minutes and on exit. `find`, `diff`, `leak`, and `spike` read the ring from the running tray, then from the file. A missing file does not fail those commands.
 
 The refresh interval (5, 8, or 10 seconds, default 8) is the tray and history timer. History still keeps about one sample a minute. While the treemap is visible it refreshes process groups once a second, and those extra samples are not written into history. `memtree history` asks the running tray over the pipe when it is up, and otherwise reads `%LOCALAPPDATA%\memtree\history.bin` (MTW2, with MTW1 still accepted). While the treemap, process list, inspector, and settings are all closed, the app releases the Direct2D devices and process caches. Closing Settings releases its Direct2D, WIC, and tooltip resources. The window stays hidden so it can open again.
 
@@ -107,13 +107,13 @@ The elevated window allows `TaskbarCreated`, the tray callback, `WM_COMMAND`, `W
 - Groups merged by executable name, labeled with the version-info FileDescription when it is available
 - In-memory history: 1,440 one-minute samples and 2,016 five-minute averages, saved every 10 minutes and on exit
 - Single-instance mutex `Local\memtree-single-instance`, visible across medium and high integrity
-- CLI status, top 20, JSON status, version, `open treemap`, `open settings`, `update-check`, `start`, and the autostart task commands
+- CLI `status`, `top` (text and schema v1 JSON), `history`, `find`, `pressure`, `diff`, `leak`, `spike`, `version`, `open treemap`, `open settings`, `update-check`, `start`, and the autostart task commands
 
 ## Gaps compared with macOS
 
 - The process list is flat. It does not indent child processes or show an aggregate such as `727 MB (6.4 GB)`
 - The inspector has General and Memory only. There is no Statistics tab, open-files list, or Sample button. Command lines for 32-bit processes are empty
-- No `tree`, `history`, `stop`, or `top --group` commands
+- No `tree`, `stop`, or `top --group`. Use `find` for a name or PID. `history` is implemented
 - No history chart. Samples are recorded, but nothing draws them
 - No memory pressure or swap. Commit charge is shown instead of Activity Monitor's app, wired, and compressed split
 - Grouping is by executable name, with a category for browsers, developer tools, VMs, and system processes. It is not an app-bundle or helper-process grouping
@@ -121,3 +121,7 @@ The elevated window allows `TaskbarCreated`, the tray callback, `WM_COMMAND`, `W
 - Per-process memory is the private working set, not `phys_footprint`. The treemap total is that sum, so it can sit below the system "used" figure, which includes cache
 - Without the elevated logon task, protected and other-user processes stay unreadable. Even elevated, a few PPL processes can still fail
 - The first tray CPU sample is primed at startup. A brand-new `top` still needs its own second sample, which the command takes before it prints
+
+## AI agents
+
+Follow [skills/memtree/SKILL.md](../skills/memtree/SKILL.md). Pass `--json` and read `ok` before the numbers. Field tables are in [docs/cli-json.md](../docs/cli-json.md). Windows has no `tree` and no `top --group`. `memtree mcp` (stdio, the same envelope) is planned for this release and is not in the binary yet.

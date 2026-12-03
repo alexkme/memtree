@@ -31,15 +31,15 @@ macOS 26 이상, Apple Silicon이 필요합니다. Homebrew는 소스에서 빌�
 - **활동 모니터와 같은 메모리 숫자.** RSS 합계가 아니라 "사용된 메모리"입니다. 앱별 메모리는 `phys_footprint`이고 헬퍼는 부모 앱으로 합칩니다. [자세히](#메모리-)
 - **트리맵 드릴다운.** 상위 20개 앱과 "기타" 칸이 나옵니다. "기타"를 더블클릭하면 다음 묶음, 앱을 더블클릭하면 그 프로세스가 열리고, 프로세스를 더블클릭하면 활동 모니터 같은 상세 창이 뜹니다. 확인 후 종료나 강제 종료도 됩니다. 메모리와 CPU를 바꿔 볼 수 있고 ⌘F로 검색합니다.
 - **24시간, 7일 기록.** 1분, 5분 단위 샘플을 디스크에 보관하므로 놓친 급증도 다시 볼 수 있습니다. [자세히](#기록)
-- **같은 바이너리의 CLI, JSON 지원.** `memtree status`, `memtree top`, `memtree tree`, `memtree history`, `memtree --json <명령>`.
+- **같은 바이너리의 CLI, JSON 지원.** `status`, `top`, `tree`, `history`, `find`, `diff`, `leak`, `spike`, `pressure`. `--json`은 스키마 v1 객체 하나를 출력합니다. [AI 에이전트](#ai-에이전트)를 보세요.
 
 <p align="center"><img src="docs/images/process-list.png" alt="트리맵에서 연 Google Chrome 프로세스 목록" width="720"></p>
 
 ```sh
 memtree status                 # 메모리, 압력, 스왑, CPU
-memtree top --mem              # 메모리 상위 앱 묶음
+memtree top --mem              # 상위 20개 앱 묶음과 기타
 memtree tree node --depth 2    # 이름이 맞는 프로세스의 하위 트리
-memtree --json status | jq .   # 기계가 읽는 출력
+memtree --json status          # 스키마 v1 객체 하나
 ```
 
 ## 설치
@@ -110,10 +110,15 @@ memtree start           # 메뉴바 앱을 백그라운드로 실행 (이미 실
 memtree stop            # 메뉴바 앱 종료
 memtree                 # 메뉴바 앱 (이 터미널에 붙어서 실행)
 memtree status
-memtree top [--mem|--cpu] [--group <name>]
+memtree top [--mem|--cpu] [--count N] [--group <name>] [--include-members]
+memtree find <name|pid> [--count N] [--mem|--cpu] [--since <when>]
+memtree diff [--mem|--cpu] [--count N] [--since <when>]
+memtree leak [--count N] [--since <when>]
+memtree spike [--count N] [--since <when>]
+memtree pressure [--since <when>]
 memtree tree [pid|name] [--depth N] [--min-mem SIZE] [--sort mem|cpu|pid]
 memtree tree --png out.png [--open] [--cpu]
-memtree history --1m|--5m
+memtree history --1m|--5m [--count N] [--since <when>]
 memtree open treemap [mem|cpu]
 memtree open tree [PID]
 memtree --json status
@@ -122,16 +127,18 @@ memtree update-check
 memtree --help
 ```
 
-`top --group <name>`은 해당 앱 묶음의 프로세스(인자, 경과 시간 포함)를 나열합니다.
+`--json`은 객체 하나(`schema_version` 1)를 출력합니다. 0.1.2 JSON 형식은 더 이상 나오지 않으며, 예전 형식을 되돌리는 플래그는 없습니다. 바이트는 정수입니다. 묶음이나 프로세스는 `memoryBytes`, 호스트는 `usedBytes`입니다. `top`의 기본은 상위 20개 묶음과 Other 한 줄이고, 구성 프로세스는 `--group`이나 `--include-members`일 때만 넣습니다. `history`의 텍스트와 JSON은 모두 최근 60개 샘플이 기본입니다. 개수는 `--count N`만 씁니다(`0`은 그 구간 전체). `--limit`와 `--all`은 거부됩니다. `update-check`는 새 릴리스가 있으면 여전히 종료 코드 1입니다. 실패가 아닙니다. `data.status`를 보세요. 필드 표는 [docs/cli-json.md](docs/cli-json.md)에 있습니다.
+
+`top --group <name>`은 해당 앱 묶음의 프로세스(인자, 경과 시간 포함)를 나열합니다. 이 목록의 JSON 명령 이름은 `group`입니다.
 
 `tree`는 프로세스 트리를 `PID`, `SELF`, `TOTAL`, `CPU`, `NAME` 머리줄 아래에 열을 맞춰 출력합니다. `--json`에는 머리줄이 없습니다. 숫자 인자는 PID입니다. 그 외 인자는 표시 이름이나 실행 파일 이름과 부분 일치하는 프로세스의 하위 트리를 출력합니다. 형제는 자식을 포함한 합계로 정렬합니다. `--depth 2`는 두 단계까지 보여주고, `--min-mem 50M`은 그보다 작은 하위 트리를 숨깁니다. 읽을 수 없는 값은 `-`입니다. 색은 표준 출력이 터미널일 때만 씁니다. `tree --png`는 지금까지처럼 트리맵 이미지를 만듭니다.
 
 ```sh
 memtree tree
-memtree tree 123
+memtree tree Cursor --depth 2
 memtree tree node --depth 2
 memtree tree --min-mem 50M --sort cpu
-memtree --json tree
+memtree --json tree --depth 2
 ```
 
 로그인 시 시작은 메뉴나 설정에서 켜고 끕니다. `Memtree.app`으로 실행할 때만 등록됩니다. 시스템 설정에서 한 번 더 승인이 필요할 수 있습니다.
@@ -184,7 +191,9 @@ memtree://tree/123
 
 ## 기록
 
-1분 샘플 1440개(24시간), 5분 샘플 2016개(7일)를 메모리에 두고 같은 크기의 `history.bin`에 덮어 씁니다. 위치는 사용자 Application Support의 `memtree` 디렉터리입니다. 슬립으로 비는 구간은 5분 평균에 섞지 않습니다. 메뉴바 앱이 깨어나면 숫자를 바로 다시 읽습니다.
+1분 샘플 1440개(24시간), 5분 샘플 2016개(7일)를 메모리에 두고 같은 크기의 `history.bin`에 덮어 씁니다. 위치는 사용자 Application Support의 `memtree` 디렉터리입니다. 슬립으로 비는 구간은 5분 평균에 섞지 않습니다. 메뉴바 앱이 깨어나면 숫자를 바로 다시 읽습니다. `memtree history`는 `--count`를 주지 않으면 최근 60개를 출력합니다.
+
+같은 디렉터리의 `groups.bin`은 상위 20개 그룹의 별도 시계열입니다. 메뉴바 앱이 약 5분마다 한 점을 기록합니다(32MiB 이상이거나 CPU 3% 이상인 그룹, Kmax 25, CPU 합집합 없음, 1분 그룹 버킷 없음, 5분 샘플 2016개 / 7일). 경로와 인자는 저장하지 않습니다. `find`, `diff`, `leak`, `spike`가 이 파일을 읽습니다. 파일이 없어도 그 명령은 실패하지 않습니다. [docs/group-series.md](docs/group-series.md)를 보세요.
 
 ## 측정
 
@@ -198,6 +207,10 @@ memtree://tree/123
 | CLI 한 번 | 끝나고 프로세스가 없습니다 | |
 
 유휴 목표는 20MB 미만, CPU 0.1% 미만입니다. 창을 한 번 연 뒤에는 목록 문자열과 그래픽 버퍼가 남아 있어서 메모리가 바로 13MB로 돌아가지 않습니다.
+
+## AI 에이전트
+
+[skills/memtree/SKILL.md](skills/memtree/SKILL.md)를 따르세요. `--json`을 넘긴 뒤 숫자보다 `ok`를 먼저 봅니다. 필드 표는 [docs/cli-json.md](docs/cli-json.md)에 있습니다. `memtree mcp`(stdio, 같은 envelope)는 이번 릴리스에 예정되어 있고, 아직 바이너리에는 없습니다.
 
 ## 릴리스
 

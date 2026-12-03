@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- `memtree --json` writes one schema v1 envelope (`schema_version`, `tool_version`, `platform`, `generated_at`, `ok`, `command`, and `data` or `error`). Group and process memory is `memoryBytes`. There is no flag that returns the 0.1.2 JSON.
+- `top` JSON defaults to 20 groups plus an Other row, without process members. Members are included by `top --group` (macOS, JSON command `group`) and by `--include-members`.
+- `history` text and JSON both default to the newest 60 samples. `--count N` is the only size option (`0` means the whole window). `--limit` and `--all` are rejected.
+
+### Added
+
+- `find`, `pressure`, `diff`, `leak`, and `spike` on macOS and Windows. Windows also has `top --json` and `history`.
+- A group series in `groups.bin`: one sample about every 5 minutes, top 20 groups, 2,016 samples (7 days). See `docs/group-series.md`.
+- `skills/memtree/SKILL.md` and `docs/cli-json.md` for agents. `memtree mcp` is planned for this release and is not implemented yet.
+
 ## 0.1.2 - 2026-11-28
 
 ### Added
