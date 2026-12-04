@@ -32,7 +32,12 @@ constexpr float kMargin = 20.f;
 constexpr float kLabelW = 72.f;
 constexpr float kControlX = kMargin + kLabelW + 12.f;
 constexpr float kNoteW = 320.f;
-constexpr float kTabH = 36.f;
+// Icon above the label, like the macOS toolbar. 36px clips that stack.
+constexpr float kTabH = 44.f;
+constexpr float kTabPadTop = 4.f;
+constexpr float kTabIcon = 18.f;
+constexpr float kTabGap = 1.f;
+constexpr float kTabLabel = 16.f;
 constexpr int kIconColumns = 6;
 constexpr wchar_t kWatchEmpty[] = L"No watched groups. Right-click a treemap tile.";
 
@@ -120,6 +125,7 @@ struct SettingsWindow::Gfx {
     ComPtr<IDWriteTextFormat> value;
     ComPtr<IDWriteTextFormat> field;
     ComPtr<IDWriteTextFormat> center;
+    ComPtr<IDWriteTextFormat> icon;
     ComPtr<ID2D1Bitmap> coffee;
     ComPtr<IWICImagingFactory> imaging;
 
@@ -259,6 +265,7 @@ void SettingsWindow::ensure_device() {
         make(gfx_->value, L"Consolas", 12.f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
         make(gfx_->field, L"Segoe UI", 12.f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
         make(gfx_->center, L"Segoe UI", 12.f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
+        make(gfx_->icon, L"Segoe MDL2 Assets", 16.f, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
     }
     if (gfx_->target || !gfx_->factory) {
         return;
@@ -297,6 +304,7 @@ void SettingsWindow::release_device() {
     gfx_->imaging.reset();
     gfx_->brush.reset();
     gfx_->target.reset();
+    gfx_->icon.reset();
     gfx_->center.reset();
     gfx_->field.reset();
     gfx_->value.reset();
@@ -902,14 +910,22 @@ void SettingsWindow::paint() {
     };
 
     const wchar_t* tab_titles[] = {L"About", L"Tray", L"General", L"Treemap"};
+    // Closest Segoe MDL2 glyphs to info.circle, menubar.rectangle, gearshape, and square.grid.3x3.
+    const wchar_t* tab_glyphs[] = {L"\uE946", L"\uE90E", L"\uE713", L"\uE80A"};
     for (int index = 0; index < 4; ++index) {
         const bool on = index == tab_;
         const D2D1_RECT_F& tab = gfx_->tabs[index];
+        const D2D1_COLOR_F tone = on ? primary : secondary;
         gfx_->brush->SetColor(on ? D2D1::ColorF(0.18f, 0.18f, 0.20f) : D2D1::ColorF(0.14f, 0.14f, 0.15f));
         target->FillRectangle(tab, gfx_->brush.get());
         gfx_->brush->SetColor(on ? accent : D2D1::ColorF(0.28f, 0.28f, 0.30f));
         target->DrawLine(D2D1::Point2F(tab.left + 10.f, tab.bottom - 1.5f), D2D1::Point2F(tab.right - 10.f, tab.bottom - 1.5f), gfx_->brush.get(), on ? 2.f : 1.f);
-        text(gfx_->center.get(), tab_titles[index], tab, on ? primary : secondary);
+        if (gfx_->icon) {
+            const D2D1_RECT_F icon_rect{tab.left, kTabPadTop, tab.right, kTabPadTop + kTabIcon};
+            text(gfx_->icon.get(), tab_glyphs[index], icon_rect, tone);
+        }
+        const float label_top = kTabPadTop + kTabIcon + kTabGap;
+        text(gfx_->center.get(), tab_titles[index], D2D1::RectF(tab.left, label_top, tab.right, label_top + kTabLabel), tone);
     }
     target->PushAxisAlignedClip(D2D1::RectF(0, kTabH, gfx_->view_w, gfx_->view_h), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     target->SetTransform(D2D1::Matrix3x2F::Translation(0, kTabH - scroll_));
