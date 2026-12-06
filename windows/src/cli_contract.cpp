@@ -1,4 +1,5 @@
 #include "cli_contract.h"
+#include "version.h"
 
 #include <algorithm>
 #include <cctype>
@@ -12,7 +13,7 @@
 namespace memtree {
 namespace {
 
-constexpr const char* kHelp = R"(memtree 0.1.2 - a small Windows memory and CPU monitor
+constexpr const char* kHelp = R"(memtree @V@ - a small Windows memory and CPU monitor
 
 Usage:
   memtree                     Run the tray app
@@ -49,7 +50,7 @@ Usage:
   memtree install-autostart   Register an elevated logon task named memtree.
   memtree uninstall-autostart Remove that task.
   memtree --json <command>    Print one JSON object (schema_version 1). --json may follow the command.
-  memtree --version           Print memtree 0.1.2
+  memtree --version           Print memtree @V@
   memtree --help
 
 Exit codes:
@@ -607,7 +608,16 @@ std::vector<std::string> split_ws(std::string_view text) {
 }  // namespace
 
 const char* cli_help_text() {
-    return kHelp;
+    static const std::string text = [] {
+        std::string help = kHelp;
+        const std::string token = "@V@";
+        const std::string version = MEMTREE_VERSION_STRING;
+        for (std::size_t at = 0; (at = help.find(token, at)) != std::string::npos; at += version.size()) {
+            help.replace(at, token.size(), version);
+        }
+        return help;
+    }();
+    return text.c_str();
 }
 
 bool command_launches_app(CliCommand command) {

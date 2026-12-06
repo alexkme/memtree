@@ -3,7 +3,7 @@ import XCTest
 
 final class CLIJSONContractTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_764_470_661)
-    private let version = "0.1.2"
+    private let version = SupportVersion.short
 
     func testStatusEnvelopeUsesBytesAndNullCPU() throws {
         let snapshot = host(cpu: nil, used: 40, total: 100, percent: 40)

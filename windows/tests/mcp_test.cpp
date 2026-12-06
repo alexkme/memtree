@@ -1,5 +1,6 @@
 #include "cli_contract.h"
 #include "mcp.h"
+#include "version.h"
 
 #include <iostream>
 #include <string>
@@ -67,7 +68,7 @@ std::vector<std::string> frames(std::string data) {
 
 memtree::McpServer server(memtree::ParsedCli* last, int* calls) {
     memtree::McpServer host;
-    host.version = "0.1.2";
+    host.version = MEMTREE_VERSION_STRING;
     host.tools = memtree::mcp_windows_tools();
     host.now_unix_s = [] { return kNow; };
     host.call = [last, calls](const memtree::ParsedCli& cli) {
@@ -80,7 +81,7 @@ memtree::McpServer server(memtree::ParsedCli* last, int* calls) {
         return memtree::success_json(
             memtree::command_name(cli.command),
             memtree::json::Value::object({{"echo", memtree::json::Value::string(cli.query.empty() ? "ok" : cli.query)}}),
-            "0.1.2",
+            MEMTREE_VERSION_STRING,
             kNow);
     };
     return host;
@@ -100,7 +101,8 @@ void test_round_trip() {
     if (responses.size() == 3) {
         expect(responses[0].find("\"protocolVersion\":\"2024-11-05\"") != std::string::npos, "echo protocol");
         expect(responses[0].find("\"name\":\"memtree\"") != std::string::npos, "server name");
-        expect(responses[0].find("\"version\":\"0.1.2\"") != std::string::npos, "server version");
+        const std::string version_field = std::string("\"version\":\"") + MEMTREE_VERSION_STRING + "\"";
+        expect(responses[0].find(version_field) != std::string::npos, "server version");
         expect(responses[0].find("\"tools\"") != std::string::npos, "capabilities.tools");
         expect(responses[0].find("\"resources\"") == std::string::npos, "no resources");
         expect(responses[1].find("\"name\":\"status\"") != std::string::npos, "lists status");

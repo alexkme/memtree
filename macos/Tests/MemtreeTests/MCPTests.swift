@@ -28,7 +28,7 @@ private final class ResponseBox: @unchecked Sendable {
 
 final class MCPTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_764_470_661)
-    private let version = "0.1.2"
+    private let version = SupportVersion.short
 
     func testInitializeListAndCallRoundTrip() throws {
         let directory = try makeDirectory()

@@ -1,6 +1,7 @@
 #include "cli_contract.h"
 #include "history_codec.h"
 #include "json_write.h"
+#include "version.h"
 
 #include <fstream>
 #include <iostream>
@@ -10,7 +11,7 @@ namespace {
 
 int g_failed = 0;
 constexpr std::int64_t kNow = 1764470661;
-constexpr const char* kVersion = "0.1.2";
+constexpr const char* kVersion = MEMTREE_VERSION_STRING;
 
 std::string fixture_dir() {
     const std::string file = __FILE__;
@@ -190,7 +191,7 @@ void test_golden_envelopes() {
     const auto update = memtree::success_json(
         "update-check",
         memtree::json::Value::object({
-            {"current", memtree::json::Value::string("0.1.2")},
+            {"current", memtree::json::Value::string(kVersion)},
             {"install", memtree::json::Value::string("other")},
             {"latest", memtree::json::Value::string("0.9.0")},
             {"status", memtree::json::Value::string("update_available")},

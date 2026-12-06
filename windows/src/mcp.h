@@ -6,6 +6,7 @@
 
 #include "cli_contract.h"
 #include "json_write.h"
+#include "version.h"
 
 #include <cstdint>
 #include <functional>
@@ -22,7 +23,7 @@ struct McpTool {
 };
 
 struct McpServer {
-    std::string version = "0.1.2";
+    std::string version = MEMTREE_VERSION_STRING;
     std::vector<McpTool> tools;
     /// Called only after a published tool's arguments bind. Returns the CLI envelope.
     std::function<std::string(const ParsedCli&)> call;

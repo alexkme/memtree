@@ -467,12 +467,12 @@ std::wstring App::answer_ipc(const std::wstring& command) {
     case CliCommand::Diff:
     case CliCommand::Leak:
     case CliCommand::Spike: {
-        const SeriesCommand command = query->command == CliCommand::Diff
+        const SeriesCommand series_kind = query->command == CliCommand::Diff
             ? SeriesCommand::Diff
             : (query->command == CliCommand::Leak ? SeriesCommand::Leak : SeriesCommand::Spike);
         const std::int64_t since = resolved_since(query->command, query->since_unix_s, now_s);
         const int count = query->count.value_or(
-            command == SeriesCommand::Diff ? kDiffCount : (command == SeriesCommand::Leak ? kLeakCount : kSpikeCount));
+            series_kind == SeriesCommand::Diff ? kDiffCount : (series_kind == SeriesCommand::Leak ? kLeakCount : kSpikeCount));
         const GroupBuffer stored = groups_.state();
         std::optional<GroupSeries> decoded;
         SeriesQuery series_query;
@@ -482,7 +482,7 @@ std::wstring App::answer_ipc(const std::wstring& command) {
         series_query.since_ms = since * 1000;
         series_query.now_ms = now_s * 1000;
         series_query.count = count;
-        series_query.cpu = command == SeriesCommand::Diff && query->cpu;
+        series_query.cpu = series_kind == SeriesCommand::Diff && query->cpu;
         const GroupSeries* series = nullptr;
         if (!stored.missing && !stored.corrupt) {
             decoded = decode_groups(stored.packed.data(), stored.packed.size());
@@ -494,7 +494,7 @@ std::wstring App::answer_ipc(const std::wstring& command) {
             }
         }
         SeriesHostRings host;
-        if (command != SeriesCommand::Diff) {
+        if (series_kind != SeriesCommand::Diff) {
             auto convert = [](const std::vector<HistorySample>& rows) {
                 std::vector<SeriesHostSample> out;
                 out.reserve(rows.size());
@@ -515,7 +515,7 @@ std::wstring App::answer_ipc(const std::wstring& command) {
             host.one = convert(history_.samples(HistoryBucket::OneMinute));
             host.five = convert(history_.samples(HistoryBucket::FiveMinute));
         }
-        body = series_render(command, series, series_query, host, query->json, MEMTREE_VERSION_STRING, now_s);
+        body = series_render(series_kind, series, series_query, host, query->json, MEMTREE_VERSION_STRING, now_s);
         break;
     }
     default:

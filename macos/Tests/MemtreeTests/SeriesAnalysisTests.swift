@@ -4,7 +4,7 @@ import XCTest
 final class SeriesAnalysisTests: XCTestCase {
     private let mb = UInt64(1024 * 1024)
     private let start: Int64 = 1_700_000_000_000
-    private let version = "0.1.2"
+    private let version = SupportVersion.short
 
     func testLeakKeepsAGentleRiseAndDropsJumpOscillationAndShortPresence() {
         let report = SeriesAnalysis.leak(

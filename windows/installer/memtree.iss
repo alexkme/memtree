@@ -2,7 +2,7 @@
 ; Build: windows\build-installer.cmd (builds memtree.exe first, then runs ISCC).
 
 #define AppName "memtree"
-#define AppVersion "0.1.2"
+#define AppVersion "0.2.0"
 #define AppPublisher "Alex"
 #define AppURL "https://github.com/alexkme/memtree"
 #define AppExe "memtree.exe"

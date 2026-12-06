@@ -35,7 +35,7 @@ Always pass `--json`. The flag may sit before or after the command (`memtree --j
 3. Defaults truncate. `top` returns 20 groups plus an Other row. `history` returns the newest 60 samples. `find` and `diff` return 20. `leak` and `spike` return 10. `--count 0` is the whole window, not a request for zero rows.
 4. `update-check` is special. Exit 1 with `data.status` `update_available` means a newer release exists. That is not a failed command. Exit 0 means up to date or no release yet. Exit 3 means the check failed (`ok` false, `error.code` `network`). Read `data.status`.
 
-`schema_version` is 1. `tool_version` is the app version string. This tree still prints `0.1.2` until the 0.2.0 release bump. The shape below is already what the binary emits.
+`schema_version` is 1. `tool_version` is the app version string (`0.2.0` in this tree). The shape below is what the binary emits.
 
 ## Question to command
 

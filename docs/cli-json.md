@@ -2,7 +2,7 @@
 
 Machine-readable contract for `memtree --json`. The agent guide is `skills/memtree/SKILL.md`. Group-file layout and the operating point are in `docs/group-series.md`.
 
-The 0.1.2 JSON objects are not produced anymore. There is no flag that brings them back. `tool_version` stays `0.1.2` until the 0.2.0 release bump. `schema_version` is already `1`.
+The 0.1.2 JSON objects are not produced anymore. There is no flag that brings them back. `tool_version` is the app version (`0.2.0`). `schema_version` is `1`.
 
 Windows shapes below match `windows/tests/fixtures/`. Those files are the encoder goldens. This Mac cannot run `memtree.exe`.
 
@@ -18,7 +18,7 @@ Success and failure both write one JSON object to stdout and a trailing newline.
   "ok": true,
   "platform": "macos",
   "schema_version": 1,
-  "tool_version": "0.1.2"
+  "tool_version": "0.2.0"
 }
 ```
 
@@ -74,7 +74,7 @@ A key that the platform does not emit means "not applicable". Do not treat a mis
   "ok": false,
   "platform": "windows",
   "schema_version": 1,
-  "tool_version": "0.1.2"
+  "tool_version": "0.2.0"
 }
 ```
 

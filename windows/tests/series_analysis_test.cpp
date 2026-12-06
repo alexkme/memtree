@@ -1,6 +1,7 @@
 #include "cli_contract.h"
 #include "groups_codec.h"
 #include "series_analysis.h"
+#include "version.h"
 
 #include <cmath>
 #include <fstream>
@@ -13,7 +14,7 @@ namespace {
 
 int g_failed = 0;
 constexpr std::int64_t kNow = 1764470661;
-constexpr const char* kVersion = "0.1.2";
+constexpr const char* kVersion = MEMTREE_VERSION_STRING;
 constexpr std::uint64_t kMb = 1024ull * 1024ull;
 constexpr std::uint64_t kGb = 1024ull * kMb;
 constexpr std::int64_t kStart = 1700000000000LL;

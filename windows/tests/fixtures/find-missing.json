@@ -1,1 +1,1 @@
-{"command":"find","error":{"code":"not_found","message":"No match for missing."},"generated_at":"2025-11-30T02:44:21Z","ok":false,"platform":"windows","schema_version":1,"tool_version":"0.1.2"}
+{"command":"find","error":{"code":"not_found","message":"No match for missing."},"generated_at":"2025-11-30T02:44:21Z","ok":false,"platform":"windows","schema_version":1,"tool_version":"0.2.0"}
