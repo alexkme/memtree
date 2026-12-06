@@ -76,6 +76,21 @@ int distinct_index(std::string_view utf8, int count);
 
 const WatchPreset* watch_presets(int& count);
 const WatchPreset* watch_preset(std::string_view id);
+
+// Menu discs use the watch fill. None and unknown ids have no fill.
+inline constexpr float kWatchDiscPoints = 12.f;
+inline constexpr Rgb kWatchDiscOutline{168.f / 255.f, 168.f / 255.f, 168.f / 255.f};
+
+struct WatchDiscImage {
+    int size = 0;
+    bool filled = false;
+    // Premultiplied BGRA, top-down, size * size * 4 bytes.
+    std::vector<unsigned char> bgra;
+};
+
+const Rgb* watch_disc_color(std::string_view id);
+int watch_disc_pixels(unsigned dpi);
+WatchDiscImage render_watch_disc(std::string_view id, int size);
 Rgb category_color(const Palette& palette, StyleCategory category);
 Rgb resolve_fill(
     const Palette& palette,

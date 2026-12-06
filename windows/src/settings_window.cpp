@@ -5,6 +5,7 @@
 #include "glyphs.h"
 #include "resource.h"
 #include "treemap_style.h"
+#include "watch_disc.h"
 #include "version.h"
 #include "window_chrome.h"
 
@@ -755,6 +756,12 @@ void SettingsWindow::choose_watch_color(int index) {
         const std::wstring label = from_utf8(presets[preset].label);
         AppendMenuW(menu, flags, static_cast<UINT_PTR>(2 + preset), label.c_str());
     }
+    MenuBitmaps discs;
+    const UINT dpi = GetDpiForWindow(hwnd_);
+    discs.add(menu, 1, "none", dpi);
+    for (int preset = 0; preset < preset_count; ++preset) {
+        discs.add(menu, static_cast<UINT>(2 + preset), presets[preset].id, dpi);
+    }
     POINT origin{0, 0};
     ClientToScreen(hwnd_, &origin);
     const float dip = scale();
@@ -1070,7 +1077,21 @@ void SettingsWindow::paint() {
         } else if (!watch.color.empty() && watch.color != "none") {
             color_label = from_utf8(watch.color);
         }
-        text(gfx_->button.get(), color_label, gfx_->watch_color[index], primary);
+        const float disc = kWatchDiscPoints * 96.f / 72.f;
+        const float cy = (gfx_->watch_color[index].top + gfx_->watch_color[index].bottom) / 2.f;
+        const float cx = gfx_->watch_color[index].left + 4.f + disc / 2.f;
+        const float radius = disc / 2.f - 0.6f;
+        const D2D1_ELLIPSE mark{D2D1::Point2F(cx, cy), radius, radius};
+        if (const Rgb* fill = watch_disc_color(watch.color)) {
+            gfx_->brush->SetColor(D2D1::ColorF(fill->r, fill->g, fill->b, 1.f));
+            target->FillEllipse(mark, gfx_->brush.get());
+        } else {
+            gfx_->brush->SetColor(D2D1::ColorF(kWatchDiscOutline.r, kWatchDiscOutline.g, kWatchDiscOutline.b, 1.f));
+            target->DrawEllipse(mark, gfx_->brush.get(), 1.25f);
+        }
+        D2D1_RECT_F label_box = gfx_->watch_color[index];
+        label_box.left = cx + radius + 4.f;
+        text(gfx_->button.get(), color_label, label_box, primary);
         text(gfx_->button.get(), L"Delete", gfx_->watch_delete[index], primary);
         if (focus_ == kWatchColor && focus_index_ == index) {
             ring(gfx_->watch_color[index]);

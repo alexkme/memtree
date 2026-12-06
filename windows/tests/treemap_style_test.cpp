@@ -138,6 +138,43 @@ int main() {
     expect(std::string(memtree::palette_summary("cvd")) == "Color-vision friendly, based on Okabe\xE2\x80\x93" "Ito.", "cvd summary");
     expect(std::string(memtree::palette_summary("nope")).empty(), "unknown palette has no summary");
 
+    expect(memtree::watch_disc_color("none") == nullptr, "none disc has no fill");
+    expect(memtree::watch_disc_color("") == nullptr, "empty disc has no fill");
+    expect(memtree::watch_disc_color("nope") == nullptr, "unknown disc has no fill");
+    expect(memtree::watch_disc_pixels(0) == 16, "disc pixels at default dpi");
+    expect(memtree::watch_disc_pixels(96) == 16, "disc pixels at 96 dpi");
+    expect(memtree::watch_disc_pixels(192) == 32, "disc pixels at 192 dpi");
+    const memtree::WatchDiscImage blank = memtree::render_watch_disc("none", 16);
+    expect(!blank.filled && blank.size == 16, "none disc is an outline");
+    const unsigned char* blank_center = blank.bgra.data() + (8 * 16 + 8) * 4;
+    expect(blank_center[3] == 0, "none disc center is clear");
+    bool blank_ring = false;
+    for (std::size_t offset = 3; offset < blank.bgra.size(); offset += 4) {
+        if (blank.bgra[offset] > 100) {
+            blank_ring = true;
+            break;
+        }
+    }
+    expect(blank_ring, "none disc has an outline");
+    int preset_count = 0;
+    const memtree::WatchPreset* presets = memtree::watch_presets(preset_count);
+    expect(preset_count == 8, "eight watch colors");
+    for (int index = 0; index < preset_count; ++index) {
+        const memtree::Rgb* disc = memtree::watch_disc_color(presets[index].id);
+        const memtree::Rgb fill = memtree::resolve_fill(
+            current, memtree::ColorMode::Distinct, memtree::StyleCategory::App, false, "app:watched", presets[index].id);
+        expect(disc != nullptr && same(*disc, presets[index].color) && same(*disc, fill), std::string(presets[index].id) + " disc matches fill");
+        const memtree::WatchDiscImage image = memtree::render_watch_disc(presets[index].id, 16);
+        expect(image.filled, std::string(presets[index].id) + " disc is filled");
+        const unsigned char* center = image.bgra.data() + (8 * 16 + 8) * 4;
+        const int red = static_cast<int>(std::lround(presets[index].color.r * 255.f));
+        const int green = static_cast<int>(std::lround(presets[index].color.g * 255.f));
+        const int blue = static_cast<int>(std::lround(presets[index].color.b * 255.f));
+        expect(center[3] == 255, std::string(presets[index].id) + " disc center is opaque");
+        expect(std::abs(center[2] - red) <= 1 && std::abs(center[1] - green) <= 1 && std::abs(center[0] - blue) <= 1,
+            std::string(presets[index].id) + " disc center color");
+    }
+
     if (g_failed != 0) {
         std::cerr << g_failed << " failed\n";
         return 1;

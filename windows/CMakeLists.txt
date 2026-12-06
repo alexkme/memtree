@@ -3,7 +3,13 @@ cmake_minimum_required(VERSION 3.25)
 # Static CRT. Must be set before project() so the default property is applied.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(memtree VERSION 0.1.2 LANGUAGES CXX)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/version.h" MEMTREE_VERSION_HEADER)
+if(NOT MEMTREE_VERSION_HEADER MATCHES "#[ \t]*define[ \t]+MEMTREE_VERSION_STRING[ \t]+\"([0-9]+\\.[0-9]+\\.[0-9]+)\"")
+    message(FATAL_ERROR "src/version.h is missing MEMTREE_VERSION_STRING")
+endif()
+set(MEMTREE_VERSION "${CMAKE_MATCH_1}")
+
+project(memtree VERSION ${MEMTREE_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,6 +34,7 @@ add_executable(memtree WIN32
     src/settings_window.cpp
     src/settings.cpp
     src/treemap_style.cpp
+    src/watch_disc.cpp
     src/glyphs.cpp
     src/update_check.cpp
     src/update_notice.cpp

@@ -523,14 +523,13 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         }
         let color = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
         let colorMenu = NSMenu()
-        colorMenu.addItem(watchItem(title: "None", id: tile.id, name: tile.name, color: GroupWatchPreset.noneID, outline: nil, checked: existing?.color == GroupWatchPreset.noneID))
+        colorMenu.addItem(watchColorItem(title: "None", id: tile.id, name: tile.name, color: GroupWatchPreset.noneID, checked: existing?.color == GroupWatchPreset.noneID))
         for preset in GroupWatchPreset.all {
-            colorMenu.addItem(watchItem(
+            colorMenu.addItem(watchColorItem(
                 title: preset.label,
                 id: tile.id,
                 name: tile.name,
                 color: preset.id,
-                outline: nil,
                 checked: existing?.color == preset.id
             ))
         }
@@ -557,6 +556,18 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             menu.addItem(remove)
         }
         NSMenu.popUpContextMenu(menu, with: event, for: canvas)
+    }
+
+    private func watchColorItem(
+        title: String,
+        id: String,
+        name: String,
+        color: String,
+        checked: Bool
+    ) -> NSMenuItem {
+        let item = watchItem(title: title, id: id, name: name, color: color, outline: nil, checked: checked)
+        item.image = WatchColorDisc.image(for: color)
+        return item
     }
 
     private func watchItem(

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import MemtreeCore
 
@@ -129,6 +130,70 @@ final class TreemapStyleTests: XCTestCase {
         XCTAssertEqual(WatchOutline.resolved("stroke").lineWidth, 2)
         XCTAssertEqual(WatchOutline.resolved("thick").lineWidth, 4)
         XCTAssertEqual(WatchOutline.resolved("nope"), .none)
+    }
+
+    func testWatchDiscMatchesFillAndNoneIsEmpty() throws {
+        XCTAssertNil(WatchColorDisc.fill(for: GroupWatchPreset.noneID))
+        XCTAssertNil(WatchColorDisc.fill(for: ""))
+        XCTAssertNil(WatchColorDisc.fill(for: "nope"))
+        let none = try sample(WatchColorDisc.image(for: GroupWatchPreset.noneID))
+        XCTAssertFalse(none.image.isTemplate)
+        XCTAssertEqual(none.image.size, NSSize(width: WatchColorDisc.pointSize, height: WatchColorDisc.pointSize))
+        XCTAssertLessThan(none.center.alphaComponent, 0.15)
+        XCTAssertGreaterThan(none.peakAlpha, 0.4)
+
+        for preset in GroupWatchPreset.all {
+            let fill = try XCTUnwrap(WatchColorDisc.fill(for: preset.id))
+            XCTAssertEqual(fill, preset.color)
+            XCTAssertEqual(
+                fill,
+                TreemapFill.resolve(
+                    palette: .current,
+                    mode: .distinct,
+                    category: .app,
+                    isOther: false,
+                    id: "app:watched",
+                    watchColor: preset.id
+                )
+            )
+            let sampled = try sample(WatchColorDisc.image(for: preset.id))
+            XCTAssertFalse(sampled.image.isTemplate)
+            XCTAssertEqual(sampled.image.size, NSSize(width: 12, height: 12))
+            XCTAssertGreaterThan(sampled.center.alphaComponent, 0.9)
+            XCTAssertEqual(sampled.center.redComponent, fill.r, accuracy: 0.05, preset.id)
+            XCTAssertEqual(sampled.center.greenComponent, fill.g, accuracy: 0.05, preset.id)
+            XCTAssertEqual(sampled.center.blueComponent, fill.b, accuracy: 0.05, preset.id)
+        }
+    }
+
+    private func sample(_ image: NSImage) throws -> (image: NSImage, center: NSColor, peakAlpha: CGFloat) {
+        let side = 12
+        let rep = try XCTUnwrap(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: side,
+                pixelsHigh: side,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )
+        )
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(x: 0, y: 0, width: CGFloat(side), height: CGFloat(side)))
+        NSGraphicsContext.restoreGraphicsState()
+        let center = try XCTUnwrap(rep.colorAt(x: side / 2, y: side / 2)?.usingColorSpace(.sRGB))
+        var peak: CGFloat = 0
+        for y in 0..<side {
+            for x in 0..<side {
+                peak = max(peak, rep.colorAt(x: x, y: y)?.alphaComponent ?? 0)
+            }
+        }
+        return (image, center, peak)
     }
 
     func testWatchedGroupIsPromotedOutOfOther() {

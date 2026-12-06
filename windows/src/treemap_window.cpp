@@ -5,6 +5,7 @@
 #include "glyphs.h"
 #include "treemap_refresh.h"
 #include "treemap_style.h"
+#include "watch_disc.h"
 #include "inspector.h"
 #include "process_list.h"
 #include "settings.h"
@@ -799,6 +800,12 @@ void TreemapWindow::show_watch_menu(const TileVisual& tile, int screen_x, int sc
     if (existing != nullptr) {
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, 30, L"Remove");
+    }
+    MenuBitmaps discs;
+    const UINT dpi = GetDpiForWindow(hwnd_);
+    discs.add(colors, 10, "none", dpi);
+    for (int index = 0; index < preset_count; ++index) {
+        discs.add(colors, static_cast<UINT>(11 + index), presets[index].id, dpi);
     }
     const int command = TrackPopupMenu(
         menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, screen_x, screen_y, 0, hwnd_, nullptr);

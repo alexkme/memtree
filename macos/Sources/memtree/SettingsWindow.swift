@@ -608,17 +608,22 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             let popup = NSPopUpButton()
             popup.controlSize = .small
             popup.font = NSFont.systemFont(ofSize: 12)
+            popup.imagePosition = .imageLeft
+            popup.imageScaling = .scaleNone
             popup.addItem(withTitle: "None")
             popup.lastItem?.representedObject = GroupWatchPreset.noneID
+            popup.lastItem?.image = WatchColorDisc.image(for: GroupWatchPreset.noneID)
             for preset in GroupWatchPreset.all {
                 popup.addItem(withTitle: preset.label)
                 popup.lastItem?.representedObject = preset.id
+                popup.lastItem?.image = WatchColorDisc.image(for: preset.id)
             }
             if let item = popup.itemArray.first(where: { ($0.representedObject as? String) == watch.color }) {
                 popup.select(item)
             } else {
                 popup.addItem(withTitle: GroupWatchPreset.label(for: watch.color))
                 popup.lastItem?.representedObject = watch.color
+                popup.lastItem?.image = WatchColorDisc.image(for: watch.color)
                 popup.select(popup.lastItem)
             }
             popup.tag = index

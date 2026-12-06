@@ -361,6 +361,73 @@ const WatchPreset* watch_preset(std::string_view id) {
     return nullptr;
 }
 
+const Rgb* watch_disc_color(std::string_view id) {
+    const WatchPreset* preset = watch_preset(id);
+    return preset == nullptr ? nullptr : &preset->color;
+}
+
+int watch_disc_pixels(unsigned dpi) {
+    if (dpi == 0) {
+        dpi = 96;
+    }
+    int size = static_cast<int>(std::lround(static_cast<double>(kWatchDiscPoints) * static_cast<double>(dpi) / 72.0));
+    if (size < 8) {
+        size = 8;
+    }
+    if (size > 64) {
+        size = 64;
+    }
+    return size;
+}
+
+float disc_coverage(float distance, float radius) {
+    const float delta = radius - distance;
+    if (delta >= 0.5f) {
+        return 1.f;
+    }
+    if (delta <= -0.5f) {
+        return 0.f;
+    }
+    return delta + 0.5f;
+}
+
+WatchDiscImage render_watch_disc(std::string_view id, int size) {
+    WatchDiscImage image;
+    if (size < 4) {
+        size = 4;
+    }
+    if (size > 64) {
+        size = 64;
+    }
+    image.size = size;
+    image.bgra.assign(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
+    const Rgb* fill = watch_disc_color(id);
+    image.filled = fill != nullptr;
+    const Rgb color = fill != nullptr ? *fill : kWatchDiscOutline;
+    const float cx = (static_cast<float>(size) - 1.f) / 2.f;
+    const float cy = cx;
+    const float outer = static_cast<float>(size) / 2.f - 0.75f;
+    const float stroke = std::max(1.25f, static_cast<float>(size) / 12.f);
+    const float inner = outer - stroke;
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            const float dx = static_cast<float>(x) - cx;
+            const float dy = static_cast<float>(y) - cy;
+            const float distance = std::sqrt(dx * dx + dy * dy);
+            float coverage = disc_coverage(distance, outer);
+            if (!image.filled) {
+                coverage = std::clamp(coverage - disc_coverage(distance, inner), 0.f, 1.f);
+            }
+            const std::size_t offset = (static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
+            image.bgra[offset] = static_cast<unsigned char>(std::lround(color.b * 255.f * coverage));
+            image.bgra[offset + 1] = static_cast<unsigned char>(std::lround(color.g * 255.f * coverage));
+            image.bgra[offset + 2] = static_cast<unsigned char>(std::lround(color.r * 255.f * coverage));
+            image.bgra[offset + 3] = static_cast<unsigned char>(std::lround(255.f * coverage));
+        }
+    }
+    return image;
+}
+
 Rgb category_color(const Palette& palette, StyleCategory category) {
     switch (category) {
     case StyleCategory::Browser:
