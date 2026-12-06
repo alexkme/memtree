@@ -17,6 +17,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -32,6 +33,7 @@ constexpr float kLabelW = 72.f;
 constexpr float kControlX = kMargin + kLabelW + 12.f;
 constexpr float kNoteW = 320.f;
 constexpr float kTabH = 36.f;
+constexpr int kIconColumns = 6;
 constexpr wchar_t kWatchEmpty[] = L"No watched groups. Right-click a treemap tile.";
 
 constexpr int kAboutTab = 0;
@@ -124,7 +126,7 @@ struct SettingsWindow::Gfx {
     D2D1_RECT_F show[2]{};
     D2D1_RECT_F refresh[3]{};
     D2D1_RECT_F tiles[5]{};
-    D2D1_RECT_F icons[12]{};
+    std::array<D2D1_RECT_F, kMenuIconChoiceCount> icons{};
     D2D1_RECT_F icon_toggle{};
     D2D1_RECT_F dynamic{};
     D2D1_RECT_F animation{};
@@ -484,14 +486,15 @@ void SettingsWindow::layout() {
     } else if (tab_ == kTrayTab) {
         gfx_->icon_toggle = D2D1::RectF(kControlX, y, kControlX + 120.f, y + 24.f);
         y += 24.f + 8.f;
-        for (int index = 0; index < 12; ++index) {
-            const int column = index % 6;
-            const int row = index / 6;
+        for (int index = 0; index < kMenuIconChoiceCount; ++index) {
+            const int column = index % kIconColumns;
+            const int row = index / kIconColumns;
             const float left = kControlX + static_cast<float>(column) * 40.f;
             const float top = y + static_cast<float>(row) * 30.f;
             gfx_->icons[index] = D2D1::RectF(left, top, left + 36.f, top + 26.f);
         }
-        y += 60.f + 16.f;
+        const int icon_rows = (kMenuIconChoiceCount + kIconColumns - 1) / kIconColumns;
+        y += static_cast<float>(icon_rows) * 30.f + 16.f;
     } else if (tab_ == kTreemapTab) {
         segments(gfx_->tiles, 5, tile_labels, y, 26.f);
         y += 26.f + 10.f;
@@ -1384,10 +1387,10 @@ void SettingsWindow::change_segment(int delta) {
         emit();
     } else if (focus_ == kIcon && enabled(kIcon)) {
         int index = focus_index_;
-        const int column = index % 6;
+        const int column = index % kIconColumns;
         if (delta < 0 && column > 0) {
             index -= 1;
-        } else if (delta > 0 && column < 5) {
+        } else if (delta > 0 && column + 1 < kIconColumns) {
             index += 1;
         }
         focus_index_ = index;
@@ -1871,8 +1874,8 @@ LRESULT SettingsWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == VK_UP) {
-            if (focus_ == kIcon && focus_index_ >= 6) {
-                focus_index_ -= 6;
+            if (focus_ == kIcon && focus_index_ >= kIconColumns) {
+                focus_index_ -= kIconColumns;
                 reveal_focus();
                 invalidate();
             } else if (focus_ == kFactor || focus_ == kArea) {
@@ -1883,8 +1886,8 @@ LRESULT SettingsWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == VK_DOWN) {
-            if (focus_ == kIcon && focus_index_ + 6 < kMenuIconChoiceCount) {
-                focus_index_ += 6;
+            if (focus_ == kIcon && focus_index_ + kIconColumns < kMenuIconChoiceCount) {
+                focus_index_ += kIconColumns;
                 reveal_focus();
                 invalidate();
             } else if (focus_ == kFactor || focus_ == kArea) {

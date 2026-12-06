@@ -2,6 +2,8 @@
 
 #include "com_ptr.h"
 #include "format.h"
+#include "glyphs.h"
+#include "treemap_refresh.h"
 #include "treemap_style.h"
 #include "inspector.h"
 #include "process_list.h"
@@ -9,7 +11,9 @@
 #include "squarify.h"
 #include "window_chrome.h"
 
+#include <commctrl.h>
 #include <d2d1.h>
+#include <dwmapi.h>
 #include <dwrite.h>
 #include <windowsx.h>
 
@@ -24,6 +28,42 @@ namespace {
 constexpr UINT_PTR kMotionTimer = 7;
 constexpr unsigned kMotionMs = 250;
 constexpr float kToolbar = 44.f;
+constexpr wchar_t kBurstOnTip[] = L"Burst is on. Refreshing every second. Click to stop.";
+constexpr wchar_t kBurstOffTip[] = L"Burst. Refresh every second while this window is on screen.";
+constexpr wchar_t kPauseTip[] = L"Pause. Freeze this treemap.";
+constexpr wchar_t kResumeTip[] = L"Resume. Show the latest sample.";
+
+void draw_pause_bars(ID2D1RenderTarget* target, ID2D1SolidColorBrush* brush, const D2D1_RECT_F& rect) {
+    const float cx = (rect.left + rect.right) / 2.f;
+    const float cy = (rect.top + rect.bottom) / 2.f;
+    const float top = cy - 5.f;
+    target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - 4.4f, top, cx - 2.f, top + 10.f), 1.f, 1.f), brush);
+    target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 2.f, top, cx + 4.4f, top + 10.f), 1.f, 1.f), brush);
+}
+
+void draw_play_triangle(ID2D1RenderTarget* target, ID2D1SolidColorBrush* brush, const D2D1_RECT_F& rect) {
+    const float cx = (rect.left + rect.right) / 2.f;
+    const float cy = (rect.top + rect.bottom) / 2.f;
+    ComPtr<ID2D1Factory> factory;
+    target->GetFactory(factory.put());
+    if (!factory) {
+        return;
+    }
+    ComPtr<ID2D1PathGeometry> geometry;
+    if (FAILED(factory->CreatePathGeometry(geometry.put()))) {
+        return;
+    }
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(geometry->Open(sink.put()))) {
+        return;
+    }
+    sink->BeginFigure(D2D1::Point2F(cx - 3.6f, cy - 5.2f), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddLine(D2D1::Point2F(cx - 3.6f, cy + 5.2f));
+    sink->AddLine(D2D1::Point2F(cx + 5.2f, cy));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    sink->Close();
+    target->FillGeometry(geometry.get(), brush);
+}
 
 bool inside(const D2D1_RECT_F& rect, float x, float y) {
     return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
@@ -123,8 +163,14 @@ struct TreemapWindow::Gfx {
     D2D1_RECT_F cpu_btn{};
     D2D1_RECT_F search_btn{};
     D2D1_RECT_F settings_btn{};
+    D2D1_RECT_F pause_btn{};
+    D2D1_RECT_F burst_btn{};
+    D2D1_RECT_F pause_stamp{};
     bool hover_search = false;
     bool hover_settings = false;
+    bool hover_pause = false;
+    bool hover_burst = false;
+    bool show_stamp = false;
     bool show_total = true;
     D2D1_RECT_F total_rect{};
     float body_top = kToolbar;
@@ -209,6 +255,100 @@ bool TreemapWindow::panels_open() const {
 
 bool TreemapWindow::needs_processes() const {
     return visible() || panels_open();
+}
+
+bool TreemapWindow::on_screen() const {
+    if (hwnd_ == nullptr || !IsWindowVisible(hwnd_) || IsIconic(hwnd_)) {
+        return false;
+    }
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd_, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) {
+        return false;
+    }
+    return true;
+}
+
+int TreemapWindow::refresh_interval_ms() const {
+    return TreemapRefresh::sample_interval_ms(needs_processes(), burst_, paused_, on_screen());
+}
+
+bool TreemapWindow::wants_sample() const {
+    return refresh_interval_ms() > 0;
+}
+
+void TreemapWindow::toggle_burst() {
+    burst_ = !burst_;
+    const bool sample = burst_ && !paused_ && on_screen();
+    invalidate();
+    if (on_refresh) {
+        on_refresh(sample);
+    }
+}
+
+void TreemapWindow::toggle_pause() {
+    paused_ = !paused_;
+    if (paused_) {
+        SYSTEMTIME local{};
+        GetLocalTime(&local);
+        const std::string text = TreemapRefresh::format_hhmmss(local.wHour, local.wMinute, local.wSecond);
+        pause_stamp_.assign(text.begin(), text.end());
+    } else {
+        pause_stamp_.clear();
+    }
+    rebuild();
+    invalidate();
+    if (on_refresh) {
+        on_refresh(!paused_);
+    }
+}
+
+void TreemapWindow::track_tooltip(const wchar_t* text) {
+    if (hwnd_ == nullptr || (text == nullptr && tooltip_ == nullptr)) {
+        return;
+    }
+    if (tooltip_ == nullptr) {
+        tooltip_ = CreateWindowExW(
+            WS_EX_TOPMOST,
+            TOOLTIPS_CLASSW,
+            nullptr,
+            WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            hwnd_,
+            nullptr,
+            instance_,
+            nullptr);
+        if (tooltip_ == nullptr) {
+            return;
+        }
+        TOOLINFOW info{};
+        info.cbSize = sizeof(info);
+        info.uFlags = TTF_TRACK | TTF_ABSOLUTE | TTF_IDISHWND;
+        info.hwnd = hwnd_;
+        info.uId = reinterpret_cast<UINT_PTR>(hwnd_);
+        SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&info));
+        SendMessageW(tooltip_, TTM_SETMAXTIPWIDTH, 0, 360);
+    }
+    const std::wstring next = text == nullptr ? L"" : text;
+    if (next == tooltip_text_) {
+        return;
+    }
+    tooltip_text_ = next;
+    TOOLINFOW info{};
+    info.cbSize = sizeof(info);
+    info.uFlags = TTF_TRACK | TTF_ABSOLUTE | TTF_IDISHWND;
+    info.hwnd = hwnd_;
+    info.uId = reinterpret_cast<UINT_PTR>(hwnd_);
+    info.lpszText = tooltip_text_.empty() ? const_cast<wchar_t*>(L"") : tooltip_text_.data();
+    SendMessageW(tooltip_, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&info));
+    SendMessageW(tooltip_, TTM_TRACKACTIVATE, tooltip_text_.empty() ? FALSE : TRUE, reinterpret_cast<LPARAM>(&info));
+    if (!tooltip_text_.empty()) {
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        SendMessageW(tooltip_, TTM_TRACKPOSITION, 0, MAKELPARAM(cursor.x + 12, cursor.y + 18));
+    }
 }
 
 void TreemapWindow::set_groups(std::vector<ProcessGroup> groups) {
@@ -489,6 +629,10 @@ void TreemapWindow::hide() {
         return;
     }
     hiding_ = true;
+    burst_ = false;
+    paused_ = false;
+    pause_stamp_.clear();
+    track_tooltip(nullptr);
     stop_motion();
     ShowWindow(hwnd_, SW_HIDE);
     release_device();
@@ -504,6 +648,8 @@ void TreemapWindow::hide() {
 void TreemapWindow::destroy() {
     on_mode = nullptr;
     on_visibility = nullptr;
+    on_refresh = nullptr;
+    on_screen_changed = nullptr;
     on_panels = nullptr;
     on_settings = nullptr;
     on_resized = nullptr;
@@ -522,6 +668,11 @@ void TreemapWindow::destroy() {
         inspector_->destroy();
         inspector_.reset();
     }
+    if (tooltip_ != nullptr) {
+        DestroyWindow(tooltip_);
+        tooltip_ = nullptr;
+    }
+    tooltip_text_.clear();
     if (hwnd_ != nullptr) {
         HWND hwnd = hwnd_;
         hwnd_ = nullptr;
@@ -982,6 +1133,20 @@ void TreemapWindow::rebuild() {
     right = gfx_->search_btn.left - 14.f;
     gfx_->cpu_btn = D2D1::RectF(right - cpu_w, 11.f, right, 33.f);
     gfx_->memory_btn = D2D1::RectF(gfx_->cpu_btn.left - 4.f - mem_w, 11.f, gfx_->cpu_btn.left - 4.f, 33.f);
+    right = gfx_->memory_btn.left - 8.f;
+    gfx_->burst_btn = D2D1::RectF(right - icon, icon_y, right, icon_y + icon);
+    right = gfx_->burst_btn.left - 6.f;
+    gfx_->pause_btn = D2D1::RectF(right - icon, icon_y, right, icon_y + icon);
+    float controls_left = gfx_->pause_btn.left;
+    gfx_->show_stamp = paused_ && !pause_stamp_.empty();
+    if (gfx_->show_stamp) {
+        const float stamp_w = std::max(62.f, measure(gfx_->body.get(), pause_stamp_));
+        right = gfx_->pause_btn.left - 6.f;
+        gfx_->pause_stamp = D2D1::RectF(right - stamp_w, 12.f, right, 32.f);
+        controls_left = gfx_->pause_stamp.left;
+    } else {
+        gfx_->pause_stamp = {};
+    }
 
     gfx_->crumbs.clear();
     gfx_->crumbs.push_back(Gfx::Crumb{L"All apps", 0, {}, false});
@@ -992,7 +1157,7 @@ void TreemapWindow::rebuild() {
             Gfx::Crumb{L"Other (" + std::to_wstring(start) + L"-" + std::to_wstring(end) + L")", 1, {}, false});
     }
     const float separator_w = measure(gfx_->title.get(), L"  >  ");
-    const float limit = std::max(40.f, gfx_->memory_btn.left - 16.f);
+    const float limit = std::max(40.f, controls_left - 16.f);
     float x = 14.f;
     float crumbs_right = 14.f;
     for (size_t index = 0; index < gfx_->crumbs.size(); ++index) {
@@ -1016,8 +1181,8 @@ void TreemapWindow::rebuild() {
     if (total_x < crumbs_right + 10.f) {
         total_x = crumbs_right + 10.f;
     }
-    if (total_x + total_w > gfx_->memory_btn.left - 10.f) {
-        total_x = gfx_->memory_btn.left - 10.f - total_w;
+    if (total_x + total_w > controls_left - 10.f) {
+        total_x = controls_left - 10.f - total_w;
         if (total_x < crumbs_right + 8.f) {
             gfx_->show_total = false;
         }
@@ -1103,8 +1268,12 @@ void TreemapWindow::paint() {
     };
     segment(gfx_->memory_btn, L"Memory", mode_ == TreemapMode::Memory);
     segment(gfx_->cpu_btn, L"CPU", mode_ == TreemapMode::Cpu);
+    if (gfx_->show_stamp) {
+        gfx_->brush->SetColor(D2D1::ColorF(0.78f, 0.79f, 0.82f));
+        draw(gfx_->body.get(), pause_stamp_, gfx_->pause_stamp);
+    }
 
-    auto icon_button = [&](const D2D1_RECT_F& rect, const wchar_t* glyph, bool hot) {
+    auto icon_chrome = [&](const D2D1_RECT_F& rect, bool hot) {
         if (hot) {
             const float cx = (rect.left + rect.right) / 2.f;
             const float cy = (rect.top + rect.bottom) / 2.f;
@@ -1113,10 +1282,28 @@ void TreemapWindow::paint() {
             target->FillEllipse(ellipse, gfx_->brush.get());
         }
         gfx_->brush->SetColor(hot ? D2D1::ColorF(0.96f, 0.96f, 0.97f) : D2D1::ColorF(0.70f, 0.71f, 0.74f));
+    };
+    auto icon_button = [&](const D2D1_RECT_F& rect, const wchar_t* glyph, bool hot) {
+        icon_chrome(rect, hot);
         if (gfx_->icon_font) {
             draw(gfx_->icon_font.get(), glyph, rect);
         }
     };
+    if (burst_) {
+        D2D1_ROUNDED_RECT rounded{gfx_->burst_btn, 6.f, 6.f};
+        gfx_->brush->SetColor(D2D1::ColorF(1.f, 0.584f, 0.f, 0.32f));
+        target->FillRoundedRectangle(rounded, gfx_->brush.get());
+        gfx_->brush->SetColor(D2D1::ColorF(1.f, 0.584f, 0.f));
+    } else {
+        icon_chrome(gfx_->burst_btn, gfx_->hover_burst);
+    }
+    draw_menu_glyph(target, gfx_->brush.get(), gfx_->burst_btn, L"flame");
+    icon_chrome(gfx_->pause_btn, gfx_->hover_pause);
+    if (paused_) {
+        draw_play_triangle(target, gfx_->brush.get(), gfx_->pause_btn);
+    } else {
+        draw_pause_bars(target, gfx_->brush.get(), gfx_->pause_btn);
+    }
     icon_button(gfx_->search_btn, L"\uE721", gfx_->hover_search || search_);
     icon_button(gfx_->settings_btn, L"\uE713", gfx_->hover_settings);
 
@@ -1354,7 +1541,8 @@ LRESULT TreemapWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (y < toolbar) {
             if (gfx_ != nullptr) {
                 if (inside(gfx_->memory_btn, x, y) || inside(gfx_->cpu_btn, x, y) || inside(gfx_->search_btn, x, y)
-                    || inside(gfx_->settings_btn, x, y)) {
+                    || inside(gfx_->settings_btn, x, y) || inside(gfx_->pause_btn, x, y) || inside(gfx_->burst_btn, x, y)
+                    || (gfx_->show_stamp && inside(gfx_->pause_stamp, x, y))) {
                     return HTCLIENT;
                 }
                 for (const Gfx::Crumb& crumb : gfx_->crumbs) {
@@ -1394,6 +1582,9 @@ LRESULT TreemapWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             rebuild();
         }
         invalidate();
+        if (!hiding_ && (wp == SIZE_MINIMIZED || wp == SIZE_RESTORED || wp == SIZE_MAXIMIZED) && on_screen_changed) {
+            on_screen_changed();
+        }
         return 0;
     case WM_DPICHANGED: {
         const auto* suggested = reinterpret_cast<const RECT*>(lp);
@@ -1438,6 +1629,15 @@ LRESULT TreemapWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             gfx_->mouse_y = static_cast<float>(GET_Y_LPARAM(lp)) / scale;
             gfx_->hover_search = inside(gfx_->search_btn, gfx_->mouse_x, gfx_->mouse_y);
             gfx_->hover_settings = inside(gfx_->settings_btn, gfx_->mouse_x, gfx_->mouse_y);
+            gfx_->hover_pause = inside(gfx_->pause_btn, gfx_->mouse_x, gfx_->mouse_y);
+            gfx_->hover_burst = inside(gfx_->burst_btn, gfx_->mouse_x, gfx_->mouse_y);
+            const wchar_t* tip = nullptr;
+            if (gfx_->hover_burst) {
+                tip = burst_ ? kBurstOnTip : kBurstOffTip;
+            } else if (gfx_->hover_pause) {
+                tip = paused_ ? kResumeTip : kPauseTip;
+            }
+            track_tooltip(tip);
             std::wstring hover;
             const std::vector<TileVisual> frames = current_frames();
             for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
@@ -1465,7 +1665,10 @@ LRESULT TreemapWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             gfx_->hover.clear();
             gfx_->hover_search = false;
             gfx_->hover_settings = false;
+            gfx_->hover_pause = false;
+            gfx_->hover_burst = false;
             gfx_->tracking = false;
+            track_tooltip(nullptr);
             invalidate();
         }
         return 0;
@@ -1499,7 +1702,11 @@ LRESULT TreemapWindow::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             const float y = static_cast<float>(GET_Y_LPARAM(lp)) / scale;
             if (y < gfx_->body_top) {
                 if (msg == WM_LBUTTONUP) {
-                    if (inside(gfx_->memory_btn, x, y)) {
+                    if (inside(gfx_->pause_btn, x, y)) {
+                        toggle_pause();
+                    } else if (inside(gfx_->burst_btn, x, y)) {
+                        toggle_burst();
+                    } else if (inside(gfx_->memory_btn, x, y)) {
                         choose_mode(TreemapMode::Memory);
                     } else if (inside(gfx_->cpu_btn, x, y)) {
                         choose_mode(TreemapMode::Cpu);

@@ -6,6 +6,7 @@
 #include "grouping.h"
 #include "log.h"
 #include "series_analysis.h"
+#include "treemap_refresh.h"
 #include "update_check.h"
 #include "version.h"
 #include "window_chrome.h"
@@ -23,8 +24,17 @@ constexpr UINT kTrayCallback = WM_APP + 1;
 constexpr UINT kUpdateDone = WM_APP + 21;
 constexpr UINT_PTR kSampleTimer = 1;
 constexpr UINT_PTR kTrayRetryTimer = 2;
-constexpr UINT_PTR kBurstTimer = 3;
+constexpr UINT_PTR kTreemapTimer = 3;
 constexpr UINT_PTR kUpdateTimer = 4;
+constexpr UINT kDesktopSwitch = WM_APP + 22;
+
+HWND desktop_hook_hwnd = nullptr;
+
+void CALLBACK on_desktop_switch(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+    if (desktop_hook_hwnd != nullptr) {
+        PostMessageW(desktop_hook_hwnd, kDesktopSwitch, 0, 0);
+    }
+}
 constexpr int kHotKeyId = 1;
 constexpr unsigned long long kUpdateIntervalSec = 24ull * 60ull * 60ull;
 constexpr unsigned long long kUpdateRetrySec = 6ull * 60ull * 60ull;
@@ -133,6 +143,15 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
     if (hwnd_ == nullptr) {
         return 1;
     }
+    desktop_hook_hwnd = hwnd_;
+    desktop_hook_ = SetWinEventHook(
+        EVENT_SYSTEM_DESKTOPSWITCH,
+        EVENT_SYSTEM_DESKTOPSWITCH,
+        nullptr,
+        on_desktop_switch,
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT);
 
     tray_.attach(hwnd_, kTrayCallback);
     logf(
@@ -143,6 +162,13 @@ int App::run(HINSTANCE instance, const LaunchOptions& options) {
         settings_message_,
         taskbar_message_);
     treemap_.on_visibility = [this](bool) { note_ui(); };
+    treemap_.on_refresh = [this](bool sample_now) {
+        sync_treemap_timer();
+        if (sample_now) {
+            sample_processes();
+        }
+    };
+    treemap_.on_screen_changed = [this]() { note_treemap_screen(); };
     treemap_.on_panels = [this]() { note_ui(); };
     treemap_.on_settings = [this]() { show_settings(); };
     treemap_.on_watches = [this](const std::vector<GroupWatch>& next) { apply_watches(next); };
@@ -281,7 +307,10 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == kSampleTimer) {
             sample_host();
-        } else if (wp == kBurstTimer) {
+            if (treemap_interval_ms_ == 0 && treemap_.burst_enabled()) {
+                note_treemap_screen();
+            }
+        } else if (wp == kTreemapTimer) {
             sample_processes();
         } else if (wp == kTrayRetryTimer) {
             refresh_tray();
@@ -289,6 +318,9 @@ LRESULT App::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(hwnd_, kUpdateTimer);
             begin_update(false);
         }
+        return 0;
+    case kDesktopSwitch:
+        note_treemap_screen();
         return 0;
     case WM_CLOSE:
         quit();
@@ -499,7 +531,7 @@ void App::sample_host() {
     history_.record(latest_, now);
     if (groups_.due(now)) {
         std::vector<ProcessGroup> snapshot;
-        if (treemap_.visible() && !treemap_.groups().empty()) {
+        if (treemap_.visible() && TreemapRefresh::reuse_groups_for_history(treemap_.paused()) && !treemap_.groups().empty()) {
             snapshot = treemap_.groups();
         } else {
             snapshot = group_processes(collector_.sample());
@@ -517,7 +549,7 @@ void App::sample_host() {
 }
 
 void App::sample_processes() {
-    if (!treemap_.needs_processes()) {
+    if (!treemap_.wants_sample()) {
         return;
     }
     treemap_.set_groups(group_processes(collector_.sample()));
@@ -534,10 +566,26 @@ void App::set_timer() {
     }
     const UINT seconds = static_cast<UINT>(std::max(5, settings_.refresh_seconds));
     SetTimer(hwnd_, kSampleTimer, seconds * 1000u, nullptr);
-    if (treemap_.needs_processes()) {
-        SetTimer(hwnd_, kBurstTimer, 1000, nullptr);
+    sync_treemap_timer();
+}
+
+void App::sync_treemap_timer() {
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    treemap_interval_ms_ = treemap_.refresh_interval_ms();
+    if (treemap_interval_ms_ > 0) {
+        SetTimer(hwnd_, kTreemapTimer, static_cast<UINT>(treemap_interval_ms_), nullptr);
     } else {
-        KillTimer(hwnd_, kBurstTimer);
+        KillTimer(hwnd_, kTreemapTimer);
+    }
+}
+
+void App::note_treemap_screen() {
+    const int previous = treemap_interval_ms_;
+    sync_treemap_timer();
+    if (previous == 0 && treemap_interval_ms_ > 0 && treemap_.burst_enabled()) {
+        sample_processes();
     }
 }
 
@@ -675,11 +723,16 @@ void App::quit() {
         return;
     }
     quitting_ = true;
+    if (desktop_hook_ != nullptr) {
+        UnhookWinEvent(desktop_hook_);
+        desktop_hook_ = nullptr;
+    }
+    desktop_hook_hwnd = nullptr;
     if (hwnd_ != nullptr) {
         UnregisterHotKey(hwnd_, kHotKeyId);
         KillTimer(hwnd_, kSampleTimer);
         KillTimer(hwnd_, kTrayRetryTimer);
-        KillTimer(hwnd_, kBurstTimer);
+        KillTimer(hwnd_, kTreemapTimer);
         KillTimer(hwnd_, kUpdateTimer);
     }
     ipc_.stop();

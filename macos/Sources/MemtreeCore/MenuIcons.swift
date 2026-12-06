@@ -27,7 +27,19 @@ public enum MenuIcons {
         MenuIconChoice(id: "drop", symbolName: "drop.fill", label: "Drop"),
         MenuIconChoice(id: "heart", symbolName: "heart.fill", label: "Heart"),
         MenuIconChoice(id: "star", symbolName: "star.fill", label: "Star"),
-        MenuIconChoice(id: "grid", symbolName: "circle.hexagongrid.fill", label: "Grid")
+        MenuIconChoice(id: "grid", symbolName: "circle.hexagongrid.fill", label: "Grid"),
+        MenuIconChoice(id: "gauge", symbolName: "gauge", label: "Gauge"),
+        MenuIconChoice(id: "chart.pie.fill", symbolName: "chart.pie.fill", label: "Pie"),
+        MenuIconChoice(id: "chart.xyaxis.line", symbolName: "chart.xyaxis.line", label: "Line"),
+        MenuIconChoice(id: "square.stack.3d.up.fill", symbolName: "square.stack.3d.up.fill", label: "Stack"),
+        MenuIconChoice(id: "thermometer.medium", symbolName: "thermometer.medium", label: "Thermometer"),
+        MenuIconChoice(id: "fan.fill", symbolName: "fan.fill", label: "Fan"),
+        MenuIconChoice(id: "battery.100percent", symbolName: "battery.100percent", label: "Battery"),
+        MenuIconChoice(id: "hourglass", symbolName: "hourglass", label: "Hourglass"),
+        MenuIconChoice(id: "timer", symbolName: "timer", label: "Timer"),
+        MenuIconChoice(id: "display", symbolName: "display", label: "Display"),
+        MenuIconChoice(id: "desktopcomputer", symbolName: "desktopcomputer", label: "Desktop"),
+        MenuIconChoice(id: "internaldrive", symbolName: "internaldrive", label: "Disk")
     ]
 
     public static func resolved(_ id: String) -> MenuIconChoice {

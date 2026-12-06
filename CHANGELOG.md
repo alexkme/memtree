@@ -10,6 +10,9 @@
 
 ### Added
 
+- Twelve more menu bar and tray icons: Gauge, Pie, Line, Stack, Thermometer, Fan, Battery, Hourglass, Timer, Display, Desktop, and Disk. The original twelve stay first.
+- A pause button on the treemap, on macOS and Windows. It freezes the tiles, labels, and totals, shows the clock time of the pause, and leaves the menu bar, tray, and history sampling. Resume shows the latest sample. Closing the window clears pause.
+- Windows treemap burst, matching macOS. It starts off, so the treemap refreshes every 4 seconds. On refreshes every second only while the window is on screen, those samples are not stored in history, and closing the window turns it off.
 - `find`, `pressure`, `diff`, `leak`, and `spike` on macOS and Windows. Windows also has `top --json` and `history`.
 - A group series in `groups.bin`: one sample about every 5 minutes, top 20 groups, 2,016 samples (7 days). See `docs/group-series.md`.
 - `skills/memtree/SKILL.md` and `docs/cli-json.md` for agents.

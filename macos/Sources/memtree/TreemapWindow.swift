@@ -14,7 +14,16 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     private let searchButton = TitlebarIconButton()
     private let settingsButton = TitlebarIconButton()
     private let burstButton = NSButton()
+    private let pauseButton = NSButton()
+    private let pauseStamp = NSTextField(labelWithString: "")
     private var burstEnabled = false
+    private var paused = false
+    private var pauseStampText = ""
+    private var trailingCluster: NSView?
+    private var trailingAccessory: NSTitlebarAccessoryViewController?
+    private var trailingWidth: NSLayoutConstraint?
+    private var stampWidth: NSLayoutConstraint?
+    private var pauseLeading: NSLayoutConstraint?
     var onShowSettings: (() -> Void)?
     var onWatches: (([GroupWatch]) -> Void)?
     private let searchPanel = NSView()
@@ -230,6 +239,18 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         leadingAccessory.isHidden = true
         navigationAccessory = leadingAccessory
 
+        pauseStamp.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        pauseStamp.textColor = .secondaryLabelColor
+        pauseStamp.alignment = .right
+        pauseStamp.isHidden = true
+        pauseStamp.translatesAutoresizingMaskIntoConstraints = false
+        pauseStamp.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        pauseButton.imagePosition = .imageOnly
+        pauseButton.setButtonType(.pushOnPushOff)
+        pauseButton.isBordered = false
+        pauseButton.target = self
+        pauseButton.action = #selector(togglePause)
+        pauseButton.translatesAutoresizingMaskIntoConstraints = false
         burstButton.imagePosition = .imageOnly
         burstButton.setButtonType(.pushOnPushOff)
         burstButton.isBordered = false
@@ -239,21 +260,38 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         burstButton.action = #selector(toggleBurst)
         burstButton.translatesAutoresizingMaskIntoConstraints = false
         updateBurstButton()
-        let burstWidth: CGFloat = 28
-        let clusterWidth = ceil(max(modeControl.intrinsicContentSize.width, modeControl.fittingSize.width) + burstWidth + 16)
+        let modeWidth = ceil(max(modeControl.intrinsicContentSize.width, modeControl.fittingSize.width))
+        let clusterWidth = modeWidth + 76
         let trailing = NSView(frame: NSRect(x: 0, y: 0, width: clusterWidth, height: 22))
         trailing.translatesAutoresizingMaskIntoConstraints = false
+        trailingCluster = trailing
         let trailingGap = NSView()
         trailingGap.translatesAutoresizingMaskIntoConstraints = false
+        trailing.addSubview(pauseStamp)
+        trailing.addSubview(pauseButton)
         trailing.addSubview(burstButton)
         trailing.addSubview(modeControl)
         trailing.addSubview(trailingGap)
+        let width = trailing.widthAnchor.constraint(equalToConstant: clusterWidth)
+        trailingWidth = width
+        let stamp = pauseStamp.widthAnchor.constraint(equalToConstant: 0)
+        stampWidth = stamp
+        let pauseLead = pauseButton.leadingAnchor.constraint(equalTo: pauseStamp.trailingAnchor)
+        pauseLeading = pauseLead
         NSLayoutConstraint.activate([
             trailing.heightAnchor.constraint(equalToConstant: 22),
-            trailing.widthAnchor.constraint(equalToConstant: clusterWidth),
-            burstButton.leadingAnchor.constraint(equalTo: trailing.leadingAnchor),
+            width,
+            pauseStamp.leadingAnchor.constraint(equalTo: trailing.leadingAnchor),
+            pauseStamp.centerYAnchor.constraint(equalTo: trailing.centerYAnchor),
+            stamp,
+            pauseLead,
+            pauseButton.centerYAnchor.constraint(equalTo: trailing.centerYAnchor),
+            pauseButton.widthAnchor.constraint(equalToConstant: 28),
+            pauseButton.heightAnchor.constraint(equalToConstant: 22),
+            burstButton.leadingAnchor.constraint(equalTo: pauseButton.trailingAnchor, constant: 4),
             burstButton.centerYAnchor.constraint(equalTo: trailing.centerYAnchor),
-            burstButton.widthAnchor.constraint(equalToConstant: burstWidth),
+            burstButton.widthAnchor.constraint(equalToConstant: 28),
+            burstButton.heightAnchor.constraint(equalToConstant: 22),
             modeControl.leadingAnchor.constraint(equalTo: burstButton.trailingAnchor, constant: 4),
             modeControl.centerYAnchor.constraint(equalTo: trailing.centerYAnchor),
             trailingGap.leadingAnchor.constraint(equalTo: modeControl.trailingAnchor),
@@ -262,9 +300,11 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             trailingGap.topAnchor.constraint(equalTo: trailing.topAnchor),
             trailingGap.bottomAnchor.constraint(equalTo: trailing.bottomAnchor)
         ])
-        let trailingAccessory = NSTitlebarAccessoryViewController()
-        trailingAccessory.view = trailing
-        trailingAccessory.layoutAttribute = .right
+        updatePauseButton()
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = trailing
+        accessory.layoutAttribute = .right
+        trailingAccessory = accessory
 
         let symbol = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
         searchButton.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search")?
@@ -311,7 +351,9 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
 
         window.addTitlebarAccessoryViewController(searchAccessory)
         window.addTitlebarAccessoryViewController(leadingAccessory)
-        window.addTitlebarAccessoryViewController(trailingAccessory)
+        if let trailingAccessory {
+            window.addTitlebarAccessoryViewController(trailingAccessory)
+        }
     }
 
     private func installSearch() {
@@ -903,13 +945,18 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         refreshTimer?.cancel()
         refreshTimer = nil
         guard !closed else { return }
-        let sampling = BurstRefresh.isSampling(enabled: burstEnabled, windowVisible: windowIsOnScreen)
-        if burstEnabled && !sampling { return }
-        let seconds = sampling ? Int(BurstRefresh.interval) : 4
+        guard let seconds = BurstRefresh.refreshInterval(
+            paused: paused,
+            burstEnabled: burstEnabled,
+            windowVisible: windowIsOnScreen
+        ) else {
+            return
+        }
+        let whole = Int(seconds)
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + .seconds(seconds), repeating: .seconds(seconds), leeway: .milliseconds(200))
+        timer.schedule(deadline: .now() + .seconds(whole), repeating: .seconds(whole), leeway: .milliseconds(200))
         timer.setEventHandler { [weak self] in
-            self?.reload(waitIfNeeded: false)
+            self?.reload(waitIfNeeded: false, automatic: true)
         }
         timer.resume()
         refreshTimer = timer
@@ -919,9 +966,56 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
         burstEnabled.toggle()
         updateBurstButton()
         scheduleRefresh()
-        if BurstRefresh.isSampling(enabled: burstEnabled, windowVisible: windowIsOnScreen) {
+        if !paused, BurstRefresh.isSampling(enabled: burstEnabled, windowVisible: windowIsOnScreen) {
             reload(waitIfNeeded: false)
         }
+    }
+
+    @objc private func togglePause() {
+        paused.toggle()
+        if paused {
+            pauseStampText = PauseStamp.text(Date())
+        } else {
+            pauseStampText = ""
+        }
+        updatePauseButton()
+        scheduleRefresh()
+        if !paused {
+            reload(waitIfNeeded: false)
+        }
+    }
+
+    private func updatePauseButton() {
+        pauseButton.state = paused ? .on : .off
+        let symbol = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        pauseButton.symbolConfiguration = symbol
+        pauseButton.image = NSImage(
+            systemSymbolName: paused ? "play.fill" : "pause.fill",
+            accessibilityDescription: paused ? "Resume" : "Pause"
+        )
+        pauseButton.contentTintColor = .secondaryLabelColor
+        pauseButton.setAccessibilityLabel(paused ? "Resume" : "Pause")
+        pauseButton.toolTip = paused ? "Resume. Show the latest sample." : "Pause. Freeze this treemap."
+        pauseStamp.stringValue = pauseStampText
+        pauseStamp.isHidden = !paused
+        stampWidth?.constant = paused ? 68 : 0
+        pauseLeading?.constant = paused ? 6 : 0
+        updateClusterWidth()
+    }
+
+    private func updateClusterWidth() {
+        let modeWidth = ceil(max(modeControl.intrinsicContentSize.width, modeControl.fittingSize.width))
+        let stamp: CGFloat = paused ? 68 : 0
+        let stampGap: CGFloat = paused ? 6 : 0
+        let width = ceil(stamp + stampGap + 28 + 4 + 28 + 4 + modeWidth + 12)
+        trailingWidth?.constant = width
+        guard let trailingCluster else { return }
+        trailingCluster.layoutSubtreeIfNeeded()
+        var frame = trailingCluster.frame
+        frame.size.width = max(width, trailingCluster.fittingSize.width)
+        frame.size.height = 22
+        trailingCluster.frame = frame
+        trailingCluster.window?.layoutIfNeeded()
     }
 
     private func updateBurstButton() {
@@ -944,14 +1038,15 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     }
 
     @objc private func occlusionChanged(_ notification: Notification) {
-        guard burstEnabled, (notification.object as? NSWindow) === window else { return }
+        guard burstEnabled, !paused, (notification.object as? NSWindow) === window else { return }
         let resume = windowIsOnScreen && refreshTimer == nil
         scheduleRefresh()
         if resume { reload(waitIfNeeded: false) }
     }
 
-    private func reload(waitIfNeeded: Bool) {
+    private func reload(waitIfNeeded: Bool, automatic: Bool = false) {
         guard !loading else { return }
+        if automatic && paused { return }
         loading = true
         let previous = baseline
         Task { [weak self] in
@@ -960,21 +1055,23 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
                     ProcessSnapshotter.capture(previous: previous, waitIfNeeded: waitIfNeeded)
                 }
             }.value
-            self?.apply(snapshot)
+            self?.apply(snapshot, automatic: automatic)
         }
     }
 
     /// The groups from a treemap that is on screen. Nil when the window has no snapshot,
     /// so the history path scans once instead of reusing a stale list.
     func reusableGroups() -> [ProcessGroup]? {
+        guard BurstRefresh.reusesSnapshotForHistory(paused: paused) else { return nil }
         let showing = window?.isVisible == true || detailWindow?.isVisible == true
         guard hasProcessSnapshot, showing else { return nil }
         return groups
     }
 
-    private func apply(_ snapshot: ProcessSnapshot) {
+    private func apply(_ snapshot: ProcessSnapshot, automatic: Bool = false) {
         loading = false
         guard !closed else { return }
+        if automatic && paused { return }
         let pending = afterLoad
         afterLoad = nil
         let visible = window?.isVisible == true
@@ -1403,7 +1500,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     @objc private func modeChanged() {
         mode = modeControl.selectedSegment == 1 ? .cpu : .memory
         nav.reset()
-        if mode == .cpu, baseline == nil {
+        if mode == .cpu, baseline == nil, !paused {
             animateNextRefresh = false
             reload(waitIfNeeded: true)
         }
@@ -1417,12 +1514,12 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
-        guard (notification.object as? NSWindow) === window, burstEnabled else { return }
+        guard (notification.object as? NSWindow) === window, burstEnabled, !paused else { return }
         scheduleRefresh()
     }
 
     func windowDidDeminiaturize(_ notification: Notification) {
-        guard (notification.object as? NSWindow) === window, burstEnabled else { return }
+        guard (notification.object as? NSWindow) === window, burstEnabled, !paused else { return }
         scheduleRefresh()
         if windowIsOnScreen { reload(waitIfNeeded: false) }
     }
@@ -1448,6 +1545,7 @@ final class TreemapWindowController: NSWindowController, NSWindowDelegate, NSSea
             return
         }
         closed = true
+        paused = false
         burstEnabled = false
         canvas.stopMotion()
         refreshTimer?.cancel()

@@ -95,6 +95,99 @@ void paint_glyph(Canvas& canvas, std::wstring_view id) {
         }
         return;
     }
+    if (id == L"gauge") {
+        canvas.stroke_ellipse(16.f, 16.f, 68.f, 68.f);
+        for (int step = 0; step < 8; ++step) {
+            const float radians = (-90.f + static_cast<float>(step) * 45.f) * 3.14159265f / 180.f;
+            const float cosine = std::cos(radians);
+            const float sine = std::sin(radians);
+            line({{50.f + cosine * 22.f, 50.f + sine * 22.f}, {50.f + cosine * 32.f, 50.f + sine * 32.f}});
+        }
+        line({{50.f, 50.f}, {70.f, 30.f}});
+        canvas.fill_ellipse(45.f, 45.f, 10.f, 10.f);
+        return;
+    }
+    if (id == L"chart.pie.fill") {
+        Point wedge[14];
+        wedge[0] = {50.f, 50.f};
+        for (int step = 0; step <= 12; ++step) {
+            const float radians = (-90.f + 270.f * static_cast<float>(step) / 12.f) * 3.14159265f / 180.f;
+            wedge[step + 1] = {50.f + std::cos(radians) * 34.f, 50.f + std::sin(radians) * 34.f};
+        }
+        canvas.fill_polygon(wedge, 14);
+        return;
+    }
+    if (id == L"chart.xyaxis.line") {
+        line({{18.f, 18.f}, {18.f, 82.f}, {86.f, 82.f}});
+        line({{18.f, 68.f}, {34.f, 58.f}, {50.f, 62.f}, {66.f, 36.f}, {84.f, 28.f}});
+        return;
+    }
+    if (id == L"square.stack.3d.up.fill") {
+        canvas.fill_round_rect(14.f, 46.f, 40.f, 36.f, 4.f);
+        canvas.fill_round_rect(30.f, 32.f, 40.f, 36.f, 4.f);
+        canvas.fill_round_rect(46.f, 18.f, 40.f, 36.f, 4.f);
+        return;
+    }
+    if (id == L"thermometer.medium") {
+        canvas.stroke_round_rect(42.f, 12.f, 16.f, 50.f, 8.f);
+        canvas.fill_round_rect(46.f, 40.f, 8.f, 20.f, 3.f);
+        canvas.fill_ellipse(34.f, 54.f, 32.f, 32.f);
+        return;
+    }
+    if (id == L"fan.fill") {
+        auto blade = [&](float degrees) {
+            const float radians = degrees * 3.14159265f / 180.f;
+            const float side = radians + 1.5707963f;
+            const Point points[4] = {
+                {50.f + std::cos(radians) * 36.f, 50.f + std::sin(radians) * 36.f},
+                {50.f + std::cos(side) * 11.f + std::cos(radians) * 10.f, 50.f + std::sin(side) * 11.f + std::sin(radians) * 10.f},
+                {50.f, 50.f},
+                {50.f - std::cos(side) * 11.f + std::cos(radians) * 10.f, 50.f - std::sin(side) * 11.f + std::sin(radians) * 10.f},
+            };
+            canvas.fill_polygon(points, 4);
+        };
+        blade(-90.f);
+        blade(30.f);
+        blade(150.f);
+        canvas.fill_ellipse(43.f, 43.f, 14.f, 14.f);
+        return;
+    }
+    if (id == L"battery.100percent") {
+        canvas.stroke_round_rect(12.f, 32.f, 66.f, 36.f, 6.f);
+        canvas.fill_round_rect(78.f, 42.f, 8.f, 16.f, 2.f);
+        canvas.fill_round_rect(18.f, 38.f, 54.f, 24.f, 3.f);
+        return;
+    }
+    if (id == L"hourglass") {
+        poly({{28.f, 16.f}, {72.f, 16.f}, {50.f, 50.f}});
+        poly({{50.f, 50.f}, {72.f, 84.f}, {28.f, 84.f}});
+        return;
+    }
+    if (id == L"timer") {
+        canvas.fill_round_rect(44.f, 10.f, 12.f, 12.f, 2.f);
+        canvas.stroke_ellipse(22.f, 22.f, 56.f, 56.f);
+        line({{50.f, 50.f}, {50.f, 32.f}});
+        canvas.fill_ellipse(46.f, 46.f, 8.f, 8.f);
+        return;
+    }
+    if (id == L"display") {
+        canvas.stroke_round_rect(12.f, 14.f, 76.f, 48.f, 4.f);
+        canvas.fill_rect(44.f, 62.f, 12.f, 10.f);
+        canvas.fill_round_rect(28.f, 72.f, 44.f, 8.f, 2.f);
+        return;
+    }
+    if (id == L"desktopcomputer") {
+        canvas.stroke_round_rect(18.f, 8.f, 64.f, 46.f, 4.f);
+        canvas.fill_rect(18.f, 46.f, 64.f, 10.f);
+        canvas.fill_rect(46.f, 56.f, 8.f, 12.f);
+        canvas.fill_round_rect(30.f, 68.f, 40.f, 8.f, 2.f);
+        return;
+    }
+    if (id == L"internaldrive") {
+        canvas.stroke_round_rect(16.f, 28.f, 68.f, 44.f, 6.f);
+        canvas.fill_ellipse(36.f, 36.f, 28.f, 28.f);
+        return;
+    }
     canvas.stroke_round_rect(32.f, 26.f, 36.f, 48.f, 5.f);
     canvas.stroke_round_rect(42.f, 40.f, 16.f, 20.f, 2.f);
     for (int index = 0; index < 3; ++index) {
@@ -135,6 +228,12 @@ struct D2DCanvas {
         const D2D1_ELLIPSE ellipse{
             D2D1::Point2F(x(left) + w(width) / 2.f, y(top) + h(height) / 2.f), w(width) / 2.f, h(height) / 2.f};
         target->FillEllipse(ellipse, brush);
+    }
+
+    void stroke_ellipse(float left, float top, float width, float height) {
+        const D2D1_ELLIPSE ellipse{
+            D2D1::Point2F(x(left) + w(width) / 2.f, y(top) + h(height) / 2.f), w(width) / 2.f, h(height) / 2.f};
+        target->DrawEllipse(ellipse, brush, stroke);
     }
 
     void fill_polygon(const Point* points, int count) {
@@ -208,6 +307,12 @@ struct GdiCanvas {
 
     void fill_ellipse(float left, float top, float width, float height) {
         Ellipse(dc, px(left), py(top), px(left + width), py(top + height));
+    }
+
+    void stroke_ellipse(float left, float top, float width, float height) {
+        HGDIOBJ previous = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Ellipse(dc, px(left), py(top), px(left + width), py(top + height));
+        SelectObject(dc, previous);
     }
 
     void fill_polygon(const Point* points, int count) {

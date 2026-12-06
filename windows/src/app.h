@@ -39,6 +39,8 @@ private:
     void sample_processes();
     void refresh_tray();
     void set_timer();
+    void sync_treemap_timer();
+    void note_treemap_screen();
     void show_treemap(TreemapMode view);
     void toggle_treemap();
     void show_menu(int x, int y);
@@ -67,6 +69,8 @@ private:
 
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
+    HWINEVENTHOOK desktop_hook_ = nullptr;
+    int treemap_interval_ms_ = 0;
     UINT open_message_ = 0;
     UINT settings_message_ = 0;
     UINT taskbar_message_ = 0;

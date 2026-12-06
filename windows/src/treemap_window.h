@@ -28,6 +28,11 @@ public:
     void destroy();
     bool visible() const;
     bool needs_processes() const;
+    bool paused() const { return paused_; }
+    bool burst_enabled() const { return burst_; }
+    bool wants_sample() const;
+    int refresh_interval_ms() const;
+    bool on_screen() const;
     const std::vector<ProcessGroup>& groups() const { return groups_; }
     bool panels_open() const;
     void set_groups(std::vector<ProcessGroup> groups);
@@ -41,6 +46,8 @@ public:
 
     std::function<void(TreemapMode)> on_mode;
     std::function<void(bool)> on_visibility;
+    std::function<void(bool sample_now)> on_refresh;
+    std::function<void()> on_screen_changed;
     std::function<void()> on_panels;
     std::function<void()> on_settings;
     std::function<void(const std::vector<GroupWatch>&)> on_watches;
@@ -66,6 +73,9 @@ private:
     void set_page(int offset, bool forward);
     void open_group(const std::wstring& id);
     void choose_mode(TreemapMode mode);
+    void toggle_burst();
+    void toggle_pause();
+    void track_tooltip(const wchar_t* text);
     void set_filter(std::wstring text);
     void paste_filter();
     void report_size();
@@ -103,6 +113,11 @@ private:
     std::vector<GroupWatch> watches_;
     double reported_area_ = -1;
     bool search_ = false;
+    bool burst_ = false;
+    bool paused_ = false;
+    std::wstring pause_stamp_;
+    HWND tooltip_ = nullptr;
+    std::wstring tooltip_text_;
     std::wstring filter_;
     std::wstring pinned_;
     int width_ = 0;

@@ -24,6 +24,18 @@ inline constexpr MenuIconChoice kMenuIconChoices[] = {
     {L"heart", L"Heart"},
     {L"star", L"Star"},
     {L"grid", L"Grid"},
+    {L"gauge", L"Gauge"},
+    {L"chart.pie.fill", L"Pie"},
+    {L"chart.xyaxis.line", L"Line"},
+    {L"square.stack.3d.up.fill", L"Stack"},
+    {L"thermometer.medium", L"Thermometer"},
+    {L"fan.fill", L"Fan"},
+    {L"battery.100percent", L"Battery"},
+    {L"hourglass", L"Hourglass"},
+    {L"timer", L"Timer"},
+    {L"display", L"Display"},
+    {L"desktopcomputer", L"Desktop"},
+    {L"internaldrive", L"Disk"},
 };
 
 inline constexpr int kMenuIconChoiceCount = static_cast<int>(sizeof(kMenuIconChoices) / sizeof(kMenuIconChoices[0]));
